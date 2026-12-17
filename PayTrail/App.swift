@@ -202,7 +202,7 @@ struct History: View {
           }
         }
       }
-    }.navigationTitle("Transactions").searchable(
+    }.navigationTitle("Transactions").toolbar { ReportButton(filters: filters) }.searchable(
       text: $filters.query, prompt: "Payee, purpose or notes")
   }
 }
@@ -255,7 +255,7 @@ struct Dashboard: View {
       Text(
         "PayTrail-generated record · User entered. Spending includes successful expenses only. Pending expenses are separate."
       ).font(.footnote).foregroundStyle(.secondary)
-    }.navigationTitle("PayTrail")
+    }.navigationTitle("PayTrail").toolbar { ReportButton(filters: scope) }
   }
 }
 

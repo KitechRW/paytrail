@@ -93,33 +93,7 @@ struct Ledger: Codable {
     for i in groups.indices where groups[i].parent == group.id { groups[i].parent = target }
     groups.removeAll { $0.id == group.id }
   }
-  func csv(categories: Bool) -> String {
-    func row(_ fields: [String]) -> String {
-      fields.map { field in
-        let prefix = field.clean.first.map { "=+-@".contains($0) } == true ? "'" : ""
-        return "\"" + prefix + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-      }.joined(separator: ",")
-    }
-    if categories {
-      return
-        (["ID,Name,Parent ID,Archived"]
-        + groups.map {
-          row([$0.id.uuidString, $0.name, $0.parent?.uuidString ?? "", String($0.archived)])
-        }).joined(separator: "\r\n")
-    }
-    let iso = ISO8601DateFormatter()
-    return
-      ([
-        "Date,RWF,Direction,Payee,Reference,Purpose,Method,Status,Category,Subcategory,Notes,Source"
-      ]
-      + entries.map { e in
-        row([
-          iso.string(from: e.date), String(e.amount), e.direction, e.payee, e.reference, e.purpose,
-          e.method, e.status, name(e.category), name(e.child), e.notes,
-          "PayTrail-generated record (user entered)",
-        ])
-      }).joined(separator: "\r\n")
-  }
+
 }
 
 struct Filters {

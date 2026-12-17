@@ -8,11 +8,18 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: paytrail-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swiftc PayTrail/Ledger.swift Tests/main.swift -o /tmp/check && /tmp/check
   build:
+    concurrency:
+      group: ios-package-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

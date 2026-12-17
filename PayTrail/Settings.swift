@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct BackupFile: FileDocument {
-  static var readableContentTypes: [UTType] { [.json, .commaSeparatedText] }
+struct LocalFile: FileDocument {
+  static var readableContentTypes: [UTType] { [.json, .pdf] }
   var data: Data
   init(_ data: Data) { self.data = data }
   init(configuration: ReadConfiguration) throws {
@@ -18,7 +18,7 @@ struct SettingsPage: View {
   @AppStorage("tryPhone") private var enabled = false
   @State var method = methods[0]
   @State var pattern = ""
-  @State var file = BackupFile(Data())
+  @State var file = LocalFile(Data())
   @State var filename = ""
   @State var exporting = false
   @State var importing = false
@@ -28,7 +28,7 @@ struct SettingsPage: View {
 
   func export(_ name: String, _ data: Data) {
     filename = name
-    file = BackupFile(data)
+    file = LocalFile(data)
     exporting = true
   }
   var body: some View {
@@ -52,20 +52,14 @@ struct SettingsPage: View {
           "Offer a confirmed handoff for configured codes. iOS may block USSD links or open Phone without dialing. Use Copy code if needed."
         ).font(.footnote)
       }
-      Section("Local data") {
+      Section("Backup and restore") {
         Text(
           "Records stay on this device. No account or analytics. Back up before removing or reinstalling the app. Exports are unencrypted and JSON includes receipt images."
         )
-        Button("Export JSON backup") {
+        Button("Save JSON backup") {
           do { export("PayTrail.json", try JSONEncoder().encode(store.book)) } catch {
             store.error = error.localizedDescription
           }
-        }
-        Button("Export transactions CSV") {
-          export("Transactions.csv", Data(store.book.csv(categories: false).utf8))
-        }
-        Button("Export categories CSV") {
-          export("Categories.csv", Data(store.book.csv(categories: true).utf8))
         }
         Button("Import JSON backup") { importing = true }
         Button("Clear all data", role: .destructive) { clearing = true }
@@ -78,9 +72,10 @@ struct SettingsPage: View {
       .onChange(of: pattern) { saved = false }
       .fileExporter(
         isPresented: $exporting, document: file,
-        contentType: filename.hasSuffix(".json") ? .json : .commaSeparatedText,
+        contentType: .json,
         defaultFilename: filename
       ) { result in
+        file = LocalFile(Data())
         if case .failure(let error) = result { store.error = error.localizedDescription }
       }
       .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in

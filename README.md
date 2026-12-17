@@ -8,7 +8,7 @@ Development happens on [develop](https://github.com/KitechRW/paytrail/tree/devel
 
 PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Only Successful expenses contribute to spending. Tap a category to inspect the supporting entries.
 
-No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. CSV is for analysis only.
+No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. Use Export PDF in Overview or Transactions to save the filtered report. Reports abbreviate long labels and omit receipts, references and notes. JSON is reserved for backup and restore in Settings. Choose On My iPhone for offline access.
 
 ### USSD
 
