@@ -106,6 +106,11 @@ jobs:
       - name: Verify keyboard and menu on iPhone Simulator
         run: |
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          device=$(xcodebuild -showdestinations -scheme PayTrail -project PayTrail.xcodeproj | sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.*id:([A-Fa-f0-9-]{36}).*/\1/p' | head -1)
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available
+          xcodebuild -showdestinations -scheme PayTrail -project PayTrail.xcodeproj
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[] | .[] | select(.name | startswith("iPhone"))] | (map(select(.name == "iPhone 16"))[0] // first) | .udid // empty')
           test -n "$device"
+          xcrun simctl boot "$device"
           xcodebuild -quiet -project PayTrail.xcodeproj -scheme PayTrail -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
