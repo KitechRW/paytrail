@@ -41,6 +41,7 @@ struct Editor: View {
   }
 
   func save() {
+    field = nil
     item.amount = Int(amount) ?? 0
     item.payee = item.payee.clean
     item.reference = item.reference.clean
@@ -160,7 +161,7 @@ struct Editor: View {
           Image(systemName: "chevron.down")
         }.disabled(field == .notes).accessibilityLabel("Next field")
         Spacer()
-        Button("Done") { field = nil }.bold()
+        Button("Done") { field = nil }.bold().accessibilityIdentifier("editorDone")
       }
     }
     .onChange(of: item.category) { item.child = nil }

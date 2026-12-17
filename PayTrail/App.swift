@@ -71,42 +71,46 @@ struct Root: View {
   var body: some View {
     Group {
       if store.ready {
-        // The keyboard safe area shrinks this entire stack, including its menu.
-        VStack(spacing: 0) {
-          TabView(selection: $tab) {
-            NavigationStack {
-              Dashboard(filters: $filters, tab: $tab, draft: $overviewEntry)
-                .editorDestination($overviewEntry) { entry in
-                  Editor(initial: entry) { _ in overviewEntry = nil }.id(entry.id)
-                }
-            }.toolbar(.hidden, for: .tabBar).tag(0)
-            NavigationStack {
-              History(filters: $filters, draft: $historyEntry)
-                .editorDestination($historyEntry) { entry in
-                  Editor(initial: entry) { _ in historyEntry = nil }.id(entry.id)
-                }
-            }.toolbar(.hidden, for: .tabBar).tag(1)
-            NavigationStack {
-              Editor(initial: Entry()) { saved in
-                filters = Filters(period: "All time")
-                newID = UUID()
-                tab = 1
-                historyEntry = saved
-              }.id(newID)
-            }.toolbar(.hidden, for: .tabBar).tag(2)
-            NavigationStack { Categories(parent: nil) }
-              .toolbar(.hidden, for: .tabBar).tag(3)
-            NavigationStack { SettingsPage() }
-              .toolbar(.hidden, for: .tabBar).tag(4)
+        // Reserve menu space inside the keyboard-adjusted safe area.
+        GeometryReader { viewport in
+          VStack(spacing: 0) {
+            TabView(selection: $tab) {
+              NavigationStack {
+                Dashboard(filters: $filters, tab: $tab, draft: $overviewEntry)
+                  .editorDestination($overviewEntry) { entry in
+                    Editor(initial: entry) { _ in overviewEntry = nil }.id(entry.id)
+                  }
+              }.toolbar(.hidden, for: .tabBar).tag(0)
+              NavigationStack {
+                History(filters: $filters, draft: $historyEntry)
+                  .editorDestination($historyEntry) { entry in
+                    Editor(initial: entry) { _ in historyEntry = nil }.id(entry.id)
+                  }
+              }.toolbar(.hidden, for: .tabBar).tag(1)
+              NavigationStack {
+                Editor(initial: Entry()) { saved in
+                  filters = Filters(period: "All time")
+                  newID = UUID()
+                  tab = 1
+                  historyEntry = saved
+                }.id(newID)
+              }.toolbar(.hidden, for: .tabBar).tag(2)
+              NavigationStack { Categories(parent: nil) }
+                .toolbar(.hidden, for: .tabBar).tag(3)
+              NavigationStack { SettingsPage() }
+                .toolbar(.hidden, for: .tabBar).tag(4)
+            }
+            .id(store.resetID)
+            .onChange(of: store.resetID) {
+              overviewEntry = nil
+              historyEntry = nil
+              filters = Filters()
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxHeight: .infinity)
+            BottomMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
           }
-          .id(store.resetID)
-          .onChange(of: store.resetID) {
-            overviewEntry = nil
-            historyEntry = nil
-            filters = Filters()
-          }
-          .scrollDismissesKeyboard(.interactively)
-          BottomMenu(tab: $tab)
+          .frame(width: viewport.size.width, height: viewport.size.height)
         }
       } else {
         Button("Retry opening ledger") { store.load(context) }

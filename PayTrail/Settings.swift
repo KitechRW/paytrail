@@ -23,6 +23,7 @@ struct SettingsPage: View {
   @State var importing = false
   @State var clearing = false
   @State var preview: Ledger?
+  @FocusState private var editingTemplate: Bool
   @State var saved = false
 
   func export(_ name: String, _ data: Data) {
@@ -36,14 +37,20 @@ struct SettingsPage: View {
         Picker("Method", selection: $method) { ForEach(methods, id: \.self) { Text($0) } }
         TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
           .autocorrectionDisabled()
+          .accessibilityIdentifier("template")
+          .focused($editingTemplate)
+          .submitLabel(.done)
+          .onSubmit { editingTemplate = false }
         Text(
           "Use * and # with numeric menu steps, {amount} and optionally {recipient}. Verify on your SIM first. Never include a PIN. Clear the field to disable."
         ).font(.footnote)
         Button(saved ? "Saved" : "Save template") {
+          editingTemplate = false
           var b = store.book
           b.templates[method] = pattern.clean.isEmpty ? nil : pattern.clean
           saved = store.save(b)
         }
+        .accessibilityIdentifier("saveTemplate")
       }
       Section("Backup and restore") {
         Text(
@@ -58,7 +65,16 @@ struct SettingsPage: View {
         Button("Clear all data", role: .destructive) { clearing = true }
       }
     }.navigationTitle("Settings")
+      .toolbar {
+        if editingTemplate {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Done") { editingTemplate = false }.bold()
+          }
+        }
+      }
+      .onDisappear { editingTemplate = false }
       .onChange(of: method, initial: true) {
+        editingTemplate = false
         pattern = store.book.templates[method] ?? ""
         saved = false
       }

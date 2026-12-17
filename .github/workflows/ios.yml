@@ -92,7 +92,7 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" PayTrail-*.ipa* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
   keyboard:
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,14 +103,19 @@ jobs:
           echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
           unzip -q xcodegen.zip -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
-      - name: Verify keyboard and menu on iPhone Simulator
+      - name: Compile keyboard tests before booting Simulator
         run: |
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcodebuild -version
           xcrun simctl list runtimes
-          xcrun simctl list devices available
-          xcodebuild -showdestinations -scheme PayTrail -project PayTrail.xcodeproj
-          device=$(xcrun simctl list devices available -j | jq -r '[.devices[] | .[] | select(.name | startswith("iPhone"))] | (map(select(.name == "iPhone 16"))[0] // first) | .udid // empty')
-          test -n "$device"
-          xcrun simctl boot "$device"
-          xcodebuild -quiet -project PayTrail.xcodeproj -scheme PayTrail -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
+          device=$(xcrun simctl list devices available -j | jq -er '.devices["com.apple.CoreSimulator.SimRuntime.iOS-18-5"][] | select(.name == "iPhone 16") | .udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcodebuild -quiet -project PayTrail.xcodeproj -scheme PayTrail -destination "platform=iOS Simulator,id=$device" -derivedDataPath TestBuild build-for-testing
+      - name: Wait for iOS 18.5 to finish starting
+        timeout-minutes: 6
+        run: |
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl bootstatus "$DEVICE" -b
+      - name: Check menu position and keyboard dismissal
+        timeout-minutes: 8
+        run: |
+          xcodebuild -project PayTrail.xcodeproj -scheme PayTrail -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath TestBuild -parallel-testing-enabled NO test-without-building
