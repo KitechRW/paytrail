@@ -27,7 +27,12 @@ jobs:
         with:
           persist-credentials: false
       - run: swiftc PayTrail/Ledger.swift Tests/main.swift -o /tmp/check && /tmp/check
-      - run: brew install xcodegen && xcodegen generate
+      - name: Generate project with verified universal XcodeGen
+        run: |
+          curl --fail --location --retry 3 --output xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - run: xcodebuild -quiet -project PayTrail.xcodeproj -scheme PayTrail -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
       - name: Build and package
         if: github.event_name != 'pull_request'
