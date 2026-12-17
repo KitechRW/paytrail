@@ -47,6 +47,10 @@ struct Editor: View {
     item.reference = item.reference.clean
     item.purpose = item.purpose.clean
     var b = store.book
+    if item.repeatsConfirmation(in: b) {
+      problem = "This confirmation is already recorded."
+      return
+    }
     b.entries.removeAll { $0.id == item.id }
     b.entries.append(item)
     if store.save(b) {
@@ -77,6 +81,14 @@ struct Editor: View {
 
   var body: some View {
     Form {
+      if item.importedMessage == true {
+        Section("M-Money • Review before saving") {
+          if let id = item.confirmationID { LabeledContent("Transaction ID", value: id) }
+          Text(
+            "Check for an existing entry, verify the amount, name and date, then choose a category and status. Missing dates default to now."
+          ).font(.footnote)
+        }
+      }
       Section {
         HStack {
           TextField("Amount", text: $amount).keyboardType(.numberPad)
@@ -89,6 +101,16 @@ struct Editor: View {
         }
         DatePicker("Date", selection: $item.date)
         Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
+      }
+      if original == nil && item.importedMessage != true {
+        Section("M-Money confirmation") {
+          PasteButton(payloadType: String.self) { values in
+            if let message = values.first { MoneyInbox.shared.receive(message) }
+          }
+          Text(
+            "Copy one payment or receipt SMS in Messages, then paste it here to review a separate draft."
+          ).font(.footnote)
+        }
       }
       Section("Payment details") {
         VStack(alignment: .leading, spacing: 4) {
@@ -131,7 +153,7 @@ struct Editor: View {
           }
         }
       }
-      helper
+      if item.importedMessage != true { helper }
       Section {
         Button("Save transaction", action: save).bold()
         if original != nil {
@@ -139,6 +161,8 @@ struct Editor: View {
             item.id = UUID()
             item.date = Date()
             item.receipt = nil
+            item.confirmationID = nil
+            item.importedMessage = nil
             item.status = "Pending"
           }
           Button("Delete transaction", role: .destructive) { deleting = true }

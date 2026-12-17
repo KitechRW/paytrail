@@ -23,6 +23,8 @@ struct Entry: Codable, Identifiable {
   var payee = "", reference = "", purpose = "", notes = ""
   var category: UUID?, child: UUID?
   var receipt: Data?
+  var confirmationID: String?
+  var importedMessage: Bool?
   var spending: Int { direction == "Expense" && status == "Successful" ? amount : 0 }
   func code(_ pattern: String) -> String? {
     guard Ledger.valid(pattern), amount > 0,
@@ -116,5 +118,103 @@ struct Filters {
           || [e.payee, e.purpose, e.notes, e.reference].joined(separator: " ")
             .localizedCaseInsensitiveContains(query))
     }.sorted { $0.date > $1.date }
+  }
+}
+
+// Only the parsed fields survive import. No SMS body, balance or PIN is retained.
+enum MoneyMessage {
+  static func parse(_ text: String) -> Entry? {
+    guard text.count <= 2048 else { return nil }
+    let line = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    func groups(_ pattern: String) -> [[String]] {
+      guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
+        return []
+      }
+      return re.matches(in: line, range: NSRange(line.startIndex..., in: line)).map { match in
+        (1..<match.numberOfRanges).map { index in
+          Range(match.range(at: index), in: line).map { String(line[$0]) } ?? ""
+        }
+      }
+    }
+    guard
+      groups(
+        #"\b(failed|unsuccessful|revers(?:al|ed)|declined|pending|cancelled|canceled|OTP|PIN|verification code|password|request|not completed)\b"#
+      ).isEmpty
+    else { return nil }
+    // The transfer receipt places its amount before the verb. Match only
+    // the transaction portion, ignoring balances and promotional dial codes.
+    let transfers = groups(
+      #"(?:^|\*S\*)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\s*(?:RWF|FRW)\s+transferred to (.{1,90}?)\s*\(([0-9]{5,15})\) at ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})"#
+    )
+    if let t = transfers.first {
+      guard transfers.count == 1, let amount = Int(t[0].replacingOccurrences(of: ",", with: "")),
+        amount > 0,
+        let date = timestamp(t[3])
+      else { return nil }
+      var entry = Entry(
+        amount: amount, date: date, status: "Draft", payee: t[1].clean, reference: t[2],
+        purpose: "M-Money")
+      entry.importedMessage = true
+      if let fee = groups(#"\bFee:\s*([0-9,]+)\s*(?:RWF|FRW)\b"#).first?.first {
+        entry.notes = "Fee: " + fee + " RWF (excluded from amount)"
+      }
+      return entry
+    }
+    let value = #"(?:RWF|FRW)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.00)?\s*(?:RWF|FRW)?"#
+    let action = #"(payment of|paid|sent|transferred|received)"#
+    let matches = groups(
+      #"\b"# + action + #"\s+"# + value
+        + #"\s+(to|from)\s+(.{1,100}?)(?=\s+(?:on|at|has been|was|via|fee|balance|new balance|transaction ID|txid|with|your)\b|[.,;](?: |$)|$)"#
+    )
+    guard matches.count == 1, let m = matches.first,
+      let amount = Int(m[1].replacingOccurrences(of: ",", with: "")), amount > 0,
+      !groups(#"(?:\b(?:RWF|FRW)\s*[0-9]|[0-9]\s*(?:RWF|FRW)\b)"#).isEmpty
+    else { return nil }
+    let received = m[0].lowercased() == "received"
+    guard received == (m[2].lowercased() == "from") else { return nil }
+    var entry = Entry(amount: amount)
+    entry.importedMessage = true
+    entry.direction = received ? "Income" : "Expense"
+    entry.status = "Draft"
+    entry.payee = m[3].clean
+    entry.purpose = "M-Money"
+    if let parts = groups(#"\b(?:to|from)\s+(.+?)\s+\(?([0-9]{5,15})\)?(?=\s|[.,;]|$)"#).first,
+      entry.payee.hasSuffix(parts[1]) || entry.payee.hasSuffix(parts[1] + ")")
+    {
+      entry.payee = parts[0].clean
+      entry.reference = parts[1]
+    }
+    if m[0].lowercased().hasPrefix("pa") { entry.method = "MoMo Pay" }
+    let identifiers = groups(
+      #"\b(?:tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
+    guard identifiers.count <= 1 else { return nil }
+    entry.confirmationID = identifiers.first?.first?.uppercased()
+    if let stamp = groups(#"\b([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(?::[0-9]{2})?)\b"#)
+      .first?.first
+    {
+      guard let date = timestamp(stamp) else { return nil }
+      entry.date = date
+    }
+    return entry
+  }
+
+  private static func timestamp(_ stamp: String) -> Date? {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "Africa/Kigali")
+    formatter.dateFormat = stamp.count == 16 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd HH:mm:ss"
+    return formatter.date(from: stamp)
+  }
+}
+
+extension Entry {
+  func repeatsConfirmation(in book: Ledger) -> Bool {
+    guard importedMessage == true else { return false }
+    return book.entries.contains { other in
+      guard other.id != id else { return false }
+      if let confirmationID { return other.confirmationID == confirmationID }
+      return !reference.isEmpty && other.reference == reference && other.amount == amount
+        && other.direction == direction && abs(other.date.timeIntervalSince(date)) < 1
+    }
   }
 }

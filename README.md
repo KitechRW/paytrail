@@ -35,3 +35,11 @@ Optional Drive delivery runs on trusted develop/main builds only. Set PAYTRAIL_F
 ## Physical-device checklist
 
 Test offline creation, inline categories, relaunch, receipt selection, duplicate, archive and reassignment. Confirm that only successful expenses affect totals. Check large text, VoiceOver, reduced motion, the single iOS Call prompt and cancellation of Phone handoff. Export and restore a disposable ledger and confirm invalid backups leave existing records intact.
+
+## Review an M-Money confirmation
+
+In Messages, copy a single English RWF transfer or payment confirmation. In PayTrail open New and use Paste under M-Money confirmation. Check the draft against the provider receipt, choose a category, select the outcome and save. Check for a pending manual entry first to avoid counting it twice. Incoming receipts default to Income and outgoing transfers to Expense. Choose Transfer for movement between your own accounts. Recognized transfer fees are kept in Notes and excluded from the amount. Dates in the supported timestamp format use Kigali time. Other messages can default to the current date.
+
+For new messages on iPhone, create a personal Message automation in Shortcuts. Filter by the actual sender if available and a specific phrase such as “RWF transferred to”. Add PayTrail’s **Review M-Money confirmation** action. Set its Confirmation message parameter to the incoming message’s Content from Shortcut Input. The phone may require unlocking. Test first with fictional text. No historical inbox access or automatic saving is provided. The action opens the app and holds one pending draft in memory.
+
+The parser runs locally and does not authenticate the sender. Never pass PINs, passwords, OTPs or unrelated texts. PayTrail does not save raw messages. Matching transaction IDs are blocked. For transfers without an ID the fallback checks the same reference, amount, direction and timestamp, so edits or missing fields can prevent a match.

@@ -63,6 +63,7 @@ func money(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "
 struct Root: View {
   @Environment(\.modelContext) private var context
   @StateObject private var store = Store()
+  @ObservedObject private var inbox = MoneyInbox.shared
   @State private var tab = 0
   @State private var newID = UUID()
   @State private var filters = Filters()
@@ -94,6 +95,22 @@ struct Root: View {
                   tab = 1
                   historyEntry = saved
                 }.id(newID)
+                  .editorDestination($inbox.pending) { entry in
+                    if entry.repeatsConfirmation(in: store.book) {
+                      ContentUnavailableView(
+                        "Already recorded", systemImage: "checkmark.circle",
+                        description: Text(
+                          "A matching transaction is already in this ledger. Check Transactions before adding another."
+                        ))
+                    } else {
+                      Editor(initial: entry) { _ in
+                        inbox.pending = nil
+                        historyEntry = nil
+                        filters = Filters(period: "All time")
+                        tab = 1
+                      }.id(entry.id)
+                    }
+                  }
               }.toolbar(.hidden, for: .tabBar).tag(2)
               NavigationStack { Categories(parent: nil) }
                 .toolbar(.hidden, for: .tabBar).tag(3)
@@ -102,6 +119,7 @@ struct Root: View {
             }
             .id(store.resetID)
             .onChange(of: store.resetID) {
+              inbox.pending = nil
               overviewEntry = nil
               historyEntry = nil
               filters = Filters()
@@ -117,6 +135,15 @@ struct Root: View {
       }
     }
     .task { store.load(context) }
+    .onChange(of: inbox.issue, initial: true) {
+      if let issue = inbox.issue {
+        store.error = issue
+        inbox.issue = nil
+      }
+    }
+    .onChange(of: inbox.pending?.id, initial: true) {
+      if inbox.pending != nil { tab = 2 }
+    }
     .environmentObject(store)
     .alert(
       "Ledger unavailable",

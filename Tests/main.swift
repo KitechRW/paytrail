@@ -35,3 +35,29 @@ for invalid in [
   precondition(Ledger.phoneURL(invalid) == nil)
 }
 print("Ledger checks passed")
+let merchant = MoneyMessage.parse(
+  "TxId: 12345678. Your payment of 1,250 RWF to Test Store 001234 has been completed at 2026-12-15 12:30:00. Balance 999 RWF."
+)
+precondition(merchant?.amount == 1250 && merchant?.payee == "Test Store")
+precondition(merchant?.reference == "001234" && merchant?.confirmationID == "12345678")
+precondition(merchant?.status == "Draft" && merchant?.spending == 0)
+let incoming = MoneyMessage.parse("You have received RWF 2500 from Jane on 2026-11-30 08:00:00.")
+precondition(incoming?.direction == "Income" && incoming?.payee == "Jane")
+for invalid in [
+  "Payment of 300 RWF to Ada failed", "Reversal of payment of 150 RWF to Shop", "OTP 1234",
+  "Your balance is 100 RWF", "Sent 400 RWF to Test. Sent 100 RWF to Test.",
+] {
+  precondition(MoneyMessage.parse(invalid) == nil)
+}
+print("Message checks passed")
+let transferText =
+  "*165*S*800 RWF transferred to Test Person (250700000000) at 2025-01-02 12:00:00 .Fee: 20RWF.Balance: 9999RWF.Dial *123# for offers *EN#"
+let transferred = MoneyMessage.parse(transferText)!
+precondition(transferred.amount == 800 && transferred.reference == "250700000000")
+precondition(transferred.payee == "Test Person" && transferred.status == "Draft")
+precondition(transferred.notes == "Fee: 20 RWF (excluded from amount)")
+precondition(transferred.date == ISO8601DateFormatter().date(from: "2025-01-02T10:00:00Z"))
+let repeated = MoneyMessage.parse(transferText)!
+precondition(repeated.repeatsConfirmation(in: Ledger(entries: [transferred])))
+precondition(MoneyMessage.parse(transferText + " " + transferText) == nil)
+print("Transfer confirmation checks passed")
