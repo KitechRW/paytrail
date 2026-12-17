@@ -1,0 +1,39 @@
+name: iOS Build
+on:
+  push:
+    branches: [develop, main]
+    tags: ['v*']
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paytrail-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swiftc PayTrail/Ledger.swift Tests/main.swift -o /tmp/check && /tmp/check
+      - run: brew install xcodegen && xcodegen generate
+      - run: xcodebuild -quiet -project PayTrail.xcodeproj -scheme PayTrail -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Build and package
+        if: github.event_name != 'pull_request'
+        run: |
+          xcodebuild -quiet -project PayTrail.xcodeproj -scheme PayTrail -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/PayTrail.app Payload/
+          /usr/libexec/PlistBuddy -c 'Print :UILaunchScreen' Payload/PayTrail.app/Info.plist
+          ipa="PayTrail-$GITHUB_RUN_NUMBER-unsigned.ipa"
+          ditto -c -k --keepParent Payload "$ipa"
+          shasum -a 256 "$ipa" > "$ipa.sha256"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: PayTrail-${{ github.run_number }}-unsigned
+          path: PayTrail-*.ipa*
