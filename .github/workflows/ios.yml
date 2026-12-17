@@ -55,7 +55,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y rclone
       - name: Upload versioned and latest packages
         env:
-          CONFIG: ${{ secrets.GDRIVE_RCLONE_CONFIG }}
+          CONFIG: ${{ secrets.GDRIVE_RCLONE_CONFIG || secrets.KITECHTV_RCLONE_CONFIG }}
           FOLDER: ${{ secrets.PAYTRAIL_FOLDER_ID }}
         run: |
           umask 077
@@ -63,12 +63,14 @@ jobs:
           export RCLONE_CONFIG="$RUNNER_TEMP/paytrail.conf"
           trap 'rm -f "$RCLONE_CONFIG"' EXIT
           printf '%s\n' "$CONFIG" > "$RCLONE_CONFIG"
+          remote=$(awk -F'[][]' '/^\[[^]]+\][[:space:]]*$/ {print $2; exit}' "$RCLONE_CONFIG")
+          test -n "$remote" || { echo "::error::Missing rclone remote"; exit 1; }
           ipa="PayTrail-$GITHUB_RUN_NUMBER-unsigned.ipa"
           sha256sum -c "$ipa.sha256"
           cp "$ipa" PayTrail-latest-unsigned.ipa
           sha256sum PayTrail-latest-unsigned.ipa > PayTrail-latest-unsigned.ipa.sha256
           for file in PayTrail-*.ipa*; do
-            rclone copyto "$file" "drive:$file" --drive-root-folder-id "$FOLDER"
+            rclone copyto "$file" "${remote}:$file" --drive-root-folder-id "$FOLDER"
           done
   release:
     needs: build

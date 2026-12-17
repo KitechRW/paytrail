@@ -32,7 +32,7 @@ Choose your signing team and a unique bundle identifier for physical-device buil
 
 Pull requests run ledger checks and a simulator compile. Pushes to develop and main also build an unsigned iPhone IPA and SHA-256 file in Actions. Download the artifact, unzip it and run shasum -a 256 -c on the .sha256 file. Sign the IPA for your own device before installation. Version tags beginning with v create public GitHub releases.
 
-Optional Drive delivery runs on trusted develop/main builds only. Use a dedicated restricted rclone remote named drive. Configure repository secrets GDRIVE_RCLONE_CONFIG and PAYTRAIL_FOLDER_ID and set the Actions variable PAYTRAIL_DRIVE_UPLOAD to true. The job copies versioned and latest packages with checksums. It never receives ledger data. Protect branches and review workflow changes before enabling secrets.
+Optional Drive delivery runs on trusted develop/main builds only. Set PAYTRAIL_FOLDER_ID as a repository secret and allow access to GDRIVE_RCLONE_CONFIG or, as a fallback, KITECHTV_RCLONE_CONFIG. The first remote in the selected config is used. A shared credential carries its full Drive permissions, even when the upload folder is restricted. Limit organization secret access to selected repositories and review workflow changes. Set the Actions variable PAYTRAIL_DRIVE_UPLOAD to true to enable delivery. The job copies versioned and latest packages with checksums. It never receives ledger data. Protect branches and review workflow changes before enabling secrets.
 
 ## Physical-device checklist
 
