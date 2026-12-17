@@ -9,7 +9,6 @@ struct Editor: View {
     @State var adding: Grouping?
     @State var deleting = false
     @State var photo: PhotosPickerItem?
-    @State var feedback = ""
     @State var problem = ""
     let newTab: Bool
     let done: (Entry) -> Void
@@ -52,13 +51,7 @@ struct Editor: View {
         Section("USSD · Never enter a PIN here") {
             if let e = original, e.method == item.method, e.amount == Int(amount), e.reference == item.reference,
                let code = e.code(store.book.templates[e.method] ?? "") {
-                Text(code).font(.title3.monospaced()).textSelection(.enabled)
-                Button("Copy code") {
-                    let board = UIPasteboard.general
-                    board.setItems([["public.utf8-plain-text":code]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(120)])
-                    feedback = board.string == code ? "Copied for two minutes." : "Touch and hold the code to copy manually."
-                }
-                if !feedback.isEmpty { Text(feedback) }
+                CodeCard(code:code,method:e.method).id(code)
                 Text("Paste in Phone. Check the recipient and amount, complete the provider prompts, then return to update the status and save.")
             } else {
                 Text("Use your provider’s menu manually. To preview a code, configure a template in Settings and save this entry with any required numeric reference.")
@@ -99,7 +92,6 @@ struct Editor: View {
                         item.date = Date()
                         item.receipt = nil
                         item.status = "Pending"
-                        feedback = ""
                     }
                     Button("Delete transaction",role:.destructive) { deleting = true }
                 }
