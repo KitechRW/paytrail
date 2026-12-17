@@ -10,13 +10,13 @@ struct Editor: View {
   @State var deleting = false
   @State var photo: PhotosPickerItem?
   @State var problem = ""
-  let newTab: Bool
+  private enum Field: Int { case amount, recipient, reference, purpose, notes }
+  @FocusState private var field: Field?
   let done: (Entry) -> Void
 
-  init(initial: Entry, newTab: Bool = false, done: @escaping (Entry) -> Void) {
+  init(initial: Entry, done: @escaping (Entry) -> Void) {
     _item = State(initialValue: initial)
     _amount = State(initialValue: initial.amount == 0 ? "" : String(initial.amount))
-    self.newTab = newTab
     self.done = done
   }
 
@@ -77,15 +77,40 @@ struct Editor: View {
   var body: some View {
     Form {
       Section {
-        TextField("Amount in RWF", text: $amount).keyboardType(.numberPad).font(.title.bold())
+        HStack {
+          TextField("Amount", text: $amount).keyboardType(.numberPad)
+            .font(.title.bold().monospacedDigit()).accessibilityIdentifier("amount").focused(
+              $field, equals: .amount)
+          Text("RWF").font(.headline).foregroundStyle(.secondary)
+        }.padding(.vertical, 6)
         Picker("Direction", selection: $item.direction) {
           ForEach(directions, id: \.self) { Text($0) }
         }
         DatePicker("Date", selection: $item.date)
         Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
-        TextField("Payee", text: $item.payee)
-        TextField("Phone, merchant or bank reference", text: $item.reference)
-        TextField("Purpose", text: $item.purpose)
+      }
+      Section("Payment details") {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Recipient").font(.caption).foregroundStyle(.secondary)
+          TextField("Person or business", text: $item.payee)
+            .accessibilityIdentifier("recipient").focused($field, equals: .recipient).submitLabel(
+              .next
+            )
+            .onSubmit { field = .reference }
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Reference").font(.caption).foregroundStyle(.secondary)
+          TextField("Phone, merchant or bank reference", text: $item.reference)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .focused($field, equals: .reference).submitLabel(.next)
+            .onSubmit { field = .purpose }
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Purpose").font(.caption).foregroundStyle(.secondary)
+          TextField("What is this for?", text: $item.purpose)
+            .focused($field, equals: .purpose).submitLabel(.done)
+            .onSubmit { field = nil }
+        }
       }
       Section {
         selection(nil, $item.category)
@@ -93,7 +118,7 @@ struct Editor: View {
       }
       Section("User-entered outcome") {
         Picker("Status", selection: $item.status) { ForEach(statuses, id: \.self) { Text($0) } }
-        TextField("Notes", text: $item.notes, axis: .vertical)
+        TextField("Notes", text: $item.notes, axis: .vertical).focused($field, equals: .notes)
         PhotosPicker(selection: $photo, matching: .images) {
           Label("Choose receipt", systemImage: "paperclip")
         }
@@ -123,7 +148,20 @@ struct Editor: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
-      if !newTab { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+      ToolbarItemGroup(placement: .keyboard) {
+        Button {
+          field = Field(rawValue: (field?.rawValue ?? 0) - 1)
+        } label: {
+          Image(systemName: "chevron.up")
+        }.disabled(field == .amount).accessibilityLabel("Previous field")
+        Button {
+          field = Field(rawValue: (field?.rawValue ?? 0) + 1)
+        } label: {
+          Image(systemName: "chevron.down")
+        }.disabled(field == .notes).accessibilityLabel("Next field")
+        Spacer()
+        Button("Done") { field = nil }.bold()
+      }
     }
     .onChange(of: item.category) { item.child = nil }
     .task(id: photo) {
@@ -137,7 +175,7 @@ struct Editor: View {
       }
       if !Task.isCancelled { item.receipt = data }
     }
-    .sheet(item: $adding) { g in
+    .editorDestination($adding) { g in
       GroupForm(group: g) { created in
         if created.parent == nil { item.category = created.id } else { item.child = created.id }
       }
@@ -199,7 +237,7 @@ struct Categories: View {
       }
     }.navigationTitle(parent == nil ? "Categories" : store.book.name(parent))
       .toolbar { EditButton() }
-      .sheet(item: $editing) { g in GroupForm(group: g) { _ in } }
+      .editorDestination($editing) { g in GroupForm(group: g) { _ in } }
   }
 }
 
@@ -229,9 +267,9 @@ struct GroupForm: View {
     let used =
       b.entries.contains { $0.category == group.id || $0.child == group.id }
       || !b.options(group.id).isEmpty
-    NavigationStack {
+    Group {
       Form {
-        TextField("Name", text: $group.name)
+        TextField("Name", text: $group.name).submitLabel(.done)
         if exists { Toggle("Archived", isOn: $group.archived) }
         Button("Save") {
           var next = b
@@ -259,7 +297,7 @@ struct GroupForm: View {
         }
         if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
       }.navigationTitle(group.parent == nil ? "Category" : "Subcategory")
-        .toolbar { Button("Cancel") { dismiss() } }
+        .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
           "Delete and move any linked records?", isPresented: $confirm, titleVisibility: .visible
         ) {

@@ -87,7 +87,10 @@ struct SettingsPage: View {
         titleVisibility: .visible, presenting: preview
       ) { next in
         Button("Replace everything", role: .destructive) {
-          if store.save(next) { pattern = next.templates[method] ?? "" }
+          if store.save(next) {
+            store.resetID = UUID()
+            pattern = next.templates[method] ?? ""
+          }
         }
       }
       .confirmationDialog(
@@ -96,6 +99,7 @@ struct SettingsPage: View {
       ) {
         Button("Erase and reset", role: .destructive) {
           if store.save(Ledger()) {
+            store.resetID = UUID()
             pattern = ""
           }
         }

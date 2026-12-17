@@ -11,6 +11,7 @@ import SwiftUI
   @Published var book = Ledger()
   @Published var error: String?
   @Published var ready = false
+  @Published var resetID = UUID()
   private var snapshot: Snapshot?
   private var context: ModelContext?
 
@@ -65,39 +66,53 @@ struct Root: View {
   @State private var tab = 0
   @State private var newID = UUID()
   @State private var filters = Filters()
-  @State private var draft: Entry?
+  @State private var overviewEntry: Entry?
+  @State private var historyEntry: Entry?
   var body: some View {
     Group {
       if store.ready {
-        TabView(selection: $tab) {
-          NavigationStack {
-            Dashboard(filters: $filters, tab: $tab, draft: $draft)
-          }.tabItem { Label("Overview", systemImage: "chart.pie") }.tag(0)
-          NavigationStack {
-            History(filters: $filters, draft: $draft)
-          }.tabItem { Label("Transactions", systemImage: "list.bullet") }.tag(1)
-          NavigationStack {
-            Editor(initial: Entry(), newTab: true) { saved in
-              filters = Filters(period: "All time")
-              newID = UUID()
-              tab = 1
-              draft = saved
-            }.id(newID)
-          }.tabItem { Label("New", systemImage: "plus.circle.fill") }.tag(2)
-          NavigationStack { Categories(parent: nil) }.tabItem {
-            Label("Categories", systemImage: "square.grid.2x2")
-          }.tag(3)
-          NavigationStack { SettingsPage() }.tabItem { Label("Settings", systemImage: "gearshape") }
-            .tag(4)
+        // The keyboard safe area shrinks this entire stack, including its menu.
+        VStack(spacing: 0) {
+          TabView(selection: $tab) {
+            NavigationStack {
+              Dashboard(filters: $filters, tab: $tab, draft: $overviewEntry)
+                .editorDestination($overviewEntry) { entry in
+                  Editor(initial: entry) { _ in overviewEntry = nil }.id(entry.id)
+                }
+            }.toolbar(.hidden, for: .tabBar).tag(0)
+            NavigationStack {
+              History(filters: $filters, draft: $historyEntry)
+                .editorDestination($historyEntry) { entry in
+                  Editor(initial: entry) { _ in historyEntry = nil }.id(entry.id)
+                }
+            }.toolbar(.hidden, for: .tabBar).tag(1)
+            NavigationStack {
+              Editor(initial: Entry()) { saved in
+                filters = Filters(period: "All time")
+                newID = UUID()
+                tab = 1
+                historyEntry = saved
+              }.id(newID)
+            }.toolbar(.hidden, for: .tabBar).tag(2)
+            NavigationStack { Categories(parent: nil) }
+              .toolbar(.hidden, for: .tabBar).tag(3)
+            NavigationStack { SettingsPage() }
+              .toolbar(.hidden, for: .tabBar).tag(4)
+          }
+          .id(store.resetID)
+          .onChange(of: store.resetID) {
+            overviewEntry = nil
+            historyEntry = nil
+            filters = Filters()
+          }
+          .scrollDismissesKeyboard(.interactively)
+          BottomMenu(tab: $tab)
         }
       } else {
         Button("Retry opening ledger") { store.load(context) }
       }
     }
     .task { store.load(context) }
-    .sheet(item: $draft) { entry in
-      NavigationStack { Editor(initial: entry) { _ in draft = nil } }
-    }
     .environmentObject(store)
     .alert(
       "Ledger unavailable",
