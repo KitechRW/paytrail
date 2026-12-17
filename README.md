@@ -14,9 +14,7 @@ No backend or remote analytics. SwiftData stores one local ledger snapshot, incl
 
 Settings accepts a provider-confirmed template with numeric menu segments, {amount} and optionally {recipient}. Leave uncertain routes blank. Never enter credentials, PINs or secrets in any field. Templates are also included in backups. Review imported templates before use.
 
-Copy code uses the local pasteboard with a two-minute expiry. Paste in Phone, verify the recipient and amount, and follow your provider's instructions. Copying cannot verify or record a payment.
-
-The experimental Settings toggle adds **Try in Phone**. It requests a standard tel URL with the trailing hash encoded after explicit confirmation. [Apple documents restrictions on star and hash characters](https://developer.apple.com/library/archive/featuredarticles/iPhoneURLScheme_Reference/PhoneLinks/PhoneLinks.html). A successful URL open cannot confirm dialing, a USSD response or payment. Test on a physical phone with a carrier-confirmed nonfinancial query before relying on this behavior. Cancel if the displayed code differs. PayTrail does not read responses or retry.
+Review the code on a saved transaction and tap **Pay via USSD**. PayTrail opens the iOS Call prompt directly. Check the code and SIM before confirming. If the menu does not open, dial manually. Verify the recipient and amount with your provider and record the result yourself. Opening Phone or cancelling leaves the ledger unchanged.
 
 ## Build
 
@@ -36,4 +34,4 @@ Optional Drive delivery runs on trusted develop/main builds only. Set PAYTRAIL_F
 
 ## Physical-device checklist
 
-Test offline creation, inline categories, relaunch, receipt selection, duplicate, archive and reassignment. Confirm that only successful expenses affect totals. Check large text, VoiceOver, reduced motion, clipboard expiry and cancellation of Phone handoff. Export and restore a disposable ledger and confirm invalid backups leave existing records intact.
+Test offline creation, inline categories, relaunch, receipt selection, duplicate, archive and reassignment. Confirm that only successful expenses affect totals. Check large text, VoiceOver, reduced motion, the single iOS Call prompt and cancellation of Phone handoff. Export and restore a disposable ledger and confirm invalid backups leave existing records intact.

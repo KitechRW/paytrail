@@ -15,7 +15,6 @@ struct LocalFile: FileDocument {
 
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
-  @AppStorage("tryPhone") private var enabled = false
   @State var method = methods[0]
   @State var pattern = ""
   @State var file = LocalFile(Data())
@@ -45,12 +44,6 @@ struct SettingsPage: View {
           b.templates[method] = pattern.clean.isEmpty ? nil : pattern.clean
           saved = store.save(b)
         }
-      }
-      Section("Experimental") {
-        Toggle("Show Try in Phone", isOn: $enabled)
-        Text(
-          "Offer a confirmed handoff for configured codes. iOS may block USSD links or open Phone without dialing. Use Copy code if needed."
-        ).font(.footnote)
       }
       Section("Backup and restore") {
         Text(
@@ -104,7 +97,6 @@ struct SettingsPage: View {
         Button("Erase and reset", role: .destructive) {
           if store.save(Ledger()) {
             pattern = ""
-            enabled = false
           }
         }
       }

@@ -64,7 +64,7 @@ struct Editor: View {
       {
         CodeCard(code: code, method: e.method).id(code)
         Text(
-          "Paste in Phone. Check the recipient and amount, complete the provider prompts, then return to update the status and save."
+          "Check the code before tapping Call. Verify the recipient and amount with your provider, then return to record the outcome."
         )
       } else {
         Text(
