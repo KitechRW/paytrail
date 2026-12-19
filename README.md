@@ -71,7 +71,7 @@ Recent recipients fills a selected successful outgoing payment from the same rou
 
 ## Quick Pay and spending trends
 
-Under the balances, tap Import SMS to review a copied confirmation or Quick Pay to select a saved template, recipient and amount. Verify the generated code and SIM. Pay saves a pending transaction before opening Phone. New payments use Other when available. Review a matching SMS to update the existing entry. Tap Pay Moto for Transport / Moto.
+Under the balances, tap Paste SMS to review a copied confirmation or Quick Pay to select a saved template, recipient and amount. Verify the generated code and SIM. Pay saves a pending transaction before opening Phone. New payments use Other when available. Review a matching SMS to update the existing entry. Tap Pay Moto for Transport / Moto.
 
 Quick Pay ranks payment actions by template, category, subcategory and purpose across recipients. Quick Pay preselects the highest-ranked action. Change the fields and tap Pin to keep a separate alternative even without a transaction. Switch between them in Quick actions. Pins store no amount or recipient. Pinned actions come first, followed by frequency and recency. Swipe right on an eligible transaction to pin or unpin its action. Actions reuse the classification and selected template, with blank recipient and amount fields and suggested amounts based on the action. Pay Moto remains available from New. Pins from versions before template-specific actions must be pinned again. Settings → Additional templates supports adding, editing and deleting named MTN templates. Deleting a template leaves its payments in the ledger. Backups include templates and pinned action keys.
 

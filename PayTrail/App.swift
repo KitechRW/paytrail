@@ -331,7 +331,7 @@ struct Dashboard: View {
         Text("Last reported balances")
       } footer: {
         Text(
-          "Paste one MoMo, BK or Equity SMS. Balances come from saved receipts and may be out of date."
+          "Copy a MoMo, BK or Equity SMS to enable Paste SMS. Copy again to retry. Balances come from saved receipts and may be out of date."
         )
       }
       Controls(f: $scope)

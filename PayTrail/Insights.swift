@@ -82,21 +82,41 @@ private struct PaymentLabel: View {
   }
 }
 
+// Share only the clipboard revision across screens. Never cache the SMS.
+@MainActor private final class SMSClipboard: ObservableObject {
+  static let shared = SMSClipboard()
+  @Published private(set) var available = false
+  private var pastedRevision: Int?
+
+  func refresh() {
+    let board = UIPasteboard.general
+    let ready = board.changeCount != pastedRevision && board.hasStrings
+    if available != ready { available = ready }
+  }
+
+  func paste() -> String? {
+    let board = UIPasteboard.general
+    let revision = board.changeCount
+    defer { refresh() }
+    guard revision != pastedRevision, board.hasStrings, let text = board.string else {
+      return nil
+    }
+    pastedRevision = revision
+    return text.clean.isEmpty ? nil : text
+  }
+}
+
 struct SMSPaste: View {
-  var title = "Import SMS"
+  var title = "Paste SMS"
   var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
 
   @Environment(\.scenePhase) private var scenePhase
-  @State private var hasText = false
+  @ObservedObject private var clipboard = SMSClipboard.shared
   @State private var missingText = false
-
-  private func refreshAvailability() {
-    hasText = UIPasteboard.general.hasStrings
-  }
 
   var body: some View {
     Button {
-      guard let message = UIPasteboard.general.string, !message.clean.isEmpty else {
+      guard let message = clipboard.paste() else {
         missingText = true
         return
       }
@@ -105,15 +125,19 @@ struct SMSPaste: View {
       PaymentLabel(title: title, icon: "doc.on.clipboard")
     }
     .buttonStyle(.plain)
-    .disabled(!hasText)
-    .opacity(hasText ? 1 : 0.42)
-    .onChange(of: scenePhase, initial: true) { _, phase in
-      if phase == .active { refreshAvailability() }
+    .disabled(!clipboard.available)
+    .opacity(clipboard.available ? 1 : 0.42)
+    .onAppear { clipboard.refresh() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { clipboard.refresh() }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
-      if scenePhase == .active { refreshAvailability() }
+      if scenePhase == .active { clipboard.refresh() }
     }
-    .accessibilityHint(hasText ? "Paste a copied confirmation for review" : "Copy an SMS first")
+    .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.removedNotification)) { _ in
+      clipboard.refresh()
+    }
+    .accessibilityHint(clipboard.available ? "Paste a copied confirmation for review" : "Copy an SMS first")
     .alert("No SMS available", isPresented: $missingText) {
       Button("OK", role: .cancel) {}
     } message: {
