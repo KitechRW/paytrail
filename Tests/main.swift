@@ -450,3 +450,27 @@ precondition(ussdBook.entries.count == 1 && ussdBook.entries[0].status == "Succe
 precondition(ussdBook.latestBalance(.bk)?.amount == 19154 && ussdEntry.repeatsConfirmation(in: ussdBook))
 precondition(MoneyMessage.parse(ussdReceipt.replacingOccurrences(of: "USSD", with: "UNKNOWN")) == nil)
 print("BK USSD receipt and pending transfer checks passed")
+
+var providers = Ledger()
+providers.templates[momoKey] = "*182*1*{recipient}*{amount}#"
+providers.templates[bkKey] = bkMenu
+let namedBK = NamedTemplate(name: "BK direct", route: bkKey, pattern: bkShortcut)
+providers.extraTemplates = [namedBK]
+precondition(providers.valid && providers.motoMethods == [momoKey])
+precondition(!Ledger.verifiedTemplate(bkShortcut, route: momoKey))
+precondition(!Ledger.verifiedTemplate("*182*1*{recipient}*{amount}#", route: bkKey))
+precondition(!Ledger.verifiedTemplate("*334*1234*2*4*{eKashID}*1*{amount}#", route: bkKey))
+let restoredProviders = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(providers))
+precondition(restoredProviders.pattern(for: bkPending) == bkMenu)
+var presetBook = restoredProviders.preparingMoto()!
+precondition(providers.motoCategoryID == nil && providers.entries.isEmpty)
+var bkFare = bkPending
+bkFare.templateKey = namedBK.key
+bkFare.child = presetBook.motoCategoryID
+bkFare.category = presetBook.groups.first { $0.id == bkFare.child }!.parent
+bkFare.purpose = "Moto ride"
+precondition(presetBook.pattern(for: bkFare) == bkShortcut)
+presetBook = presetBook.startingQuick(bkFare)!
+precondition(presetBook.entries.first?.direction == "Expense")
+precondition(presetBook.linkingRide(bkFare.id, to: bankEntry)?.entries.first?.spending == 920)
+print("Provider templates, backup and Moto preset checks passed")

@@ -42,6 +42,8 @@ extension Ledger {
   }
 }
 
+let bkShortcut = "*334*{pin}*2*4*{eKashID}*1*{amount}#"
+let bkMenu = "*334#"
 let bkEKash = paymentRoute("eKash", .bk)
 let paymentRoutes = ["eKash · MTN MoMo", "MoMo Pay", "MTN MoMo"]
 
@@ -136,8 +138,8 @@ struct Entry: Codable, Identifiable {
 
   // Construct only at handoff. Never expose a PIN-bearing string to templates or previews.
   func bkPaymentURL(pin: String) -> URL? {
-    guard isBKQuick, status == "Pending", direction == "Transfer", importedMessage != true,
-      templateKey == nil, amount > 0, Self.validBKPin(pin),
+    guard isBKQuick, status == "Pending", ["Transfer", "Expense"].contains(direction), importedMessage != true,
+      amount > 0, Self.validBKPin(pin),
       let id = recipientNumber(reference, method: "eKash"), id == reference
     else { return nil }
     return URL(string: "tel:*334*\(pin)*2*4*\(id)*1*\(amount)%23")
@@ -145,7 +147,7 @@ struct Entry: Codable, Identifiable {
 
   func launchCode(_ pattern: String) -> String? {
     if isBKQuick {
-      guard templateKey == nil, amount > 0, recipientNumber(reference, method: "eKash") != nil
+      guard amount > 0, recipientNumber(reference, method: "eKash") != nil
       else { return nil }
       return "*334#"
     }
@@ -184,6 +186,11 @@ struct Ledger: Codable {
     // The final # is data, never a URL fragment.
     return URL(string: "tel:" + code.dropLast() + "%23")
   }
+  static func verifiedTemplate(_ pattern: String, route: String) -> Bool {
+    if route == bkEKash { return pattern == bkMenu || pattern == bkShortcut }
+    return paymentRoutes.contains(route) && momoTemplate(pattern)
+  }
+
   static func momoTemplate(_ pattern: String) -> Bool {
     valid(pattern) && pattern.hasPrefix("*182*")
       && pattern.components(separatedBy: "{recipient}").count == 2
@@ -206,12 +213,13 @@ struct Ledger: Codable {
       Set(extra.map { $0.id }).count == extra.count,
       Set(extra.map { $0.name.lowercased() }).count == extra.count,
       extra.allSatisfy({
-        !$0.name.clean.isEmpty && $0.name.count <= 40 && !paymentRoutes.contains($0.name)
-          && paymentRoutes.contains($0.route) && Self.momoTemplate($0.pattern)
+        !$0.name.clean.isEmpty && $0.name.count <= 40 && !(paymentRoutes + [bkEKash]).contains($0.name)
+          && Self.verifiedTemplate($0.pattern, route: $0.route)
       }),
       version == 1, Set(groups.map(\.id)).count == groups.count,
       Set(entries.map(\.id)).count == entries.count,
       templates.allSatisfy({
+        ($0.key == bkEKash && Self.verifiedTemplate($0.value, route: bkEKash)) ||
         (legacyMethods.contains($0.key) || $0.key == paymentRoute("eKash", .bk)
           || paymentRoutes.contains($0.key)) && Self.valid($0.value)
       })
@@ -559,6 +567,16 @@ extension Ledger {
     guard !entries.contains(where: { $0.id == ride.id }), ride.status == "Pending",
       let code = ride.code(pattern(for: ride)), Self.phoneURL(code) != nil
     else { return nil }
+    guard var next = preparingMoto(), let child = next.groups.first(where: { $0.id == next.motoCategoryID })
+    else { return nil }
+    var record = ride
+    record.category = child.parent
+    record.child = child.id
+    next.entries.append(record)
+    return next
+  }
+
+  func preparingMoto() -> Ledger? {
     var next = self
     let existing = groups.first { $0.id == motoCategoryID && $0.parent != nil }
     let parent =
@@ -574,10 +592,6 @@ extension Ledger {
       next.groups.append(group)
     }
     next.motoCategoryID = child.id
-    var record = ride
-    record.category = parent.id
-    record.child = child.id
-    next.entries.append(record)
     return next
   }
 }
@@ -668,7 +682,7 @@ extension Ledger {
     return title.lowercased().hasPrefix("pay ") ? title : "Pay " + title
   }
   func actionKey(_ entry: Entry) -> String? {
-    guard let key = entry.shortcutKey, entry.isBKQuick || Ledger.momoTemplate(pattern(for: entry)),
+    guard let key = entry.shortcutKey, Ledger.verifiedTemplate(pattern(for: entry), route: entry.route),
       groups.contains(where: { $0.id == entry.category && !$0.archived }),
       entry.child == nil
         || groups.contains(where: {
@@ -679,8 +693,11 @@ extension Ledger {
     else { return nil }
     return key
   }
+  var bkPattern: String { templates[bkEKash] == bkMenu ? bkMenu : bkShortcut }
+
   var quickChoices: [NamedTemplate] {
-    choices + [NamedTemplate(name: bkEKash, route: bkEKash)]
+    choices + [NamedTemplate(name: bkEKash, route: bkEKash, pattern: bkPattern)]
+      + (extraTemplates ?? []).filter { $0.route == bkEKash }
   }
 
   func bkTransfer(amount: String, recipient: String) -> Entry? {
@@ -695,13 +712,14 @@ extension Ledger {
 
   var choices: [NamedTemplate] {
     motoMethods.map { NamedTemplate(name: $0, route: $0, pattern: templates[$0]!) }
-      + (extraTemplates ?? [])
+      + (extraTemplates ?? []).filter { $0.route != bkEKash }
   }
   func pattern(for entry: Entry) -> String {
     if let key = entry.templateKey {
       return extraTemplates?.first { $0.id.uuidString == key && $0.route == entry.route }?.pattern
         ?? ""
     }
+    if entry.isBKQuick { return bkPattern }
     return templates[entry.route] ?? ""
   }
   func templateName(_ entry: Entry) -> String {
@@ -749,11 +767,13 @@ extension Ledger {
   }
   func startingQuick(_ entry: Entry) -> Ledger? {
     guard entry.quick == true, entry.status == "Pending",
+      Self.verifiedTemplate(pattern(for: entry), route: entry.route),
       !entries.contains(where: { $0.id == entry.id }),
       let code = entry.launchCode(pattern(for: entry)), Self.phoneURL(code) != nil
     else { return nil }
     var next = self
     var record = entry
+    if let motoCategoryID, record.child == motoCategoryID { record.direction = "Expense" }
     if !options().contains(where: { $0.id == entry.category && !$0.archived }) {
       let fallback =
         options().first { !$0.archived && $0.name.lowercased() == "other" }

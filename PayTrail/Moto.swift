@@ -1,12 +1,23 @@
 import SwiftUI
 import UIKit
 
-struct MotoPayment: View {
+struct QuickPayment: View {
   @EnvironmentObject private var store: Store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
   @AppStorage("motoMethod") private var preferred = ""
-  var quick = false
+  @State private var stagedGroups = [Grouping]()
+  @State private var motoID: UUID?
+  private var paymentBook: Ledger {
+    var book = store.book
+    if let motoID, child == motoID {
+      for group in stagedGroups where !book.groups.contains(where: { $0.id == group.id }) {
+        book.groups.append(group)
+      }
+      book.motoCategoryID = motoID
+    }
+    return book
+  }
   var seed: Entry? = nil
   @State private var purpose = ""
   @State private var category: UUID?
@@ -14,7 +25,7 @@ struct MotoPayment: View {
   @State private var selected = ""
   @State private var loaded = false
   private var choice: NamedTemplate? {
-    let options = quick ? store.book.quickChoices : store.book.choices
+    let options = store.book.quickChoices
     let key = selected.isEmpty ? (seed?.templateKey ?? seed?.route ?? preferred) : selected
     return options.first { $0.key == key }
       ?? (seed == nil && selected.isEmpty ? options.first : nil)
@@ -31,44 +42,32 @@ struct MotoPayment: View {
     choice?.route ?? ""
   }
   private var fares: [Int] {
-    if quick {
-      let action = currentAction
-      let values = store.book.entries.filter { entry in
-        guard entry.shortcutKey != nil else { return false }
-        if let action { return entry.shortcutKey == action.shortcutKey }
-        return entry.route == method
-      }
-      let counts = Dictionary(grouping: values, by: { $0.amount })
-      var amounts = counts.keys.sorted { a, b in
-        let x = counts[a]!.count
-        let y = counts[b]!.count
-        return x == y ? a < b : x > y
-      }
-      for value in [500, 800, 1000, 1500] where !amounts.contains(value) { amounts.append(value) }
-      return Array(amounts.prefix(4)).sorted()
+    let action = currentAction
+    let values = store.book.entries.filter { entry in
+      guard entry.shortcutKey != nil else { return false }
+      if let action { return entry.shortcutKey == action.shortcutKey }
+      return entry.route == method
     }
-    var values = [500, 800, 1000, 1500]
-    if let last = store.book.entries.last(where: {
-      $0.child != nil && $0.child == store.book.motoCategoryID && $0.status == "Successful"
-    }), !values.contains(last.amount) {
-      values[3] = last.amount
+    let counts = Dictionary(grouping: values, by: { $0.amount })
+    var amounts = counts.keys.sorted { a, b in
+      let x = counts[a]!.count
+      let y = counts[b]!.count
+      return x == y ? a < b : x > y
     }
-    return values.sorted()
+    for value in [500, 800, 1000, 1500] where !amounts.contains(value) { amounts.append(value) }
+    return Array(amounts.prefix(4)).sorted()
   }
 
   private func start(_ ride: Entry, url: URL) {
     guard savedID == nil else { return }
     field = nil
-    guard let next = (quick ? store.book.startingQuick(ride) : store.book.startingMoto(ride)) else {
-      error =
-        quick
-        ? "Check your template and active categories."
-        : "Check that your transport category and Moto subcategory are active."
+    guard let next = paymentBook.startingQuick(ride) else {
+      error = "Check your template and active categories."
       return
     }
     guard store.save(next) else { return }
     savedID = ride.id
-    if !ride.isBKQuick { preferred = ride.templateKey ?? ride.route }
+    preferred = ride.templateKey ?? ride.route
     UIApplication.shared.open(url, options: [:]) { opened in
       if !opened { error = "Phone didn’t open. The payment is pending in Transactions." }
     }
@@ -93,18 +92,39 @@ struct MotoPayment: View {
         fare: fare, recipient: recipient, method: method,
         templateKey: choice.key == method ? nil : choice.key)
     else { return nil }
-    if quick {
-      entry.quick = true
-      guard !purpose.clean.isEmpty, let category else { return nil }
-      entry.purpose = purpose.clean
-      entry.payee = entry.reference
-      entry.category = category
-      entry.child = child
-    }
+    entry.templateKey = choice.key == method ? nil : choice.key
+    entry.quick = true
+    guard !purpose.clean.isEmpty, let category else { return nil }
+    entry.purpose = purpose.clean
+    entry.payee = entry.reference
+    entry.category = category
+    entry.child = child
     return entry
   }
 
+  private func applyMoto() {
+    guard let book = store.book.preparingMoto(),
+      let group = book.groups.first(where: { $0.id == book.motoCategoryID })
+    else {
+      error = "Restore the archived Transport or Moto category first."
+      return
+    }
+    let favorite = book.favorites.first { $0.child == group.id && $0.actionPurpose == "Moto" }
+    let key = favorite?.templateKey ?? favorite?.route ?? choice?.key ?? preferred
+    selected = book.quickChoices.first { $0.key == key }?.key ?? choice?.key ?? ""
+    stagedGroups = book.groups.filter { g in !store.book.groups.contains { $0.id == g.id } }
+    motoID = group.id
+    category = group.parent
+    child = group.id
+    purpose = "Moto ride"
+    recipient = ""
+    fare = ""
+    error = ""
+    field = .recipient
+  }
+
   private func applyPreset(_ action: Entry?) {
+    error = ""
     let book = store.book
     let roots = book.options().filter { !$0.archived }
     category =
@@ -134,8 +154,10 @@ struct MotoPayment: View {
   }
 
   private var presetControls: some View {
-    let book = store.book
-    let options = book.favorites
+    let book = paymentBook
+    let favorites = book.favorites
+    let moto = favorites.first { $0.child != nil && $0.child == book.motoCategoryID && $0.actionPurpose == "Moto" }
+    let options = favorites.filter { $0.id != moto?.id }
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text("Quick actions").font(.headline)
@@ -154,9 +176,7 @@ struct MotoPayment: View {
       }
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
-          NavigationLink {
-            MotoPayment()
-          } label: {
+          Button(action: applyMoto) {
             Label("Pay Moto", systemImage: "road.lanes")
               .padding(.horizontal, 12).frame(minHeight: 54)
               .foregroundStyle(.white)
@@ -214,7 +234,6 @@ struct MotoPayment: View {
     let base = method.hasPrefix("eKash · ") ? "eKash" : method
     let accent = scheme == .dark ? Color.mint : pine
     VStack(alignment: .leading, spacing: 14) {
-      if quick { presetControls }
       Picker(
         "Payment template",
         selection: Binding(
@@ -225,18 +244,19 @@ struct MotoPayment: View {
             field = .recipient
           })
       ) {
-        ForEach(quick ? book.quickChoices : book.choices, id: \.key) { option in
+        ForEach(book.quickChoices, id: \.key) { option in
           Text(option.key == option.route ? option.name : option.name + " · " + option.route).tag(
             option.key)
         }
       }.pickerStyle(.menu).tint(accent)
-      if method == bkEKash {
+      presetControls
+      if method == bkEKash && choice?.pattern == bkShortcut {
         Text("Check the eKash ID and amount carefully. Calling the shortcut may complete the transfer immediately.")
           .font(.footnote)
-      } else if quick, let ride { Text(ride.payee).font(.headline) }
+      } else if let ride { Text(ride.payee).font(.headline) }
       VStack(alignment: .leading, spacing: 10) {
         HStack {
-          TextField(quick ? "Amount" : "Fare", text: $fare).keyboardType(.numberPad).focused(
+          TextField("Amount", text: $fare).keyboardType(.numberPad).focused(
             $field, equals: .fare
           )
           .font(.largeTitle.bold().monospacedDigit()).accessibilityLabel("Amount in RWF")
@@ -275,10 +295,14 @@ struct MotoPayment: View {
         if ride.isBKQuick {
           LabeledContent("eKash ID", value: ride.reference)
           LabeledContent("Transfer", value: money(ride.amount))
-          BKPaymentControls(transfer: ride) { destination in
-            start(ride, url: destination)
+          if choice?.pattern == bkShortcut {
+            BKPaymentControls(transfer: ride) { destination in
+              start(ride, url: destination)
+            }
+          } else {
+            Text("Enter your PIN, eKash ID and amount in the BK menu.").font(.footnote)
           }
-          Button("Use BK menu instead (*334#)") { start(ride, url: url) }
+          Button("Open BK menu (*334#)") { start(ride, url: url) }
             .frame(minHeight: 44)
         } else {
           Text(verbatim: code).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
@@ -306,7 +330,7 @@ struct MotoPayment: View {
       VStack(alignment: .leading, spacing: 16) {
         if let savedID {
           if let ride = store.book.entries.first(where: { $0.id == savedID }) {
-            Label(quick ? "Quick Pay" : "Moto ride", systemImage: "road.lanes").bold()
+            Label("Quick Pay", systemImage: "road.lanes").bold()
             Text(money(ride.amount)).font(.largeTitle.bold())
             Text(ride.route + " · " + ride.reference)
             if ride.status == "Pending" {
@@ -348,7 +372,7 @@ struct MotoPayment: View {
           ContentUnavailableView(
             "Set up payments", systemImage: "phone",
             description: Text(
-              "In Settings, save an MTN *182* template with {recipient} and {amount}."
+              "Choose a payment method and provider in Settings."
             ))
           NavigationLink("Open Settings") { SettingsPage() }.buttonStyle(.bordered)
         } else {
@@ -364,7 +388,7 @@ struct MotoPayment: View {
     }
     .scrollDismissesKeyboard(.interactively)
     .background(Color(uiColor: .systemGroupedBackground))
-    .navigationTitle(quick ? "Quick Pay" : "Pay Moto")
+    .navigationTitle("Quick Pay")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if field != nil { ToolbarItem(placement: .topBarTrailing) { Button("Done") { field = nil } } }
@@ -372,7 +396,7 @@ struct MotoPayment: View {
     .onAppear {
       guard !loaded else { return }
       loaded = true
-      if quick { applyPreset(seed) }
+      applyPreset(seed)
       if !method.isEmpty && method != bkEKash {
         field = .recipient
       }

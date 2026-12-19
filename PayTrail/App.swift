@@ -393,7 +393,7 @@ struct Dashboard: View {
         ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: scope) }
       }
       .navigationDestination(isPresented: $showingPayment) {
-        MotoPayment(quick: true, seed: store.book.favorites.first)
+        QuickPayment(seed: store.book.favorites.first)
       }
   }
 }

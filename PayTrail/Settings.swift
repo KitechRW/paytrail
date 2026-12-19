@@ -16,7 +16,8 @@ struct LocalFile: FileDocument {
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
   @State var method = "MTN MoMo"
-  private var route: String { paymentRoute(method, .momo) }
+  @State private var funding = BalanceSource.momo
+  private var route: String { paymentRoute(method, funding) }
   @State var pattern = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
@@ -36,20 +37,29 @@ struct SettingsPage: View {
     Form {
       Section("USSD templates") {
         Picker("Method", selection: $method) { ForEach(methods, id: \.self) { Text($0) } }
-        if method == "eKash" { LabeledContent("Pay from", value: "MTN MoMo") }
-        TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          .accessibilityIdentifier("template")
-          .focused($editingTemplate)
-          .submitLabel(.done)
-          .onSubmit { editingTemplate = false }
-        Text(
-          "Start with *182* and use numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
-        ).font(.footnote)
+        if method == "eKash" {
+          Picker("Pay from", selection: $funding) {
+            Text("MTN MoMo").tag(BalanceSource.momo)
+            Text("Bank of Kigali").tag(BalanceSource.bk)
+          }
+        }
+        if route == bkEKash {
+          BKTemplatePicker(pattern: $pattern)
+        } else {
+          TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .accessibilityIdentifier("template")
+            .focused($editingTemplate)
+            .submitLabel(.done)
+            .onSubmit { editingTemplate = false }
+          Text(
+            "Start with *182* and use numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
+          ).font(.footnote)
+        }
         Button(saved ? "Saved" : "Save template") {
           editingTemplate = false
-          if !pattern.clean.isEmpty && !Ledger.momoTemplate(pattern.clean) {
-            store.error = "Use an MTN *182* template with {recipient} and {amount} once each."
+          if !pattern.clean.isEmpty && !Ledger.verifiedTemplate(pattern.clean, route: route) {
+            store.error = "Check the code for the selected provider."
             return
           }
           var b = store.book
@@ -71,7 +81,7 @@ struct SettingsPage: View {
         } label: {
           Label("Add template", systemImage: "plus.circle")
         }
-        Text("Templates appear in Quick Pay and Pay Moto. For BK eKash, choose Bank of Kigali in Quick Pay. Never put a PIN in a saved template.").font(.footnote)
+        Text("Quick Pay uses *182* for MTN and *334* for BK eKash. Never save a personal PIN.").font(.footnote)
       }
       Section("Tracked accounts") {
         ForEach(BalanceSource.allCases, id: \.self) { provider in
@@ -127,7 +137,7 @@ struct SettingsPage: View {
       .onDisappear { editingTemplate = false }
       .onChange(of: route, initial: true) {
         editingTemplate = false
-        pattern = store.book.templates[route] ?? ""
+        pattern = route == bkEKash ? store.book.bkPattern : store.book.templates[route] ?? ""
         saved = false
       }
       .onChange(of: pattern) { saved = false }
@@ -157,7 +167,7 @@ struct SettingsPage: View {
         Button("Replace everything", role: .destructive) {
           if store.save(next) {
             store.resetID = UUID()
-            pattern = next.templates[route] ?? ""
+            pattern = route == bkEKash ? next.bkPattern : next.templates[route] ?? ""
           }
         }
       }
@@ -168,7 +178,7 @@ struct SettingsPage: View {
         Button("Erase and reset", role: .destructive) {
           if store.save(Ledger()) {
             store.resetID = UUID()
-            pattern = ""
+            pattern = route == bkEKash ? bkShortcut : ""
           }
         }
       }
@@ -187,13 +197,21 @@ struct TemplateForm: View {
       Section("Payment template") {
         TextField("Name", text: $value.name)
         Picker("Method", selection: $value.route) {
-          ForEach(paymentRoutes, id: \.self) { Text($0) }
+          ForEach(paymentRoutes + [bkEKash], id: \.self) { Text($0) }
         }.disabled(existing)
-        TextField("Verified *182* code", text: $value.pattern, axis: .vertical)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-        Text(
-          "Include {recipient} and {amount} once each. Never include a PIN. Verify the menu on your SIM first."
-        ).font(.footnote)
+        .onChange(of: value.route) {
+          value.pattern = value.route == bkEKash ? bkShortcut : ""
+          issue = ""
+        }
+        if value.route == bkEKash {
+          BKTemplatePicker(pattern: $value.pattern)
+        } else {
+          TextField("Verified *182* code", text: $value.pattern, axis: .vertical)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+          Text(
+            "Include {recipient} and {amount} once each. Never include a PIN. Verify the menu on your SIM first."
+          ).font(.footnote)
+        }
         if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
         Button("Save template") {
           var book = store.book
@@ -204,7 +222,7 @@ struct TemplateForm: View {
           list.append(value)
           book.extraTemplates = list
           guard book.valid else {
-            issue = "Use a unique name up to 40 characters and a valid *182* template."
+            issue = "Use a unique name up to 40 characters and a valid code for this provider."
             return
           }
           if store.save(book) { dismiss() }
@@ -220,5 +238,20 @@ struct TemplateForm: View {
           if store.save(book) { dismiss() }
         }
       }
+  }
+}
+
+private struct BKTemplatePicker: View {
+  @Binding var pattern: String
+  var body: some View {
+    Picker("Verified BK code", selection: $pattern) {
+      Text("eKash shortcut").tag(bkShortcut)
+      Text("Bank menu").tag(bkMenu)
+    }
+    Text(verbatim: pattern).font(.footnote.monospaced())
+    Text(pattern == bkMenu
+      ? "Enter the PIN, recipient and amount in the BK menu."
+      : "Quick Pay asks for your PIN each time. The iOS Call prompt may show it.")
+      .font(.footnote)
   }
 }

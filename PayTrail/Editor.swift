@@ -39,6 +39,11 @@ struct Editor: View {
     self.done = done
   }
 
+  private var manualEKash: Bool {
+    item.method == "eKash" && item.importedMessage != true && item.quick != true
+      && item.institution != .equity
+  }
+
   var original: Entry? { store.book.entries.first { $0.id == item.id } }
 
   func selection(_ parent: UUID?, _ id: Binding<UUID?>) -> some View {
@@ -71,7 +76,7 @@ struct Editor: View {
       problem = recipientHint(item.method)
       return
     }
-    if !item.smsOnly && methods.contains(item.method) && item.direction != "Income"
+    if (!item.smsOnly || manualEKash) && methods.contains(item.method) && item.direction != "Income"
       && (item.importedMessage != true || item.method == "eKash")
     {
       if item.method == "eKash" && item.funding == nil {
@@ -113,25 +118,6 @@ struct Editor: View {
     } else {
       problem = store.error ?? "Save failed"
       store.error = nil
-    }
-  }
-
-  var helper: some View {
-    Section("USSD · Never enter a PIN here") {
-      if let e = original, e.route == item.route, e.direction != "Income",
-        item.direction != "Income", e.amount == Int(amount),
-        e.reference == item.reference,
-        let code = e.code(store.book.pattern(for: e))
-      {
-        CodeCard(code: code, method: e.route).id(code)
-        Text(
-          "Check the code before tapping Call. Verify the recipient and amount with your provider, then return to record the outcome."
-        )
-      } else {
-        Text(
-          "Use your provider’s menu manually. To preview a code, configure a template in Settings and save this entry with any required numeric reference."
-        )
-      }
     }
   }
 
@@ -204,7 +190,7 @@ struct Editor: View {
         } else {
           DatePicker("Date", selection: $item.date)
         }
-        if item.smsOnly {
+        if item.smsOnly && !manualEKash {
           LabeledContent("Method", value: item.route)
         } else if methods.contains(item.method) {
           Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
@@ -217,8 +203,15 @@ struct Editor: View {
               }
             }
           if item.method == "eKash" {
-            LabeledContent("Pay from", value: "MTN MoMo")
+            if manualEKash {
+              Picker("Account", selection: $item.funding) {
+                Text("MTN MoMo").tag(Optional(BalanceSource.momo))
+                Text("Bank of Kigali").tag(Optional(BalanceSource.bk))
+              }
               .onAppear { if item.funding == nil { item.funding = .momo } }
+            } else {
+              LabeledContent("Account", value: item.institution?.rawValue ?? "Unknown")
+            }
           }
         } else {
           LabeledContent("Method", value: item.method)
@@ -241,7 +234,7 @@ struct Editor: View {
         )
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         VStack(alignment: .leading, spacing: 4) {
-          if !item.smsOnly && item.importedMessage != true && item.direction != "Income" {
+          if (!item.smsOnly || manualEKash) && item.importedMessage != true && item.direction != "Income" {
             RecentRecipients(route: item.route) { entry in
               item.reference = entry.reference
               item.payee = entry.payee
@@ -299,7 +292,6 @@ struct Editor: View {
           }
         }
       }
-      if !item.smsOnly && item.importedMessage != true { helper }
       Section {
         Button("Save transaction", action: save).bold()
         if original != nil {
@@ -327,11 +319,6 @@ struct Editor: View {
     .navigationTitle(original == nil ? "New transaction" : "Transaction")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      if original == nil && item.importedMessage != true {
-        ToolbarItem(placement: .topBarLeading) {
-          NavigationLink("Moto") { MotoPayment() }
-        }
-      }
       ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
       ToolbarItemGroup(placement: .keyboard) {
         Button {

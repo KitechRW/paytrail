@@ -12,9 +12,9 @@ No backend or remote analytics. SwiftData stores one local ledger snapshot, incl
 
 ### USSD
 
-Settings accepts a provider-confirmed template starting with *182* and containing {amount} and {recipient} once each. Leave uncertain routes blank. Never enter credentials, PINs or secrets in any field. Templates are also included in backups. Review imported templates before use.
+In Settings → USSD templates, choose eKash and select the funding account. MTN MoMo uses a verified `*182*` template containing {amount} and {recipient} once each. Bank of Kigali offers the built-in `*334#` menu and the eKash shortcut. Save only placeholders in templates. Review restored templates before use.
 
-Review the code on a saved transaction and tap **Pay via USSD**. PayTrail opens the iOS Call prompt directly. Check the code and SIM before confirming. If the menu does not open, dial manually. Verify the recipient and amount with your provider and record the result yourself. Opening Phone or cancelling leaves the ledger unchanged.
+Use Overview → Quick Pay to initiate payments. New Transaction records manual entries or reviews a pasted receipt. It never opens Phone.
 
 ## Build
 
@@ -56,14 +56,14 @@ The parser runs locally and does not authenticate the sender. Never pass PINs, p
 
 ## Pay Moto
 
-Tap Overview → Quick Pay → Pay Moto or Moto in the New toolbar. Choose a configured method, enter the driver’s phone number or merchant code and tap a fare or enter a custom amount. Check the exact USSD code and tap Pay. The app saves a Pending expense under Transport → Moto before opening the iOS Call prompt. Verify the recipient and amount in the provider menu and record the outcome on return. If you cancel the system prompt, mark the ride Cancelled or leave it Pending for reconciliation. The app remembers the method but never reuses a driver’s number automatically. Configure a verified template with one {recipient} and one {amount} placeholder in Settings.
+Tap Overview → Quick Pay → Pay Moto. The preset selects Transport → Moto and fills the purpose and payment template. Check the selected method, enter the driver’s phone number or merchant code and choose a fare. Pay saves a pending expense before opening Phone. If you cancel the call, mark the ride Cancelled or leave it Pending for reconciliation.
 
 
 Paste a confirmation on the pending Moto screen, from New or through Shortcuts. A matching pending or successful ride can be updated after review. The payment method, outgoing amount and normalized recipient must agree, and the SMS timestamp must be within two minutes before or thirty minutes after the ride record. Check the suggested ride before confirming. The ledger keeps its original ID, receipt and classification. Choose a different transaction only for a genuinely separate payment.
 
 ## Payment methods and recipients
 
-Quick Pay supports MTN MoMo, MoMo Pay and eKash from MoMo or BK. For BK, verify the recipient, amount and SIM before calling. The direct shortcut uses a masked 4–6 digit PIN for this payment. Calling may transfer funds immediately. PayTrail clears the field before handing off to Phone. The dial string includes the PIN and iOS may display or retain it. Choose **Use BK menu instead** to enter the PIN directly in the bank menu via `*334#`. Paste the BK SMS to reconcile the pending transfer. Older templates remain readable in backups but BK and unassigned eKash templates cannot initiate payments. Use only verified MTN templates beginning with `*182*`.
+Quick Pay supports MTN MoMo, MoMo Pay and eKash from MoMo or BK. For BK, verify the recipient, amount and SIM before calling. The direct shortcut uses a masked 4–6 digit PIN for this payment. Calling may transfer funds immediately. PayTrail clears the field before handing off to Phone. The dial string includes the PIN and iOS may display or retain it. Choose **Open BK menu** to enter the PIN directly in the bank menu via `*334#`. Paste the BK SMS to reconcile the pending transfer.
 
 Check the outgoing SIM in Phone. No sending line setup is needed.
 
@@ -73,7 +73,7 @@ Recent recipients fills a selected successful outgoing payment from the same rou
 
 Under the balances, tap Paste SMS to review a copied confirmation or Quick Pay to select a saved template, recipient and amount. Verify the generated code and SIM. Pay saves a pending transaction before opening Phone. New payments use Other when available. Review a matching SMS to update the existing entry. Tap Pay Moto for Transport / Moto.
 
-Quick Pay ranks payment actions by template, category, subcategory and purpose across recipients. Quick Pay preselects the highest-ranked action. Change the fields and tap Pin to keep a separate alternative even without a transaction. Switch between them in Quick actions. Pins store no amount or recipient. Pinned actions come first, followed by frequency and recency. Swipe right on an eligible transaction to pin or unpin its action. Actions reuse the classification and selected template, with blank recipient and amount fields and suggested amounts based on the action. Pay Moto remains available from New. Pins from versions before template-specific actions must be pinned again. Settings → Additional templates supports adding, editing and deleting named MTN templates. Deleting a template leaves its payments in the ledger. Backups include templates and pinned action keys.
+Quick Pay ranks payment actions by template, category, subcategory and purpose across recipients. Quick Pay preselects the highest-ranked action. Change the fields and tap Pin to keep a separate alternative even without a transaction. Switch between them in Quick actions. Pins store no amount or recipient. Pinned actions come first, followed by frequency and recency. Swipe right on an eligible transaction to pin or unpin its action. Actions reuse the classification and selected template, with blank recipient and amount fields and suggested amounts based on the action. Pins from versions before template-specific actions must be pinned again. Settings → Additional templates supports adding, editing and deleting named MTN and BK eKash templates. Deleting a template leaves its payments in the ledger. Backups include templates and pinned action keys.
 
 Today and Yesterday follow device-local dates. This week and Last week start on Monday. Touch the spending chart to inspect a time interval. PDF reports use the selected period and filters.
 
