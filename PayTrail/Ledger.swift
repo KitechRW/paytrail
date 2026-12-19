@@ -1,6 +1,7 @@
 import Foundation
 
-let methods = ["MTN MoMo", "Airtel Money", "eKash", "MoMo Pay", "Bank", "Cash", "Other"]
+let methods = ["eKash", "MoMo Pay", "MTN MoMo"]
+let legacyMethods = ["MTN MoMo", "Airtel Money", "eKash", "MoMo Pay", "Bank", "Cash", "Other"]
 let statuses = ["Pending", "Successful", "Failed", "Cancelled", "Draft"]
 let directions = ["Expense", "Income", "Transfer"]
 
@@ -37,16 +38,51 @@ extension Ledger {
   }
 }
 
+let paymentRoutes = ["eKash · MTN MoMo", "eKash · Bank of Kigali", "MoMo Pay", "MTN MoMo"]
+
+func paymentRoute(_ method: String, _ source: BalanceSource?) -> String {
+  if method == "eKash", let source { return method + " · " + source.rawValue }
+  return method
+}
+
+func recipientNumber(_ raw: String, method: String) -> String? {
+  let text = raw.clean
+  guard text.range(of: #"^\+?[0-9]+(?:[ -][0-9]+)*$"#, options: .regularExpression) != nil else {
+    return nil
+  }
+  let n = text.filter { $0 != " " && $0 != "-" }
+  guard n.contains(where: { $0 != "0" && $0 != "+" }) else { return nil }
+  if method == "MoMo Pay" { return !n.hasPrefix("+") && n.count == 6 ? n : nil }
+  if method == "Bank"
+    || (method == "eKash" && (n.count == 15 || (n.count == 12 && !n.hasPrefix("2507"))))
+  {
+    return !n.hasPrefix("+") && [12, 15].contains(n.count) ? n : nil
+  }
+  guard method == "MTN MoMo" || method == "eKash",
+    n.range(of: #"^(?:\+?250|0)?7[0-9]{8}$"#, options: .regularExpression) != nil
+  else { return nil }
+  return "0" + n.suffix(9)
+}
+
+func recipientHint(_ method: String) -> String {
+  if method == "MoMo Pay" { return "6-digit merchant code" }
+  if method == "eKash" { return "Rwandan mobile or 12/15-digit account" }
+  if method == "Bank" { return "12 or 15-digit account" }
+  return "Rwandan mobile, 07… or +2507…"
+}
+
 struct Entry: Codable, Identifiable {
   var id = UUID()
   var amount = 0
   var date = Date()
-  var method = methods[0], status = statuses[0], direction = directions[0]
+  var method = "MTN MoMo", status = statuses[0], direction = directions[0]
   var payee = "", reference = "", purpose = "", notes = ""
   var category: UUID?, child: UUID?
   var receipt: Data?
   var confirmationID: String?
   var importedMessage: Bool?
+  var funding: BalanceSource?
+  var route: String { paymentRoute(method, funding) }
   var balance: StatementBalance?
   var fee: Int?
   var confirmationDate: Date?
@@ -55,9 +91,10 @@ struct Entry: Codable, Identifiable {
   var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
   var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
   func code(_ pattern: String) -> String? {
-    guard Ledger.valid(pattern), amount > 0,
-      !pattern.contains("{recipient}")
-        || reference.range(of: #"^[0-9]{1,24}$"#, options: .regularExpression) != nil
+    guard paymentRoutes.contains(route), Ledger.valid(pattern), amount > 0,
+      pattern.components(separatedBy: "{recipient}").count == 2,
+      pattern.components(separatedBy: "{amount}").count == 2,
+      let reference = recipientNumber(self.reference, method: method)
     else { return nil }
     return pattern.replacingOccurrences(of: "{recipient}", with: reference)
       .replacingOccurrences(of: "{amount}", with: String(amount))
@@ -92,7 +129,9 @@ struct Ledger: Codable {
   var valid: Bool {
     guard version == 1, Set(groups.map(\.id)).count == groups.count,
       Set(entries.map(\.id)).count == entries.count,
-      templates.allSatisfy({ methods.contains($0.key) && Self.valid($0.value) })
+      templates.allSatisfy({
+        (legacyMethods.contains($0.key) || paymentRoutes.contains($0.key)) && Self.valid($0.value)
+      })
     else { return false }
     let roots = Set(options().map(\.id))
     var names = Set<String>()
@@ -108,7 +147,8 @@ struct Ledger: Codable {
         (e.fee ?? 0) >= 0,
         (e.fee ?? 0) <= Int.max - total - e.amount, !e.payee.clean.isEmpty,
         !e.purpose.clean.isEmpty,
-        methods.contains(e.method), statuses.contains(e.status), directions.contains(e.direction),
+        legacyMethods.contains(e.method), statuses.contains(e.status),
+        directions.contains(e.direction),
         let c = e.category, roots.contains(c),
         e.child == nil || groups.contains(where: { $0.id == e.child && $0.parent == c }),
         (e.receipt?.count ?? 0) <= 2_000_000,
@@ -226,6 +266,11 @@ enum MoneyMessage {
         amount: amount, date: date, method: ekash ? "eKash" : "Bank",
         status: outcome, direction: "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
         purpose: ekash ? "BK to eKash" : "BK transfer")
+      guard let credited = groups(#"\bCredited account: *([0-9]+) "#).first?.first,
+        recipientNumber(credited, method: entry.method) != nil
+      else { return nil }
+      entry.reference = credited
+      if ekash { entry.funding = .bk }
       entry.confirmationID = b[3].uppercased()
       entry.importedMessage = true
       entry.fee = fee
@@ -257,7 +302,7 @@ enum MoneyMessage {
     if let t = transfers.first {
       guard transfers.count == 1, let amount = Int(t[0].replacingOccurrences(of: ",", with: "")),
         amount > 0, amount <= Int.max - (fee ?? 0),
-        let date = timestamp(t[3])
+        recipientNumber(t[2], method: "MTN MoMo") != nil, let date = timestamp(t[3])
       else { return nil }
       var entry = Entry(
         amount: amount, date: date, status: outcome, payee: t[1].clean, reference: t[2],
@@ -301,6 +346,9 @@ enum MoneyMessage {
       entry.reference = parts[1]
     }
     if m[0].lowercased().hasPrefix("pa") { entry.method = "MoMo Pay" }
+    if !entry.reference.isEmpty && recipientNumber(entry.reference, method: entry.method) == nil {
+      entry.reference = ""
+    }
     entry.confirmationID = messageID
     entry.fee = fee
     if let stamp = groups(#"\b([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(?::[0-9]{2})?)\b"#)
@@ -346,7 +394,7 @@ extension Entry {
 
 extension Ledger {
   var motoMethods: [String] {
-    methods.filter { method in
+    paymentRoutes.filter { method in
       guard let pattern = templates[method] else { return false }
       return Self.valid(pattern) && pattern.components(separatedBy: "{recipient}").count == 2
         && pattern.components(separatedBy: "{amount}").count == 2
@@ -354,20 +402,31 @@ extension Ledger {
   }
 
   func motoRide(fare: String, recipient: String, method: String) -> Entry? {
-    let number = recipient.clean.replacingOccurrences(of: " ", with: "")
+    let base = method.hasPrefix("eKash · ") ? "eKash" : method
     guard motoMethods.contains(method), let amount = Int(fare), amount > 0,
-      fare.allSatisfy({ $0.isNumber }),
-      number.range(of: #"^[0-9]{1,24}$"#, options: .regularExpression) != nil
+      fare.allSatisfy({ $0.isNumber }), let number = recipientNumber(recipient, method: base)
     else { return nil }
-    return Entry(
-      amount: amount, method: method, payee: "Moto", reference: number, purpose: "Moto ride")
+    var ride = Entry(
+      amount: amount, method: base, payee: "Moto", reference: number, purpose: "Moto ride")
+    if base == "eKash" { ride.funding = method == paymentRoute("eKash", .bk) ? .bk : .momo }
+    return ride
+  }
+
+  func recentRecipients(_ route: String) -> [Entry] {
+    var seen = Set<String>()
+    return Array(
+      entries.filter { $0.route == route && $0.status == "Successful" && $0.direction != "Income" }
+        .sorted { $0.date > $1.date }.filter {
+          guard let number = recipientNumber($0.reference, method: $0.method) else { return false }
+          return seen.insert(number).inserted
+        }.prefix(8))
   }
 
   // Resolve both levels in a copy so a cancelled ride never changes the ledger.
   func startingMoto(_ ride: Entry) -> Ledger? {
     guard !entries.contains(where: { $0.id == ride.id }), ride.status == "Pending",
-      let code = ride.code(templates[ride.method] ?? ""), Self.phoneURL(code) != nil,
-      motoMethods.contains(ride.method)
+      let code = ride.code(templates[ride.route] ?? ""), Self.phoneURL(code) != nil,
+      motoMethods.contains(ride.route)
     else { return nil }
     var next = self
     let existing = groups.first { $0.id == motoCategoryID && $0.parent != nil }
@@ -402,12 +461,14 @@ extension Entry {
   }
 
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
-    guard let timestamp = confirmationDate, importedMessage == true, direction == "Expense",
+    guard recipientNumber(reference, method: method) != nil, let timestamp = confirmationDate,
+      importedMessage == true,
+      direction == "Expense" || (method == "eKash" && direction == "Transfer"),
       ride.importedMessage != true, ride.direction == "Expense",
       ride.purpose == "Moto ride" || (categoryID != nil && ride.child == categoryID),
       (status == "Successful" && ["Pending", "Successful"].contains(ride.status))
         || (status == "Failed" && ride.status == "Pending"),
-      method == ride.method, amount == ride.amount, !matchReference.isEmpty,
+      route == ride.route, amount == ride.amount, !matchReference.isEmpty,
       matchReference == ride.matchReference
     else { return false }
     return (-120...1800).contains(timestamp.timeIntervalSince(ride.date))

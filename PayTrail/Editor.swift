@@ -1,6 +1,24 @@
 import PhotosUI
 import SwiftUI
 
+struct RecentRecipients: View {
+  @EnvironmentObject var store: Store
+  let route: String
+  let select: (Entry) -> Void
+  var body: some View {
+    let recent = store.book.recentRecipients(route)
+    if !recent.isEmpty {
+      Menu {
+        ForEach(recent) { entry in
+          Button(entry.payee + " · " + entry.reference) { select(entry) }
+        }
+      } label: {
+        Label("Recent recipients", systemImage: "clock")
+      }
+    }
+  }
+}
+
 struct Editor: View {
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
@@ -46,6 +64,26 @@ struct Editor: View {
     item.payee = item.payee.clean
     item.reference = item.reference.clean
     item.purpose = item.purpose.clean
+    if item.importedMessage == true && !item.reference.isEmpty
+      && recipientNumber(item.reference, method: item.method) == nil
+    {
+      problem = recipientHint(item.method)
+      return
+    }
+    if methods.contains(item.method) && item.direction != "Income"
+      && (item.importedMessage != true || item.method == "eKash")
+    {
+      if item.method == "eKash" && item.funding == nil {
+        problem = "Choose where to pay from."
+        return
+      }
+      guard let number = recipientNumber(item.reference, method: item.method) else {
+        problem = recipientHint(item.method)
+        field = .reference
+        return
+      }
+      item.reference = number
+    }
     var b = store.book
     if item.repeatsConfirmation(in: b) {
       problem = "This confirmation is already recorded."
@@ -63,11 +101,12 @@ struct Editor: View {
 
   var helper: some View {
     Section("USSD · Never enter a PIN here") {
-      if let e = original, e.method == item.method, e.amount == Int(amount),
+      if let e = original, e.route == item.route, e.direction != "Income",
+        item.direction != "Income", e.amount == Int(amount),
         e.reference == item.reference,
-        let code = e.code(store.book.templates[e.method] ?? "")
+        let code = e.code(store.book.templates[e.route] ?? "")
       {
-        CodeCard(code: code, method: e.method).id(code)
+        CodeCard(code: code, method: e.route).id(code)
         Text(
           "Check the code before tapping Call. Verify the recipient and amount with your provider, then return to record the outcome."
         )
@@ -86,11 +125,13 @@ struct Editor: View {
           LabeledContent("Status", value: item.status)
           if item.status == "Successful", let balance = item.balance {
             LabeledContent(balance.source.rawValue + " balance", value: money(balance.amount))
-            Text("Check the direction. Choose Transfer for money moved between your accounts.").font(.footnote)
+            Text("Check the direction. Choose Transfer for money moved between your accounts.")
+              .font(.footnote)
           }
           if let fee = item.fee {
             LabeledContent("Service charge", value: money(fee))
-            if item.status == "Successful", item.direction == "Expense", let value = Int(amount), value > 0,
+            if item.status == "Successful", item.direction == "Expense", let value = Int(amount),
+              value > 0,
               value <= Int.max - fee
             {
               LabeledContent("Total paid", value: money(value + fee))
@@ -113,7 +154,24 @@ struct Editor: View {
           ForEach(directions, id: \.self) { Text($0) }
         }
         DatePicker("Date", selection: $item.date)
-        Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
+        if methods.contains(item.method) {
+          Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
+            .onChange(of: item.method) {
+              item.funding = item.method == "eKash" ? item.balance?.source : nil
+              if item.importedMessage != true {
+                item.reference = ""
+                item.payee = ""
+              }
+            }
+          if item.method == "eKash" {
+            Picker("Pay from", selection: $item.funding) {
+              Text("Choose source").tag(BalanceSource?.none)
+              ForEach(BalanceSource.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+            }.disabled(item.importedMessage == true && item.balance != nil)
+          }
+        } else {
+          LabeledContent("Method", value: item.method)
+        }
       }
       if original == nil && item.importedMessage != true {
         Section("MoMo or BK confirmation") {
@@ -127,6 +185,13 @@ struct Editor: View {
       }
       Section("Payment details") {
         VStack(alignment: .leading, spacing: 4) {
+          if item.importedMessage != true && item.direction != "Income" {
+            RecentRecipients(route: item.route) { entry in
+              item.reference = entry.reference
+              item.payee = entry.payee
+              field = nil
+            }
+          }
           Text("Recipient").font(.caption).foregroundStyle(.secondary)
           TextField("Person or business", text: $item.payee)
             .accessibilityIdentifier("recipient").focused($field, equals: .recipient).submitLabel(
@@ -136,10 +201,16 @@ struct Editor: View {
         }
         VStack(alignment: .leading, spacing: 4) {
           Text("Reference").font(.caption).foregroundStyle(.secondary)
-          TextField("Phone, merchant or bank reference", text: $item.reference)
+          TextField(recipientHint(item.method), text: $item.reference).keyboardType(.phonePad)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .focused($field, equals: .reference).submitLabel(.next)
             .onSubmit { field = .purpose }
+          if !item.reference.isEmpty && recipientNumber(item.reference, method: item.method) == nil
+          {
+            Text(recipientHint(item.method)).font(.caption).foregroundStyle(.red)
+          } else if item.importedMessage == true && item.reference.isEmpty {
+            Text("No complete number in this message.").font(.caption)
+          }
         }
         VStack(alignment: .leading, spacing: 4) {
           Text("Purpose").font(.caption).foregroundStyle(.secondary)

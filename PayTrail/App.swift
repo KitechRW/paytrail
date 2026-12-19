@@ -228,7 +228,7 @@ struct EntryRow: View {
           .foregroundStyle(.secondary)
       }
       Text(
-        [store.book.name(entry.category), store.book.name(entry.child), entry.method].filter {
+        [store.book.name(entry.category), store.book.name(entry.child), entry.route].filter {
           !$0.isEmpty
         }.joined(separator: " · "))
       HStack {

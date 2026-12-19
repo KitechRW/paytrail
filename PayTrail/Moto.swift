@@ -38,7 +38,7 @@ struct MotoPayment: View {
     }
     guard store.save(next) else { return }
     savedID = ride.id
-    preferred = ride.method
+    preferred = ride.route
     UIApplication.shared.open(url, options: [:]) { opened in
       if !opened { error = "Phone didn’t open. The ride is pending in Transactions." }
     }
@@ -58,24 +58,43 @@ struct MotoPayment: View {
   @ViewBuilder private var form: some View {
     let book = store.book
     let ride = book.motoRide(fare: fare, recipient: recipient, method: method)
-    let merchant = method == "MoMo Pay"
+    let base = method.hasPrefix("eKash · ") ? "eKash" : method
     let accent = scheme == .dark ? Color.mint : pine
     VStack(alignment: .leading, spacing: 14) {
-      if book.motoMethods.count > 1 {
+      let available = methods.filter { option in
+        book.motoMethods.contains { $0 == option || $0.hasPrefix(option + " · ") }
+      }
+      if available.count > 1 {
         Picker(
           "Payment method",
+          selection: Binding(
+            get: { base },
+            set: {
+              preferred =
+                $0 == "eKash" ? (book.motoMethods.first { $0.hasPrefix("eKash · ") } ?? "") : $0
+              recipient = ""
+              field = .recipient
+            })
+        ) {
+          ForEach(available, id: \.self) { Text($0) }
+        }.pickerStyle(.menu).tint(accent)
+      } else {
+        Label(base, systemImage: "phone.fill").font(.subheadline.bold()).foregroundStyle(accent)
+      }
+      if base == "eKash" {
+        Picker(
+          "Pay from",
           selection: Binding(
             get: { method },
             set: {
               preferred = $0
               recipient = ""
-              field = .recipient
             })
         ) {
-          ForEach(book.motoMethods, id: \.self) { Text($0) }
-        }.pickerStyle(.menu).tint(accent)
-      } else {
-        Label(method, systemImage: "phone.fill").font(.subheadline.bold()).foregroundStyle(accent)
+          ForEach(book.motoMethods.filter { $0.hasPrefix("eKash · ") }, id: \.self) {
+            Text(String($0.dropFirst("eKash · ".count))).tag($0)
+          }
+        }.pickerStyle(.segmented)
       }
       VStack(alignment: .leading, spacing: 10) {
         HStack {
@@ -99,9 +118,13 @@ struct MotoPayment: View {
           }
         }
         Divider()
-        Text(merchant ? "Merchant code" : "Driver’s phone number").font(.caption).foregroundStyle(
+        RecentRecipients(route: method) { entry in
+          recipient = entry.reference
+          field = nil
+        }
+        Text(recipientHint(base)).font(.caption).foregroundStyle(
           .secondary)
-        TextField(merchant ? "Enter code" : "Enter number", text: $recipient)
+        TextField(base == "MoMo Pay" ? "Enter code" : "Enter number", text: $recipient)
           .keyboardType(.numberPad).focused($field, equals: .recipient)
           .font(.title3.monospacedDigit()).frame(minHeight: 44)
       }.padding(16).background(
@@ -120,7 +143,10 @@ struct MotoPayment: View {
           "Check the number before tapping Call. The ride stays pending until you confirm the result."
         ).font(.footnote).foregroundStyle(.secondary)
       } else if !fare.isEmpty && !recipient.isEmpty {
-        Text("Enter a positive whole fare and a numeric reference.").foregroundStyle(.secondary)
+        Text(
+          recipientNumber(recipient, method: base) == nil
+            ? recipientHint(base) : "Enter a positive whole fare."
+        ).foregroundStyle(.secondary)
       }
     }
   }
@@ -132,7 +158,7 @@ struct MotoPayment: View {
           if let ride = store.book.entries.first(where: { $0.id == savedID }) {
             Label("Moto ride", systemImage: "road.lanes").bold()
             Text(money(ride.amount)).font(.largeTitle.bold())
-            Text(ride.method + " · " + ride.reference)
+            Text(ride.route + " · " + ride.reference)
             if ride.status == "Pending" {
               Text("Did the payment go through?").font(.headline)
               Text("Paste the M-Money confirmation to add the driver’s name and fee.").font(
@@ -225,7 +251,7 @@ struct RideReview: View {
         )
         ForEach(matches) { ride in
           VStack(alignment: .leading, spacing: 10) {
-            Text(ride.method + " · " + ride.reference).font(.headline)
+            Text(ride.route + " · " + ride.reference).font(.headline)
             Text(ride.date, format: .dateTime.day().month().hour().minute().second())
             Text(ride.status + " · " + money(ride.amount))
             Button(ride.status == "Pending" ? "Confirm and update ride" : "Update ride details") {

@@ -56,3 +56,9 @@ Tap Pay Moto on Overview or Moto in the New toolbar. Choose a configured method,
 
 
 Paste a confirmation on the pending Moto screen, from New or through Shortcuts. A matching pending or successful ride can be updated after review. The payment method, outgoing amount and normalized recipient must agree, and the SMS timestamp must be within two minutes before or thirty minutes after the ride record. Check the suggested ride before confirming. The ledger keeps its original ID, receipt and classification. Choose a different transaction only for a genuinely separate payment.
+
+## Payment methods and recipients
+
+New payments offer eKash, MoMo Pay and MTN MoMo. Save separate verified eKash templates for MTN MoMo and Bank of Kigali. Old eKash templates have no verified source, so re-enter them under the correct source. Each payment template needs one {recipient} and one {amount}. Existing historical methods and BK bank receipts remain readable.
+
+Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), six-digit merchant codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.

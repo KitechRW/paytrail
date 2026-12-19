@@ -5,11 +5,12 @@ let food = book.groups[0].id
 let child = Grouping(name: "Lunch", parent: food)
 book.groups.append(child)
 var item = Entry(
-  amount: 3500, payee: "Cafe", reference: "01234", purpose: "Lunch", category: food, child: child.id
+  amount: 3500, method: "MoMo Pay", payee: "Cafe", reference: "001234", purpose: "Lunch",
+  category: food, child: child.id
 )
 book.entries.append(item)
 precondition(book.valid && item.spending == 0)
-precondition(item.code("*123*{recipient}*{amount}#") == "*123*01234*3500#")
+precondition(item.code("*123*{recipient}*{amount}#") == "*123*001234*3500#")
 precondition(item.code("*123*{pin}#") == nil && item.status == "Pending")
 item.status = "Successful"
 precondition(item.spending == 3500)
@@ -27,8 +28,8 @@ precondition(!book.valid)
 book.groups.removeLast()
 book.entries[0].child = UUID()
 precondition(!book.valid)
-let link = Ledger.phoneURL("*123*01234*3500#")
-precondition(link?.absoluteString == "tel:*123*01234*3500%23" && link?.fragment == nil)
+let link = Ledger.phoneURL("*123*001234*3500#")
+precondition(link?.absoluteString == "tel:*123*001234*3500%23" && link?.fragment == nil)
 for invalid in [
   "*123*10#;123", "*123*1%23", "*123*1##", "*123*1#\n", "**21*123#", "https://example.com",
 ] {
@@ -136,12 +137,12 @@ let bankText =
 let bankEntry = MoneyMessage.parse(bankText)!
 precondition(
   bankEntry.fee == 20 && bankEntry.amount == 900 && bankEntry.balance?.amount == 2500
-    && bankEntry.reference.isEmpty)
+    && bankEntry.reference == "0700000000" && bankEntry.funding == .bk)
 precondition(
   MoneyMessage.parse(bankText.replacingOccurrences(of: "COMPLETED", with: "FAILED"))?.status
     == "Failed")
 let domestic = MoneyMessage.parse(
-  "TRANSFER - Bank of Kigali Credited account: 000000000000000  Debited account: 000000000000  Amount: RWF 1,200,000 Transaction Charge: RWF 0 Event #: FTCMTEST002  Status: COMPLETED Date: 1/3/25, 3:22 PM  Channel:MOBILE Available Balance:  RWF 48,000 For enquiry call BK: 000"
+  "TRANSFER - Bank of Kigali Credited account: 000000000000001  Debited account: 000000000000  Amount: RWF 1,200,000 Transaction Charge: RWF 0 Event #: FTCMTEST002  Status: COMPLETED Date: 1/3/25, 3:22 PM  Channel:MOBILE Available Balance:  RWF 48,000 For enquiry call BK: 000"
 )!
 precondition(
   domestic.amount == 1_200_000
@@ -168,3 +169,31 @@ precondition(pendingBook.linkingRide(attempt.id, to: decline)?.entries.first?.st
 pendingBook.entries[0].status = "Successful"
 precondition(pendingBook.linkingRide(attempt.id, to: decline) == nil)
 print("SMS outcome checks passed")
+precondition(methods == ["eKash", "MoMo Pay", "MTN MoMo"])
+precondition(domestic.reference == "000000000000001" && domestic.method == "Bank")
+precondition(recipientNumber("+250 700 000 000", method: "MTN MoMo") == "0700000000")
+precondition(recipientNumber("001234", method: "MoMo Pay") == "001234")
+precondition(recipientNumber("12345", method: "MoMo Pay") == nil)
+for invalid in ["", "07", "07888*1234", "*********123", "001234", "2507123456789"] {
+  precondition(recipientNumber(invalid, method: "MTN MoMo") == nil)
+}
+var routes = Ledger()
+routes.templates["Cash"] = "*123*{amount}#"
+routes.templates["eKash"] = "*123*{recipient}*{amount}#"
+precondition(routes.valid && routes.motoMethods.isEmpty)
+let bkKey = paymentRoute("eKash", .bk)
+let momoKey = paymentRoute("eKash", .momo)
+routes.templates[bkKey] = "*111*{recipient}*{amount}#"
+routes.templates[momoKey] = "*222*{recipient}*{amount}#"
+precondition(routes.motoMethods == [momoKey, bkKey])
+var bankRide = routes.motoRide(fare: "900", recipient: "0700000000", method: bkKey)!
+bankRide.date = bankEntry.date
+precondition(bankRide.code(routes.templates[bankRide.route]!) == "*111*0700000000*900#")
+precondition(bankRide.code("*111*{amount}#") == nil)
+precondition(bankEntry.matchesRide(bankRide, categoryID: nil))
+bankRide.funding = .momo
+precondition(!bankEntry.matchesRide(bankRide, categoryID: nil))
+precondition(bankRide.code(routes.templates[bankRide.route]!) == "*222*0700000000*900#")
+precondition(
+  statements.recentRecipients(bkKey).count == 1 && statements.recentRecipients(momoKey).isEmpty)
+print("Recipient and funding checks passed")

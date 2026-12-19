@@ -116,7 +116,7 @@ enum Statement {
           ink)
         line(
           [
-            entry.date.formatted(date: .numeric, time: .shortened), entry.method, entry.direction,
+            entry.date.formatted(date: .numeric, time: .shortened), entry.route, entry.direction,
             entry.status,
           ].joined(separator: "  ·  "), 36, y + 20, 523, 11, false, gray)
         line(

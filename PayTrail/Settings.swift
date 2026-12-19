@@ -15,7 +15,9 @@ struct LocalFile: FileDocument {
 
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
-  @State var method = methods[0]
+  @State var method = "MTN MoMo"
+  @State private var funding = BalanceSource.momo
+  private var route: String { paymentRoute(method, funding) }
   @State var pattern = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
@@ -35,6 +37,11 @@ struct SettingsPage: View {
     Form {
       Section("USSD templates") {
         Picker("Method", selection: $method) { ForEach(methods, id: \.self) { Text($0) } }
+        if method == "eKash" {
+          Picker("Pay from", selection: $funding) {
+            ForEach(BalanceSource.allCases, id: \.self) { Text($0.rawValue) }
+          }
+        }
         TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .accessibilityIdentifier("template")
@@ -42,12 +49,19 @@ struct SettingsPage: View {
           .submitLabel(.done)
           .onSubmit { editingTemplate = false }
         Text(
-          "Use * and # with numeric menu steps, {amount} and optionally {recipient}. Verify on your SIM first. Never include a PIN. Clear the field to disable."
+          "Use * and # with numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
         ).font(.footnote)
         Button(saved ? "Saved" : "Save template") {
           editingTemplate = false
+          if !pattern.clean.isEmpty
+            && (pattern.clean.components(separatedBy: "{recipient}").count != 2
+              || pattern.clean.components(separatedBy: "{amount}").count != 2)
+          {
+            store.error = "Include {recipient} and {amount} once each."
+            return
+          }
           var b = store.book
-          b.templates[method] = pattern.clean.isEmpty ? nil : pattern.clean
+          b.templates[route] = pattern.clean.isEmpty ? nil : pattern.clean
           saved = store.save(b)
         }
         .accessibilityIdentifier("saveTemplate")
@@ -73,9 +87,9 @@ struct SettingsPage: View {
         }
       }
       .onDisappear { editingTemplate = false }
-      .onChange(of: method, initial: true) {
+      .onChange(of: route, initial: true) {
         editingTemplate = false
-        pattern = store.book.templates[method] ?? ""
+        pattern = store.book.templates[route] ?? ""
         saved = false
       }
       .onChange(of: pattern) { saved = false }
@@ -105,7 +119,7 @@ struct SettingsPage: View {
         Button("Replace everything", role: .destructive) {
           if store.save(next) {
             store.resetID = UUID()
-            pattern = next.templates[method] ?? ""
+            pattern = next.templates[route] ?? ""
           }
         }
       }
