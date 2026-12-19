@@ -25,7 +25,12 @@ struct Entry: Codable, Identifiable {
   var receipt: Data?
   var confirmationID: String?
   var importedMessage: Bool?
-  var spending: Int { direction == "Expense" && status == "Successful" ? amount : 0 }
+  var fee: Int?
+  var confirmationDate: Date?
+  var paidFees: Int { status == "Successful" ? fee ?? 0 : 0 }
+  var cost: Int { amount + (fee ?? 0) }
+  var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
+  var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
   func code(_ pattern: String) -> String? {
     guard Ledger.valid(pattern), amount > 0,
       !pattern.contains("{recipient}")
@@ -76,7 +81,8 @@ struct Ledger: Codable {
     }
     var total = 0
     for e in entries {
-      guard e.amount > 0, e.amount <= Int.max - total, !e.payee.clean.isEmpty,
+      guard e.amount > 0, e.amount <= Int.max - total, (e.fee ?? 0) >= 0,
+        (e.fee ?? 0) <= Int.max - total - e.amount, !e.payee.clean.isEmpty,
         !e.purpose.clean.isEmpty,
         methods.contains(e.method), statuses.contains(e.status), directions.contains(e.direction),
         let c = e.category, roots.contains(c),
@@ -84,7 +90,7 @@ struct Ledger: Codable {
         (e.receipt?.count ?? 0) <= 2_000_000,
         abs(e.date.timeIntervalSince1970) < 253_402_300_800
       else { return false }
-      total += e.amount
+      total += e.cost
     }
     return true
   }
@@ -142,6 +148,24 @@ enum MoneyMessage {
         #"\b(failed|unsuccessful|revers(?:al|ed)|declined|pending|cancelled|canceled|OTP|PIN|verification code|password|request|not completed)\b"#
       ).isEmpty
     else { return nil }
+    let identifiers = groups(
+      #"\b(?:tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
+    guard identifiers.count <= 1 else { return nil }
+    let messageID = identifiers.first?.first?.uppercased()
+    let fees = groups(
+      #"\b(?:transaction\s+)?(?:fees?|charges?)\s*(?::|=|of|is)?\s*(?:(?:RWF|FRW)\s*([0-9][0-9,]*)|([0-9][0-9,]*)\s*(?:RWF|FRW))\b"#
+    )
+    guard fees.count <= 1 else { return nil }
+    var fee: Int?
+    if let field = fees.first {
+      let digits = field.joined()
+      guard
+        digits.range(of: #"^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$"#, options: .regularExpression)
+          != nil,
+        let parsed = Int(digits.replacingOccurrences(of: ",", with: ""))
+      else { return nil }
+      fee = parsed
+    }
     // The transfer receipt places its amount before the verb. Match only
     // the transaction portion, ignoring balances and promotional dial codes.
     let transfers = groups(
@@ -149,16 +173,16 @@ enum MoneyMessage {
     )
     if let t = transfers.first {
       guard transfers.count == 1, let amount = Int(t[0].replacingOccurrences(of: ",", with: "")),
-        amount > 0,
+        amount > 0, amount <= Int.max - (fee ?? 0),
         let date = timestamp(t[3])
       else { return nil }
       var entry = Entry(
         amount: amount, date: date, status: "Draft", payee: t[1].clean, reference: t[2],
         purpose: "M-Money")
       entry.importedMessage = true
-      if let fee = groups(#"\bFee:\s*([0-9,]+)\s*(?:RWF|FRW)\b"#).first?.first {
-        entry.notes = "Fee: " + fee + " RWF (excluded from amount)"
-      }
+      entry.fee = fee
+      entry.confirmationID = messageID
+      entry.confirmationDate = date
       return entry
     }
     let value = #"(?:RWF|FRW)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.00)?\s*(?:RWF|FRW)?"#
@@ -169,6 +193,7 @@ enum MoneyMessage {
     )
     guard matches.count == 1, let m = matches.first,
       let amount = Int(m[1].replacingOccurrences(of: ",", with: "")), amount > 0,
+      amount <= Int.max - (fee ?? 0),
       !groups(#"(?:\b(?:RWF|FRW)\s*[0-9]|[0-9]\s*(?:RWF|FRW)\b)"#).isEmpty
     else { return nil }
     let received = m[0].lowercased() == "received"
@@ -186,15 +211,14 @@ enum MoneyMessage {
       entry.reference = parts[1]
     }
     if m[0].lowercased().hasPrefix("pa") { entry.method = "MoMo Pay" }
-    let identifiers = groups(
-      #"\b(?:tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
-    guard identifiers.count <= 1 else { return nil }
-    entry.confirmationID = identifiers.first?.first?.uppercased()
+    entry.confirmationID = messageID
+    entry.fee = fee
     if let stamp = groups(#"\b([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(?::[0-9]{2})?)\b"#)
       .first?.first
     {
       guard let date = timestamp(stamp) else { return nil }
       entry.date = date
+      entry.confirmationDate = date
     }
     return entry
   }
@@ -213,9 +237,12 @@ extension Entry {
     guard importedMessage == true else { return false }
     return book.entries.contains { other in
       guard other.id != id else { return false }
-      if let confirmationID { return other.confirmationID == confirmationID }
-      return !reference.isEmpty && other.reference == reference && other.amount == amount
-        && other.direction == direction && abs(other.date.timeIntervalSince(date)) < 1
+      if let confirmationID, let otherID = other.confirmationID { return otherID == confirmationID }
+      guard other.importedMessage == true else { return false }
+      return !reference.isEmpty && other.matchReference == matchReference && other.amount == amount
+        && other.direction == direction
+        && abs((other.confirmationDate ?? other.date).timeIntervalSince(confirmationDate ?? date))
+          < 1
     }
   }
 }
@@ -265,5 +292,42 @@ extension Ledger {
     record.child = child.id
     next.entries.append(record)
     return next
+  }
+}
+
+extension Entry {
+  var matchReference: String {
+    let digits = reference.filter { !" +()-".contains($0) }
+    guard method != "MoMo Pay", digits.allSatisfy({ $0.isNumber }) else { return digits }
+    if digits.count == 12 && digits.hasPrefix("2507") { return "0" + digits.dropFirst(3) }
+    if digits.count == 9 && digits.hasPrefix("7") { return "0" + digits }
+    return digits
+  }
+
+  func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
+    guard let timestamp = confirmationDate, importedMessage == true, direction == "Expense",
+      ride.importedMessage != true, ride.direction == "Expense",
+      ride.purpose == "Moto ride" || (categoryID != nil && ride.child == categoryID),
+      ride.status == "Pending" || ride.status == "Successful",
+      method == ride.method, amount == ride.amount, !matchReference.isEmpty,
+      matchReference == ride.matchReference
+    else { return false }
+    return (-120...1800).contains(timestamp.timeIntervalSince(ride.date))
+  }
+}
+
+extension Ledger {
+  func linkingRide(_ id: UUID, to sms: Entry) -> Ledger? {
+    guard !sms.repeatsConfirmation(in: self), let i = entries.firstIndex(where: { $0.id == id }),
+      sms.matchesRide(entries[i], categoryID: motoCategoryID)
+    else { return nil }
+    var result = self
+    result.entries[i].payee = sms.payee
+    result.entries[i].fee = sms.fee ?? entries[i].fee
+    result.entries[i].confirmationDate = sms.confirmationDate
+    result.entries[i].confirmationID = sms.confirmationID
+    result.entries[i].importedMessage = true
+    result.entries[i].status = "Successful"
+    return result.valid ? result : nil
   }
 }

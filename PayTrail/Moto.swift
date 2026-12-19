@@ -9,6 +9,7 @@ struct MotoPayment: View {
   @State private var fare = ""
   @State private var recipient = ""
   @State private var savedID: UUID?
+  @State private var review: Entry?
   @State private var error = ""
   @FocusState private var field: Field?
   private enum Field { case fare, recipient }
@@ -134,6 +135,20 @@ struct MotoPayment: View {
             Text(ride.method + " · " + ride.reference)
             if ride.status == "Pending" {
               Text("Did the payment go through?").font(.headline)
+              Text("Paste the M-Money confirmation to add the driver’s name and fee.").font(
+                .footnote
+              ).foregroundStyle(.secondary)
+              PasteButton(payloadType: String.self) { values in
+                guard let value = values.first, let message = MoneyMessage.parse(value),
+                  message.matchesRide(ride, categoryID: store.book.motoCategoryID),
+                  !message.repeatsConfirmation(in: store.book)
+                else {
+                  error = "No new match. Check the fare, driver’s number, method and time."
+                  return
+                }
+                error = ""
+                review = message
+              }
               Button("Mark successful") { finish("Successful") }.buttonStyle(.borderedProminent)
                 .tint(pine)
               HStack {
@@ -143,6 +158,12 @@ struct MotoPayment: View {
               Button("Keep pending") { dismiss() }
             } else {
               Text(ride.status)
+              Text(ride.payee)
+              if let fee = ride.fee {
+                LabeledContent("Service charge", value: money(fee))
+                LabeledContent("Total paid", value: money(ride.cost)).bold()
+              }
+              Button("Done") { dismiss() }
             }
           } else {
             Text("This ride was removed.")
@@ -159,6 +180,11 @@ struct MotoPayment: View {
         if !error.isEmpty { Text(error).foregroundStyle(.red) }
       }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
     }
+    .editorDestination($review) { message in
+      RideReview(message: message, target: savedID) {
+        review = nil
+      }
+    }
     .scrollDismissesKeyboard(.interactively)
     .background(Color(uiColor: .systemGroupedBackground))
     .navigationTitle("Pay Moto").navigationBarTitleDisplayMode(.inline)
@@ -166,5 +192,59 @@ struct MotoPayment: View {
       if field != nil { ToolbarItem(placement: .topBarTrailing) { Button("Done") { field = nil } } }
     }
     .onAppear { if savedID == nil && !method.isEmpty { field = .recipient } }
+  }
+}
+
+struct RideReview: View {
+  @EnvironmentObject private var store: Store
+  let message: Entry
+  var target: UUID? = nil
+  let finished: () -> Void
+  @State private var failed = false
+
+  var body: some View {
+    let matches = store.book.entries.filter {
+      (target == nil || target == $0.id)
+        && message.matchesRide($0, categoryID: store.book.motoCategoryID)
+    }.sorted { $0.date > $1.date }
+    List {
+      Section("From M-Money") {
+        Text(message.payee).font(.title3.bold())
+        Text(message.reference)
+        Text(message.date, format: .dateTime.day().month().hour().minute().second())
+        LabeledContent("Fare", value: money(message.amount))
+        LabeledContent("Service charge", value: message.fee.map(money) ?? "Not shown")
+        if message.fee != nil {
+          LabeledContent("Total paid", value: money(message.cost)).bold()
+        }
+      }
+      Section {
+        Text(
+          "Check the name, fare and time. Choose the ride to update. This marks it successful without adding a second expense."
+        )
+        ForEach(matches) { ride in
+          VStack(alignment: .leading, spacing: 10) {
+            Text(ride.method + " · " + ride.reference).font(.headline)
+            Text(ride.date, format: .dateTime.day().month().hour().minute().second())
+            Text(ride.status + " · " + money(ride.amount))
+            Button(ride.status == "Pending" ? "Confirm and update ride" : "Update ride details") {
+              guard let next = store.book.linkingRide(ride.id, to: message) else {
+                failed = true
+                return
+              }
+              if store.save(next) { finished() }
+            }.buttonStyle(.borderedProminent).tint(pine)
+          }.padding(.vertical, 6)
+        }
+        if failed {
+          Text("The ride changed. Check Transactions before trying again.").foregroundStyle(.red)
+        }
+      } header: {
+        Text(matches.count == 1 ? "Matching ride" : "Choose a matching ride")
+      }
+      NavigationLink("Record as a different transaction") {
+        Editor(initial: message) { _ in finished() }
+      }
+    }.navigationTitle("Review Moto").navigationBarTitleDisplayMode(.inline)
   }
 }

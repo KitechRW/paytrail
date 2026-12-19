@@ -76,7 +76,7 @@ enum Statement {
       line(scope.joined(separator: " · "), 36, y, 523, 12, true, gray)
       y += 35
       let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(
-        \.amount
+        \.cost
       ).reduce(0, +)
       let total = rows.map(\.spending).reduce(0, +)
       for (x, label, value) in [
@@ -85,10 +85,14 @@ enum Statement {
         line(label, CGFloat(x), y, 253, 10, true, gray)
         line(money(value), CGFloat(x), y + 17, 253, 17, true, ink)
       }
-      y += 62
+      y += 49
+      line(
+        "Includes " + money(rows.map(\.expenseFees).reduce(0, +))
+          + " in successful expense charges", 36, y, 520, 11, false, gray)
+      y += 30
       heading("Spending by category")
       let totals = Dictionary(grouping: rows.filter { $0.spending > 0 }, by: { $0.category })
-        .mapValues { $0.map(\.amount).reduce(0, +) }
+        .mapValues { $0.map(\.spending).reduce(0, +) }
       if total == 0 {
         line("No successful expenses", 36, y, 500, 12, false, gray)
         y += 24
@@ -107,14 +111,19 @@ enum Statement {
       for entry in rows {
         space(70)
         line(entry.payee, 36, y, 275, 13, true, ink)
-        line(money(entry.amount), 325, y, 235, 13, true, ink)
+        line(
+          money(entry.direction == "Expense" ? entry.cost : entry.amount), 325, y, 235, 13, true,
+          ink)
         line(
           [
             entry.date.formatted(date: .numeric, time: .shortened), entry.method, entry.direction,
             entry.status,
           ].joined(separator: "  ·  "), 36, y + 20, 523, 11, false, gray)
         line(
-          [book.name(entry.category), book.name(entry.child), entry.purpose].filter { !$0.isEmpty }
+          [
+            entry.fee.map { "Fee " + money($0) } ?? "", book.name(entry.category),
+            book.name(entry.child), entry.purpose,
+          ].filter { !$0.isEmpty }
             .joined(separator: "  /  "), 36, y + 37, 523, 11, false, gray)
         y += 55
         ctx.cgContext.setFillColor(UIColor(white: 0.87, alpha: 1).cgColor)

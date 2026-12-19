@@ -55,7 +55,7 @@ let transferText =
 let transferred = MoneyMessage.parse(transferText)!
 precondition(transferred.amount == 800 && transferred.reference == "250700000000")
 precondition(transferred.payee == "Test Person" && transferred.status == "Draft")
-precondition(transferred.notes == "Fee: 20 RWF (excluded from amount)")
+precondition(transferred.fee == 20 && transferred.notes.isEmpty)
 precondition(transferred.date == ISO8601DateFormatter().date(from: "2025-01-02T10:00:00Z"))
 let repeated = MoneyMessage.parse(transferText)!
 precondition(repeated.repeatsConfirmation(in: Ledger(entries: [transferred])))
@@ -79,3 +79,32 @@ precondition(rides.startingMoto(nextRide)?.groups.count == rides.groups.count)
 rides.groups[rides.groups.count - 1].archived = true
 precondition(rides.startingMoto(nextRide) == nil)
 print("Moto checks passed")
+
+var trips = Ledger()
+trips.templates["MTN MoMo"] = "*123*{recipient}*{amount}#"
+var taxi = trips.motoRide(fare: "800", recipient: "0700000000", method: "MTN MoMo")!
+taxi.date = transferred.date.addingTimeInterval(-50)
+trips = trips.startingMoto(taxi)!
+let updated = trips.linkingRide(taxi.id, to: transferred)!
+precondition(updated.entries.count == 1 && updated.entries[0].id == taxi.id)
+precondition(updated.entries[0].payee == "Test Person" && updated.entries[0].expenseFees == 20)
+precondition(updated.entries[0].spending == 820 && updated.entries[0].amount == 800)
+precondition(
+  updated.entries[0].child == trips.motoCategoryID && updated.entries[0].reference == "0700000000")
+precondition(
+  repeated.repeatsConfirmation(in: updated) && updated.linkingRide(taxi.id, to: transferred) == nil)
+let roundTrip = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(updated))
+precondition(roundTrip.valid && roundTrip.entries[0].fee == 20)
+trips.entries[0].status = "Successful"
+precondition(trips.linkingRide(taxi.id, to: transferred)?.entries[0].spending == 820)
+trips.entries[0].reference = "0711111111"
+precondition(trips.linkingRide(taxi.id, to: transferred) == nil)
+trips.entries[0].reference = taxi.reference
+trips.entries[0].date = transferred.date.addingTimeInterval(-3600)
+precondition(trips.linkingRide(taxi.id, to: transferred) == nil)
+trips.entries[0].fee = Int.max
+precondition(!trips.valid)
+precondition(MoneyMessage.parse("Paid 800 RWF to Shop. Charge: RWF 1,200.")?.fee == 1200)
+precondition(
+  MoneyMessage.parse(transferText.replacingOccurrences(of: "20RWF", with: "0RWF"))?.fee == 0)
+print("Fee and matching checks passed")

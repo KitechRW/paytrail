@@ -83,6 +83,14 @@ struct Editor: View {
     Form {
       if item.importedMessage == true {
         Section("M-Money • Review before saving") {
+          if let fee = item.fee {
+            LabeledContent("Service charge", value: money(fee))
+            if item.direction == "Expense", let value = Int(amount), value > 0,
+              value <= Int.max - fee
+            {
+              LabeledContent("Total paid", value: money(value + fee))
+            }
+          }
           if let id = item.confirmationID { LabeledContent("Transaction ID", value: id) }
           Text(
             "Check for an existing entry, verify the amount, name and date, then choose a category and status. Missing dates default to now."
@@ -162,6 +170,8 @@ struct Editor: View {
             item.date = Date()
             item.receipt = nil
             item.confirmationID = nil
+            item.confirmationDate = nil
+            item.fee = nil
             item.importedMessage = nil
             item.status = "Pending"
           }

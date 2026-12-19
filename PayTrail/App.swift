@@ -102,6 +102,16 @@ struct Root: View {
                         description: Text(
                           "A matching transaction is already in this ledger. Check Transactions before adding another."
                         ))
+                    } else if store.book.entries.contains(where: {
+                      entry.matchesRide($0, categoryID: store.book.motoCategoryID)
+                    }) {
+                      RideReview(message: entry) {
+                        inbox.pending = nil
+                        historyEntry = nil
+                        overviewEntry = nil
+                        filters = Filters(period: "All time")
+                        tab = 1
+                      }
                     } else {
                       Editor(initial: entry) { _ in
                         inbox.pending = nil
@@ -211,8 +221,12 @@ struct EntryRow: View {
       HStack {
         Text(entry.payee)
         Spacer()
-        Text(money(entry.amount)).monospacedDigit()
+        Text(money(entry.direction == "Expense" ? entry.cost : entry.amount)).monospacedDigit()
       }.font(.headline)
+      if let fee = entry.fee {
+        Text("Amount " + money(entry.amount) + " · Fee " + money(fee)).font(.caption)
+          .foregroundStyle(.secondary)
+      }
       Text(
         [store.book.name(entry.category), store.book.name(entry.child), entry.method].filter {
           !$0.isEmpty
@@ -262,13 +276,15 @@ struct Dashboard: View {
   var body: some View {
     let rows = scope.select(store.book.entries)
     let spent = rows.map(\.spending).reduce(0, +)
-    let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.amount)
+    let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
     List {
       Section {
         VStack(alignment: .leading, spacing: 12) {
           Label("Successful expenses", systemImage: "arrow.up.right.circle").font(.subheadline)
           Text(money(spent)).font(.largeTitle.bold()).minimumScaleFactor(0.5)
+          Text("Includes " + money(rows.map(\.expenseFees).reduce(0, +)) + " in charges").font(
+            .footnote)
           Divider().overlay(.white.opacity(0.35))
           Text("Pending  ·  " + money(pending)).bold()
         }.foregroundStyle(.white).padding(.vertical, 12).listRowBackground(pine)
