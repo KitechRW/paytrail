@@ -282,3 +282,50 @@ decodedPins.toggleAction(lunch)
 precondition(
   decodedPins.favorites.count == 1 && decodedPins.favorites.first?.templateKey == alternate.key)
 print("Quick Pay preset checks passed")
+
+let eqText =
+  "1600.00 RWF has been successfully sent to EXAMPLE SHOP LTD 2*******1111 . Ref. TESTA001 on 16/11/2025 at 19:04 CAT. Balance: RWF 780.00 Charges  RWF 20.00, SMS alert charge RWF 4.00 Customer care: +250700000000"
+let eqOut = MoneyMessage.parse(eqText)!
+precondition(
+  eqOut.status == "Successful" && eqOut.spending == 1624 && eqOut.fee == 24 && eqOut.smsFee == 4)
+precondition(
+  eqOut.accountSuffix == nil && eqOut.counterpartySuffix == "1111" && eqOut.reference.isEmpty)
+precondition(eqOut.date == ISO8601DateFormatter().date(from: "2025-11-16T17:04:00Z"))
+let eqIn = MoneyMessage.parse(
+  "You have received 11000.00 RWF from SAMPLE COMPANY LTD 2********2222 to your Equity account 3********3333. Ref. TESTB001 on 12 Nov 2025 at 18:24 CAT"
+)!
+precondition(
+  eqIn.direction == "Income" && eqIn.accountSuffix == "3333" && eqIn.balance == nil
+    && eqIn.counterpartySuffix == "2222")
+let eqCashText =
+  "You have just received RWF 1500.00 0000000000001, REF  TESTC001 09 Nov 2025 on eKash. Your new balance is RWF 3456.69"
+let eqCash = MoneyMessage.parse(eqCashText)!
+precondition(
+  eqCash.balance?.display == "3,456.69 RWF" && eqCash.balance?.dayOnly == true
+    && eqCash.accountSuffix == nil && eqCash.smsOnly)
+let eqOther = MoneyMessage.parse(
+  eqCashText.replacingOccurrences(of: "TESTC001", with: "TESTC002").replacingOccurrences(
+    of: "3456.69", with: "1000.00"))!
+var equities = Ledger(entries: [eqOther, eqCash])
+precondition(equities.snapshots("Equity Bank").count == 2)
+equities.entries.append(eqOut)
+precondition(
+  equities.snapshots("Equity Bank").first?.amount == 780
+    && equities.snapshots("Equity Bank").count == 1)
+precondition(MoneyMessage.parse(eqText)!.repeatsConfirmation(in: equities))
+equities.entries[0].accountSuffix = "4444"
+equities.entries[1].accountSuffix = "3333"
+equities.entries.append(eqIn)
+for i in equities.entries.indices { equities.entries[i].category = equities.groups[0].id }
+let eqRestore = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(equities))
+precondition(eqRestore.valid && eqRestore.snapshots(eqIn.accountLabel).first?.cents == 69)
+precondition(
+  Filters(period: "All time", account: eqIn.accountLabel).select(eqRestore.entries).count == 2)
+precondition(MoneyMessage.parse(eqText.replacingOccurrences(of: "20.00", with: "20.20")) == nil)
+precondition(
+  MoneyMessage.parse(eqText.replacingOccurrences(of: "successfully", with: "unsuccessfully")) == nil
+)
+print("Equity and account checks passed")
+precondition(eqRestore.reportedTotal == nil)
+equities.entries[2].accountSuffix = "5555"
+precondition(equities.reportedTotal == Decimal(string: "5236.69"))

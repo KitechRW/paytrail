@@ -22,6 +22,7 @@ struct RecentRecipients: View {
 struct Editor: View {
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
+  @State private var timeKnown = false
   @State var item: Entry
   @State var amount: String
   @State var adding: Grouping?
@@ -70,7 +71,7 @@ struct Editor: View {
       problem = recipientHint(item.method)
       return
     }
-    if methods.contains(item.method) && item.direction != "Income"
+    if !item.smsOnly && methods.contains(item.method) && item.direction != "Income"
       && (item.importedMessage != true || item.method == "eKash")
     {
       if item.method == "eKash" && item.funding == nil {
@@ -83,6 +84,18 @@ struct Editor: View {
         return
       }
       item.reference = number
+    }
+    if let suffix = item.accountSuffix,
+      suffix.range(of: #"^[0-9]{4}$"#, options: .regularExpression) == nil
+    {
+      problem = "Enter only the last four digits of your account or leave it blank."
+      return
+    }
+    if item.balance?.dayOnly == true && timeKnown {
+      let chosenTime = item.date
+      item.balance?.date = chosenTime
+      item.balance?.dayOnly = false
+      item.confirmationDate = item.date
     }
     var b = store.book
     if item.repeatsConfirmation(in: b) {
@@ -123,13 +136,52 @@ struct Editor: View {
       if item.importedMessage == true {
         Section("SMS • Review before saving") {
           LabeledContent("Status", value: item.status)
+          if let provider = item.institution {
+            LabeledContent("Institution", value: provider.rawValue)
+            TextField(
+              "My account · last 4 digits (optional)",
+              text: Binding(
+                get: { item.accountSuffix ?? "" },
+                set: { item.accountSuffix = $0.isEmpty ? nil : $0 }
+              )
+            ).keyboardType(.numberPad)
+            let known = Set(
+              store.book.entries.filter { $0.institution == provider }.compactMap(\.accountSuffix)
+            ).sorted()
+            if !known.isEmpty {
+              Menu("Choose account") {
+                ForEach(known, id: \.self) { suffix in
+                  Button("•••• " + suffix) { item.accountSuffix = suffix }
+                }
+                Button("Unassigned") { item.accountSuffix = nil }
+              }
+            }
+            if item.accountSuffix == nil {
+              Text("No account selected. This receipt stays in the provider’s unassigned group.")
+                .font(.caption)
+            }
+          }
+          if let suffix = item.counterpartySuffix {
+            LabeledContent(
+              item.direction == "Income" ? "Sender account" : "Recipient account",
+              value: "•••• " + suffix)
+          }
+          if item.balance?.dayOnly == true {
+            Toggle("I know the transaction time", isOn: $timeKnown)
+            if timeKnown {
+              DatePicker("Time", selection: $item.date, displayedComponents: .hourAndMinute)
+            } else {
+              Text("This SMS has no time. Same-day balances may need review.").font(.caption)
+            }
+          }
           if item.status == "Successful", let balance = item.balance {
-            LabeledContent(balance.source.rawValue + " balance", value: money(balance.amount))
+            LabeledContent(balance.source.rawValue + " balance", value: balance.display)
             Text("Check the direction. Choose Transfer for money moved between your accounts.")
               .font(.footnote)
           }
           if let fee = item.fee {
-            LabeledContent("Service charge", value: money(fee))
+            LabeledContent("Service charge", value: money(fee - (item.smsFee ?? 0)))
+            if let sms = item.smsFee { LabeledContent("SMS alert charge", value: money(sms)) }
             if item.status == "Successful", item.direction == "Expense", let value = Int(amount),
               value > 0,
               value <= Int.max - fee
@@ -153,8 +205,12 @@ struct Editor: View {
         Picker("Direction", selection: $item.direction) {
           ForEach(directions, id: \.self) { Text($0) }
         }
-        DatePicker("Date", selection: $item.date)
-        if item.isBK {
+        if item.balance?.dayOnly == true {
+          Text(item.date, style: .date)
+        } else {
+          DatePicker("Date", selection: $item.date)
+        }
+        if item.smsOnly {
           LabeledContent("Method", value: item.route)
         } else if methods.contains(item.method) {
           Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
@@ -175,7 +231,7 @@ struct Editor: View {
         }
       }
       if original == nil && item.importedMessage != true {
-        Section("MoMo or BK confirmation") {
+        Section("MoMo, BK or Equity SMS") {
           PasteButton(payloadType: String.self) { values in
             if let message = values.first { MoneyInbox.shared.receive(message) }
           }
@@ -186,31 +242,35 @@ struct Editor: View {
       }
       Section("Payment details") {
         VStack(alignment: .leading, spacing: 4) {
-          if !item.isBK && item.importedMessage != true && item.direction != "Income" {
+          if !item.smsOnly && item.importedMessage != true && item.direction != "Income" {
             RecentRecipients(route: item.route) { entry in
               item.reference = entry.reference
               item.payee = entry.payee
               field = nil
             }
           }
-          Text("Recipient").font(.caption).foregroundStyle(.secondary)
+          Text(item.direction == "Income" ? "Sender" : "Recipient").font(.caption).foregroundStyle(
+            .secondary)
           TextField("Person or business", text: $item.payee)
             .accessibilityIdentifier("recipient").focused($field, equals: .recipient).submitLabel(
               .next
             )
             .onSubmit { field = .reference }
         }
-        VStack(alignment: .leading, spacing: 4) {
-          Text("Reference").font(.caption).foregroundStyle(.secondary)
-          TextField(recipientHint(item.method), text: $item.reference).keyboardType(.phonePad)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .focused($field, equals: .reference).submitLabel(.next)
-            .onSubmit { field = .purpose }
-          if !item.reference.isEmpty && recipientNumber(item.reference, method: item.method) == nil
-          {
-            Text(recipientHint(item.method)).font(.caption).foregroundStyle(.red)
-          } else if item.importedMessage == true && item.reference.isEmpty {
-            Text("No complete number in this message.").font(.caption)
+        if item.institution != .equity {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Reference").font(.caption).foregroundStyle(.secondary)
+            TextField(recipientHint(item.method), text: $item.reference).keyboardType(.phonePad)
+              .textInputAutocapitalization(.never).autocorrectionDisabled()
+              .focused($field, equals: .reference).submitLabel(.next)
+              .onSubmit { field = .purpose }
+            if !item.reference.isEmpty
+              && recipientNumber(item.reference, method: item.method) == nil
+            {
+              Text(recipientHint(item.method)).font(.caption).foregroundStyle(.red)
+            } else if item.importedMessage == true && item.reference.isEmpty {
+              Text("No complete number in this message.").font(.caption)
+            }
           }
         }
         VStack(alignment: .leading, spacing: 4) {
@@ -238,17 +298,18 @@ struct Editor: View {
           }
         }
       }
-      if !item.isBK && item.importedMessage != true { helper }
+      if !item.smsOnly && item.importedMessage != true { helper }
       Section {
         Button("Save transaction", action: save).bold()
         if original != nil {
-          if !item.isBK {
+          if !item.smsOnly {
             Button("Duplicate as pending") {
               item.id = UUID()
               item.date = Date()
               item.receipt = nil
               item.confirmationID = nil
               item.confirmationDate = nil
+              item.accountSuffix = nil
               item.balance = nil
               item.fee = nil
               item.importedMessage = nil

@@ -188,12 +188,16 @@ struct Controls: View {
       }
       DisclosureGroup(
         "Filters"
-          + (f.method + f.status + f.direction + store.book.name(f.category) == ""
+          + (f.account + f.method + f.status + f.direction + store.book.name(f.category) == ""
             ? "" : " • Active")
       ) {
+        Picker("Account", selection: $f.account) {
+          Text("All").tag("")
+          ForEach(store.book.accountLabels, id: \.self) { Text($0) }
+        }
         Picker("Method", selection: $f.method) {
           Text("All").tag("")
-          ForEach(methods, id: \.self) { Text($0) }
+          ForEach(methods + ["Bank"], id: \.self) { Text($0) }
         }
         Picker("Status", selection: $f.status) {
           Text("All").tag("")
@@ -307,21 +311,7 @@ struct Dashboard: View {
         }.foregroundStyle(.white).padding(.vertical, 12).listRowBackground(pine)
       }
       Section {
-        ForEach(BalanceSource.allCases, id: \.self) { source in
-          VStack(alignment: .leading, spacing: 5) {
-            LabeledContent(source.rawValue) {
-              if let balance = store.book.latestBalance(source) {
-                Text(money(balance.amount)).bold().monospacedDigit().foregroundStyle(pine)
-              } else {
-                Text("No SMS yet")
-              }
-            }
-            if let balance = store.book.latestBalance(source) {
-              Text(balance.date, format: .dateTime.day().month().year().hour().minute().second())
-                .font(.caption).foregroundStyle(.secondary)
-            }
-          }
-        }
+        AccountBalances(book: store.book)
         PasteButton(payloadType: String.self) { values in
           if let message = values.first { MoneyInbox.shared.receive(message) }
         }
@@ -329,7 +319,7 @@ struct Dashboard: View {
         Text("Last reported balances")
       } footer: {
         Text(
-          "Paste one MoMo or BK SMS and save as Successful. Balances reflect the latest saved receipt for each provider."
+          "Paste one MoMo, BK or Equity SMS. Balances come from saved receipts and may be out of date."
         )
       }
       Controls(f: $scope)
@@ -399,6 +389,44 @@ struct Breakdown: View {
           line(g)
           ForEach(store.book.options(g.id)) { sub in
             if amount(sub) > 0 { line(sub) }
+          }
+        }
+      }
+    }
+  }
+}
+
+struct AccountBalances: View {
+  let book: Ledger
+  var body: some View {
+    let labels = book.balanceLabels
+    if let total = book.reportedTotal {
+      LabeledContent(
+        "Reported total", value: total.formatted(.number.precision(.fractionLength(0...2))) + " RWF"
+      ).bold()
+    }
+    ForEach(labels, id: \.self) { label in
+      let values = book.snapshots(label)
+      let unassigned =
+        BalanceSource.allCases.contains { $0.rawValue == label }
+        && book.accountLabels.contains(label)
+      VStack(alignment: .leading, spacing: 5) {
+        LabeledContent(label) {
+          if values.count == 1, let snapshot = values.first {
+            Text(snapshot.display).bold().monospacedDigit()
+          } else {
+            Text(values.isEmpty ? "No balance yet" : "Check times")
+          }
+        }
+        if unassigned { Text("Unassigned account").font(.caption).foregroundStyle(.secondary) }
+        if let value = values.first {
+          if values.count > 1 {
+            Text("Open the receipts in Transactions and add the missing times.").font(.caption)
+          } else if value.dayOnly == true {
+            Text(value.date, style: .date).font(.caption)
+          } else {
+            Text(value.date, format: .dateTime.day().month().year().hour().minute().second()).font(
+              .caption)
           }
         }
       }

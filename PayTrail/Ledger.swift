@@ -19,12 +19,20 @@ struct Grouping: Codable, Identifiable {
 enum BalanceSource: String, Codable, CaseIterable {
   case momo = "MTN MoMo"
   case bk = "Bank of Kigali"
+  case equity = "Equity Bank"
 }
 
 struct StatementBalance: Codable {
   let source: BalanceSource
   let amount: Int
-  let date: Date
+  var date: Date
+  var cents: Int?
+  var dayOnly: Bool?
+  var exact: Decimal { Decimal(amount) + Decimal(cents ?? 0) / 100 }
+  var display: String {
+    let whole = amount.formatted(.number.locale(Locale(identifier: "en_US")))
+    return whole + ((cents ?? 0) == 0 ? "" : String(format: ".%02d", cents ?? 0)) + " RWF"
+  }
 }
 
 extension Ledger {
@@ -84,17 +92,32 @@ struct Entry: Codable, Identifiable {
   var quick: Bool?
   var templateKey: String?
   var funding: BalanceSource?
-  var route: String { paymentRoute(method, funding) }
+  var route: String {
+    funding == .equity && method == "Bank" ? "Equity Bank" : paymentRoute(method, funding)
+  }
   var balance: StatementBalance?
+  var accountSuffix: String?
+  var counterpartySuffix: String?
+  var smsFee: Int?
+  var institution: BalanceSource? {
+    if let balance { return balance.source }
+    if let funding { return funding }
+    if method == "Bank" { return .bk }
+    return methods.contains(method) ? .momo : nil
+  }
+  var accountLabel: String {
+    guard let institution else { return method }
+    return institution.rawValue + (accountSuffix.map { " •••• " + $0 } ?? "")
+  }
   var fee: Int?
   var confirmationDate: Date?
   var paidFees: Int { status == "Successful" ? fee ?? 0 : 0 }
   var cost: Int { amount + (fee ?? 0) }
   var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
   var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
-  var isBK: Bool { method == "Bank" || funding == .bk || balance?.source == .bk }
+  var smsOnly: Bool { method == "Bank" || institution == .bk || institution == .equity }
   func code(_ pattern: String) -> String? {
-    guard !isBK, paymentRoutes.contains(route), Ledger.momoTemplate(pattern), amount > 0,
+    guard !smsOnly, paymentRoutes.contains(route), Ledger.momoTemplate(pattern), amount > 0,
       let reference = recipientNumber(self.reference, method: method)
     else { return nil }
     return pattern.replacingOccurrences(of: "{recipient}", with: reference)
@@ -160,7 +183,11 @@ struct Ledger: Codable {
     }
     var total = 0
     for e in entries {
-      guard (e.balance?.amount ?? 0) >= 0, e.amount > 0, e.amount <= Int.max - total,
+      guard (0...99).contains(e.balance?.cents ?? 0), (e.smsFee ?? 0) >= 0,
+        (e.smsFee ?? 0) <= (e.fee ?? 0),
+        e.accountSuffix.map({ $0.range(of: #"^[0-9]{4}$"#, options: .regularExpression) != nil })
+          ?? true,
+        (e.balance?.amount ?? 0) >= 0, e.amount > 0, e.amount <= Int.max - total,
         (e.fee ?? 0) >= 0,
         (e.fee ?? 0) <= Int.max - total - e.amount, !e.payee.clean.isEmpty,
         !e.purpose.clean.isEmpty,
@@ -189,6 +216,7 @@ struct Ledger: Codable {
 struct Filters {
   var period = "This month", method = "", status = "", direction = "", query = ""
   var category: UUID?, child: UUID?
+  var account = ""
   var start = Date(), end = Date()
   func select(_ entries: [Entry], now: Date = Date()) -> [Entry] {
     let cal = Calendar.current
@@ -198,7 +226,8 @@ struct Filters {
         period == "Custom"
         ? (e.date >= cal.startOfDay(for: start) && cal.startOfDay(for: e.date) <= end)
         : (interval.start <= e.date && e.date < interval.end)
-      return (period == "All time" || within) && (method.isEmpty || e.method == method)
+      return (account.isEmpty || account == e.accountLabel) && (period == "All time" || within)
+        && (method.isEmpty || e.method == method)
         && (status.isEmpty || status == e.status) && (direction.isEmpty || direction == e.direction)
         && (category == nil || category == e.category) && (child == nil || child == e.child)
         && (query.isEmpty
@@ -228,6 +257,12 @@ enum MoneyMessage {
         #"\b((?:not|never) (?:successful|sent|paid|transferred|received)|will be|scheduled|processing|initiated|awaiting|revers(?:al|ed)|pending|cancelled|canceled|OTP|PIN|verification code|password|request|not completed)\b"#
       ).isEmpty
     else { return nil }
+    // Route Equity alerts before the generic MoMo parser, including malformed variants.
+    if !groups(
+      #"(?i)(?:has been successfully sent to|to your Equity account|on eKash\b|SMS alert charge)"#
+    ).isEmpty {
+      return equity(line, groups: groups)
+    }
     let failed = !groups(
       #"\b(?:failed|failure|unsuccessful|declined|rejected|denied|insufficient funds|could not|unable to)\b"#
     ).isEmpty
@@ -286,6 +321,9 @@ enum MoneyMessage {
         recipientNumber(credited, method: entry.method) != nil
       else { return nil }
       entry.reference = credited
+      if let debit = groups(#"Debited account: *([0-9]+)"#).first?.first, debit.count >= 4 {
+        entry.accountSuffix = String(debit.suffix(4))
+      }
       if ekash { entry.funding = .bk }
       entry.confirmationID = b[3].uppercased()
       entry.importedMessage = true
@@ -398,7 +436,9 @@ extension Entry {
     guard importedMessage == true else { return false }
     return book.entries.contains { other in
       guard other.id != id else { return false }
-      if let confirmationID, let otherID = other.confirmationID { return otherID == confirmationID }
+      if let confirmationID, let otherID = other.confirmationID {
+        return otherID == confirmationID && institution == other.institution
+      }
       guard other.importedMessage == true else { return false }
       return !reference.isEmpty && other.matchReference == matchReference && other.amount == amount
         && other.direction == direction
@@ -479,7 +519,7 @@ extension Entry {
   }
 
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
-    guard !isBK && !ride.isBK else { return false }
+    guard !smsOnly && !ride.smsOnly else { return false }
     guard recipientNumber(reference, method: method) != nil, let timestamp = confirmationDate,
       importedMessage == true,
       direction == "Expense" || (method == "eKash" && direction == "Transfer"),
@@ -531,7 +571,7 @@ extension Entry {
     return value
   }
   var shortcutKey: String? {
-    guard !isBK, status == "Successful", direction == "Expense", paymentRoutes.contains(route),
+    guard !smsOnly, status == "Successful", direction == "Expense", paymentRoutes.contains(route),
       let category
     else { return nil }
     return "action|" + (templateKey ?? route) + "|" + category.uuidString + "|"
@@ -722,5 +762,123 @@ struct PaymentPreset: Codable {
     e.templateKey = templateKey
     if method == "eKash" { e.funding = .momo }
     return e
+  }
+}
+
+extension MoneyMessage {
+  private static func equity(_ line: String, groups: (String) -> [[String]]) -> Entry? {
+    let amount = #"([0-9]+)(?:\.00)?"#
+    let mask = #"[0-9]+\*+([0-9]{4})"#
+    let ref = #"([A-Z0-9-]{4,40})"#
+    let balance = #"([0-9]+)(?:\.([0-9]{2}))?"#
+    let sent =
+      "^" + amount + " RWF has been successfully sent to (.{1,100}?) " + mask
+      + #" *\. Ref\. *"# + ref
+      + #" on ([0-9]{2}/[0-9]{2}/[0-9]{4} at [0-9]{2}:[0-9]{2}) CAT\. Balance: *RWF "# + balance
+      + " Charges RWF " + amount + ", SMS alert charge RWF " + amount
+      + #"(?: Customer care: *[+0-9 /]+)?$"#
+    let received =
+      "^You have received " + amount + " RWF from (.{1,100}?) " + mask
+      + " to your Equity account " + mask + #"\. Ref\. *"# + ref
+      + #" on ([0-9]{2} [A-Za-z]{3} [0-9]{4} at [0-9]{2}:[0-9]{2}) CAT\.?$"#
+    let incoming =
+      "^You have just received RWF " + amount + " [0-9]{8,20}, REF " + ref
+      + #" ([0-9]{2} [A-Za-z]{3} [0-9]{4}) on eKash\. Your new balance is RWF "# + balance
+      + #"\.?$"#
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "Africa/Kigali")
+    var entry = Entry(
+      method: "Bank", status: "Successful", direction: "Income", purpose: "Equity transfer")
+    entry.funding = .equity
+    entry.importedMessage = true
+    if let m = groups(sent).first {
+      formatter.dateFormat = "dd/MM/yyyy 'at' HH:mm"
+      guard let date = formatter.date(from: m[4]), let principal = Int(m[0]), let whole = Int(m[5]),
+        let fee = Int(m[7]), let sms = Int(m[8]), sms <= Int.max - fee,
+        principal <= Int.max - fee - sms
+      else { return nil }
+      entry.amount = principal
+      entry.direction = "Expense"
+      entry.payee = m[1]
+      entry.counterpartySuffix = m[2]
+      entry.confirmationID = m[3].uppercased()
+      entry.date = date
+      entry.fee = fee + sms
+      entry.smsFee = sms
+      entry.balance = StatementBalance(source: .equity, amount: whole, date: date, cents: Int(m[6]))
+    } else if let m = groups(received).first {
+      formatter.dateFormat = "dd MMM yyyy 'at' HH:mm"
+      guard let date = formatter.date(from: m[5]), let principal = Int(m[0]) else { return nil }
+      entry.amount = principal
+      entry.date = date
+      entry.payee = m[1]
+      entry.counterpartySuffix = m[2]
+      entry.accountSuffix = m[3]
+      entry.confirmationID = m[4].uppercased()
+    } else if let m = groups(incoming).first {
+      formatter.dateFormat = "dd MMM yyyy"
+      guard let date = formatter.date(from: m[2]), let principal = Int(m[0]), let whole = Int(m[3])
+      else { return nil }
+      entry.amount = principal
+      entry.date = date
+      entry.method = "eKash"
+      entry.payee = "eKash deposit"
+      entry.confirmationID = m[1].uppercased()
+      entry.balance = StatementBalance(
+        source: .equity, amount: whole, date: date, cents: Int(m[4]), dayOnly: true)
+    } else {
+      return nil
+    }
+    guard entry.amount > 0 else { return nil }
+    entry.confirmationDate = entry.date
+    return entry
+  }
+}
+
+extension Ledger {
+  var accountLabels: [String] {
+    Set(entries.compactMap { $0.institution == nil ? nil : $0.accountLabel }).sorted()
+  }
+  var balanceLabels: [String] {
+    BalanceSource.allCases.flatMap { provider -> [String] in
+      let labels = Set(entries.filter { $0.institution == provider }.map(\.accountLabel)).sorted()
+      return labels.isEmpty ? [provider.rawValue] : labels
+    }
+  }
+  func snapshots(_ label: String) -> [StatementBalance] {
+    let values = entries.compactMap { entry -> StatementBalance? in
+      guard entry.accountLabel == label, entry.status == "Successful", entry.importedMessage == true
+      else { return nil }
+      return entry.balance
+    }
+    guard let newest = values.max(by: { $0.date < $1.date }) else { return [] }
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "Africa/Kigali")!
+    return values.filter {
+      $0.date == newest.date
+        || ($0.dayOnly == true && cal.isDate($0.date, inSameDayAs: newest.date))
+    }
+  }
+}
+
+extension Ledger {
+  var reportedTotal: Decimal? {
+    var total = Decimal.zero
+    var count = 0
+    for source in BalanceSource.allCases {
+      let rows = entries.filter {
+        $0.institution == source && $0.status == "Successful" && $0.importedMessage == true
+      }
+      let labels = Set(rows.map(\.accountLabel))
+      if labels.count > 1 && labels.contains(source.rawValue) { return nil }
+      for label in labels {
+        let current = snapshots(label)
+        guard current.count == 1, let balance = current.first else { return nil }
+        total += balance.exact
+        count += 1
+      }
+    }
+    return count > 1 ? total : nil
   }
 }
