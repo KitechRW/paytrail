@@ -16,8 +16,9 @@ struct LocalFile: FileDocument {
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
   @State var method = "MTN MoMo"
-  @State private var funding = BalanceSource.momo
-  private var route: String { paymentRoute(method, funding) }
+  @AppStorage("sendingLine") private var sendingLine = ""
+  @State private var lineInput = ""
+  private var route: String { paymentRoute(method, .momo) }
   @State var pattern = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
@@ -37,11 +38,7 @@ struct SettingsPage: View {
     Form {
       Section("USSD templates") {
         Picker("Method", selection: $method) { ForEach(methods, id: \.self) { Text($0) } }
-        if method == "eKash" {
-          Picker("Pay from", selection: $funding) {
-            ForEach(BalanceSource.allCases, id: \.self) { Text($0.rawValue) }
-          }
-        }
+        if method == "eKash" { LabeledContent("Pay from", value: "MTN MoMo") }
         TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .accessibilityIdentifier("template")
@@ -49,15 +46,12 @@ struct SettingsPage: View {
           .submitLabel(.done)
           .onSubmit { editingTemplate = false }
         Text(
-          "Use * and # with numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
+          "Start with *182* and use numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
         ).font(.footnote)
         Button(saved ? "Saved" : "Save template") {
           editingTemplate = false
-          if !pattern.clean.isEmpty
-            && (pattern.clean.components(separatedBy: "{recipient}").count != 2
-              || pattern.clean.components(separatedBy: "{amount}").count != 2)
-          {
-            store.error = "Include {recipient} and {amount} once each."
+          if !pattern.clean.isEmpty && !Ledger.momoTemplate(pattern.clean) {
+            store.error = "Use an MTN *182* template with {recipient} and {amount} once each."
             return
           }
           var b = store.book
@@ -65,6 +59,23 @@ struct SettingsPage: View {
           saved = store.save(b)
         }
         .accessibilityIdentifier("saveTemplate")
+      }
+      Section("MoMo sending line") {
+        if sendingLine.isEmpty {
+          TextField("Your MoMo number", text: $lineInput).keyboardType(.phonePad)
+          Button("Set sending line") {
+            if let number = recipientNumber(lineInput, method: "MTN MoMo") {
+              sendingLine = String(number.suffix(4))
+              lineInput = ""
+            }
+          }.disabled(recipientNumber(lineInput, method: "MTN MoMo") == nil)
+        } else {
+          LabeledContent("MTN MoMo", value: "•••• " + String(sendingLine.suffix(4)))
+          Button("Remove sending line", role: .destructive) { sendingLine = "" }
+        }
+        Text(
+          "Use this SIM in Phone. iOS chooses the outgoing line. PayTrail cannot verify it. BK transactions are imported by SMS only."
+        ).font(.footnote)
       }
       Section("Backup and restore") {
         Text(
@@ -129,6 +140,8 @@ struct SettingsPage: View {
       ) {
         Button("Erase and reset", role: .destructive) {
           if store.save(Ledger()) {
+            sendingLine = ""
+            lineInput = ""
             store.resetID = UUID()
             pattern = ""
           }

@@ -154,20 +154,20 @@ struct Editor: View {
           ForEach(directions, id: \.self) { Text($0) }
         }
         DatePicker("Date", selection: $item.date)
-        if methods.contains(item.method) {
+        if item.isBK {
+          LabeledContent("Method", value: item.route)
+        } else if methods.contains(item.method) {
           Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
             .onChange(of: item.method) {
-              item.funding = item.method == "eKash" ? item.balance?.source : nil
+              item.funding = item.method == "eKash" ? .momo : nil
               if item.importedMessage != true {
                 item.reference = ""
                 item.payee = ""
               }
             }
           if item.method == "eKash" {
-            Picker("Pay from", selection: $item.funding) {
-              Text("Choose source").tag(BalanceSource?.none)
-              ForEach(BalanceSource.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-            }.disabled(item.importedMessage == true && item.balance != nil)
+            LabeledContent("Pay from", value: "MTN MoMo")
+              .onAppear { if item.funding == nil { item.funding = .momo } }
           }
         } else {
           LabeledContent("Method", value: item.method)
@@ -185,7 +185,7 @@ struct Editor: View {
       }
       Section("Payment details") {
         VStack(alignment: .leading, spacing: 4) {
-          if item.importedMessage != true && item.direction != "Income" {
+          if !item.isBK && item.importedMessage != true && item.direction != "Income" {
             RecentRecipients(route: item.route) { entry in
               item.reference = entry.reference
               item.payee = entry.payee
@@ -237,20 +237,22 @@ struct Editor: View {
           }
         }
       }
-      if item.importedMessage != true { helper }
+      if !item.isBK && item.importedMessage != true { helper }
       Section {
         Button("Save transaction", action: save).bold()
         if original != nil {
-          Button("Duplicate as pending") {
-            item.id = UUID()
-            item.date = Date()
-            item.receipt = nil
-            item.confirmationID = nil
-            item.confirmationDate = nil
-            item.balance = nil
-            item.fee = nil
-            item.importedMessage = nil
-            item.status = "Pending"
+          if !item.isBK {
+            Button("Duplicate as pending") {
+              item.id = UUID()
+              item.date = Date()
+              item.receipt = nil
+              item.confirmationID = nil
+              item.confirmationDate = nil
+              item.balance = nil
+              item.fee = nil
+              item.importedMessage = nil
+              item.status = "Pending"
+            }
           }
           Button("Delete transaction", role: .destructive) { deleting = true }
         }

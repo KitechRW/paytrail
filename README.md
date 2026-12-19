@@ -12,7 +12,7 @@ No backend or remote analytics. SwiftData stores one local ledger snapshot, incl
 
 ### USSD
 
-Settings accepts a provider-confirmed template with numeric menu segments, {amount} and optionally {recipient}. Leave uncertain routes blank. Never enter credentials, PINs or secrets in any field. Templates are also included in backups. Review imported templates before use.
+Settings accepts a provider-confirmed template starting with *182* and containing {amount} and {recipient} once each. Leave uncertain routes blank. Never enter credentials, PINs or secrets in any field. Templates are also included in backups. Review imported templates before use.
 
 Review the code on a saved transaction and tap **Pay via USSD**. PayTrail opens the iOS Call prompt directly. Check the code and SIM before confirming. If the menu does not open, dial manually. Verify the recipient and amount with your provider and record the result yourself. Opening Phone or cancelling leaves the ledger unchanged.
 
@@ -59,6 +59,8 @@ Paste a confirmation on the pending Moto screen, from New or through Shortcuts. 
 
 ## Payment methods and recipients
 
-New payments offer eKash, MoMo Pay and MTN MoMo. Save separate verified eKash templates for MTN MoMo and Bank of Kigali. Old eKash templates have no verified source, so re-enter them under the correct source. Each payment template needs one {recipient} and one {amount}. Existing historical methods and BK bank receipts remain readable.
+PayTrail initiates only MTN MoMo, MoMo Pay and eKash funded from MTN MoMo. BK and BK-funded eKash are SMS-only. Older templates remain readable in backups but BK and unassigned eKash templates cannot initiate payments. Use only verified MTN templates beginning with `*182*`.
+
+Set one MoMo sending line in Settings before using Pay. The reminder stores only its last four digits locally outside the ledger backup. Set the same line as the iPhone default voice line and check the SIM in Phone. iOS controls the actual outgoing SIM. PayTrail cannot verify ownership or enforce SIM selection.
 
 Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), six-digit merchant codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.

@@ -10,8 +10,8 @@ var item = Entry(
 )
 book.entries.append(item)
 precondition(book.valid && item.spending == 0)
-precondition(item.code("*123*{recipient}*{amount}#") == "*123*001234*3500#")
-precondition(item.code("*123*{pin}#") == nil && item.status == "Pending")
+precondition(item.code("*182*{recipient}*{amount}#") == "*182*001234*3500#")
+precondition(item.code("*182*{pin}#") == nil && item.status == "Pending")
 item.status = "Successful"
 precondition(item.spending == 3500)
 item.direction = "Transfer"
@@ -28,10 +28,10 @@ precondition(!book.valid)
 book.groups.removeLast()
 book.entries[0].child = UUID()
 precondition(!book.valid)
-let link = Ledger.phoneURL("*123*001234*3500#")
-precondition(link?.absoluteString == "tel:*123*001234*3500%23" && link?.fragment == nil)
+let link = Ledger.phoneURL("*182*001234*3500#")
+precondition(link?.absoluteString == "tel:*182*001234*3500%23" && link?.fragment == nil)
 for invalid in [
-  "*123*10#;123", "*123*1%23", "*123*1##", "*123*1#\n", "**21*123#", "https://example.com",
+  "*182*10#;123", "*182*1%23", "*182*1##", "*182*1#\n", "**21*123#", "https://example.com",
 ] {
   precondition(Ledger.phoneURL(invalid) == nil)
 }
@@ -64,9 +64,9 @@ precondition(MoneyMessage.parse(transferText + " " + transferText) == nil)
 print("Transfer confirmation checks passed")
 var rides = Ledger()
 precondition(rides.motoMethods.isEmpty)
-rides.templates["MoMo Pay"] = "*123*{recipient}*{amount}#"
+rides.templates["MoMo Pay"] = "*182*{recipient}*{amount}#"
 let ride = rides.motoRide(fare: "800", recipient: "001234", method: "MoMo Pay")!
-precondition(ride.code(rides.templates["MoMo Pay"]!) == "*123*001234*800#")
+precondition(ride.code(rides.templates["MoMo Pay"]!) == "*182*001234*800#")
 precondition(rides.motoRide(fare: "0", recipient: "001234", method: "MoMo Pay") == nil)
 precondition(rides.motoRide(fare: "800", recipient: "01#23", method: "MoMo Pay") == nil)
 rides = rides.startingMoto(ride)!
@@ -82,7 +82,7 @@ precondition(rides.startingMoto(nextRide) == nil)
 print("Moto checks passed")
 
 var trips = Ledger()
-trips.templates["MTN MoMo"] = "*123*{recipient}*{amount}#"
+trips.templates["MTN MoMo"] = "*182*{recipient}*{amount}#"
 var taxi = trips.motoRide(fare: "800", recipient: "0700000000", method: "MTN MoMo")!
 taxi.date = transferred.date.addingTimeInterval(-50)
 trips = trips.startingMoto(taxi)!
@@ -161,7 +161,7 @@ precondition(Ledger(entries: [decline]).latestBalance(.momo) == nil)
 precondition(MoneyMessage.parse("Payment of 300 RWF to Ada failed")?.status == "Failed")
 precondition(MoneyMessage.parse("Payment of 300 RWF to Ada") == nil)
 var pendingBook = Ledger()
-pendingBook.templates["MoMo Pay"] = "*123*{recipient}*{amount}#"
+pendingBook.templates["MoMo Pay"] = "*182*{recipient}*{amount}#"
 var attempt = pendingBook.motoRide(fare: "300", recipient: "000123", method: "MoMo Pay")!
 attempt.date = decline.date
 pendingBook = pendingBook.startingMoto(attempt)!
@@ -178,22 +178,23 @@ for invalid in ["", "07", "07888*1234", "*********123", "001234", "2507123456789
   precondition(recipientNumber(invalid, method: "MTN MoMo") == nil)
 }
 var routes = Ledger()
-routes.templates["Cash"] = "*123*{amount}#"
-routes.templates["eKash"] = "*123*{recipient}*{amount}#"
+routes.templates["Cash"] = "*182*{amount}#"
+routes.templates["eKash"] = "*182*{recipient}*{amount}#"
 precondition(routes.valid && routes.motoMethods.isEmpty)
 let bkKey = paymentRoute("eKash", .bk)
 let momoKey = paymentRoute("eKash", .momo)
-routes.templates[bkKey] = "*111*{recipient}*{amount}#"
-routes.templates[momoKey] = "*222*{recipient}*{amount}#"
-precondition(routes.motoMethods == [momoKey, bkKey])
-var bankRide = routes.motoRide(fare: "900", recipient: "0700000000", method: bkKey)!
-bankRide.date = bankEntry.date
-precondition(bankRide.code(routes.templates[bankRide.route]!) == "*111*0700000000*900#")
-precondition(bankRide.code("*111*{amount}#") == nil)
-precondition(bankEntry.matchesRide(bankRide, categoryID: nil))
-bankRide.funding = .momo
-precondition(!bankEntry.matchesRide(bankRide, categoryID: nil))
-precondition(bankRide.code(routes.templates[bankRide.route]!) == "*222*0700000000*900#")
+routes.templates[bkKey] = "*334*{recipient}*{amount}#"
+routes.templates[momoKey] = "*182*{recipient}*{amount}#"
+routes.templates["MTN MoMo"] = "*334*{recipient}*{amount}#"
+precondition(routes.valid && routes.motoMethods == [momoKey])
+precondition(routes.motoRide(fare: "900", recipient: "0700000000", method: bkKey) == nil)
+precondition(bankEntry.code(routes.templates[momoKey]!) == nil)
+precondition(Ledger.phoneURL("*334*0700000000*900#") == nil)
+let momoRide = routes.motoRide(fare: "900", recipient: "0700000000", method: momoKey)!
 precondition(
-  statements.recentRecipients(bkKey).count == 1 && statements.recentRecipients(momoKey).isEmpty)
+  momoRide.funding == .momo && momoRide.code(routes.templates[momoKey]!) == "*182*0700000000*900#")
+precondition(!bankEntry.matchesRide(momoRide, categoryID: nil))
+precondition(momoRide.code(routes.templates[bkKey]!) == nil)
+let restoredRoutes = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(routes))
+precondition(restoredRoutes.valid && restoredRoutes.motoMethods == [momoKey])
 print("Recipient and funding checks passed")

@@ -6,6 +6,7 @@ struct MotoPayment: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
   @AppStorage("motoMethod") private var preferred = ""
+  @AppStorage("sendingLine") private var sendingLine = ""
   @State private var fare = ""
   @State private var recipient = ""
   @State private var savedID: UUID?
@@ -30,7 +31,7 @@ struct MotoPayment: View {
   }
 
   private func start(_ ride: Entry, url: URL) {
-    guard savedID == nil else { return }
+    guard savedID == nil, !sendingLine.isEmpty else { return }
     field = nil
     guard let next = store.book.startingMoto(ride) else {
       error = "Check that your transport category and Moto subcategory are active."
@@ -81,21 +82,7 @@ struct MotoPayment: View {
       } else {
         Label(base, systemImage: "phone.fill").font(.subheadline.bold()).foregroundStyle(accent)
       }
-      if base == "eKash" {
-        Picker(
-          "Pay from",
-          selection: Binding(
-            get: { method },
-            set: {
-              preferred = $0
-              recipient = ""
-            })
-        ) {
-          ForEach(book.motoMethods.filter { $0.hasPrefix("eKash · ") }, id: \.self) {
-            Text(String($0.dropFirst("eKash · ".count))).tag($0)
-          }
-        }.pickerStyle(.segmented)
-      }
+      Text("Use MTN MoMo SIM •••• " + String(sendingLine.suffix(4)) + " in Phone").font(.footnote)
       VStack(alignment: .leading, spacing: 10) {
         HStack {
           TextField("Fare", text: $fare).keyboardType(.numberPad).focused($field, equals: .fare)
@@ -194,11 +181,12 @@ struct MotoPayment: View {
           } else {
             Text("This ride was removed.")
           }
-        } else if method.isEmpty {
+        } else if sendingLine.isEmpty || method.isEmpty {
           ContentUnavailableView(
             "Set up Moto payments", systemImage: "phone",
             description: Text(
-              "In Settings, save a verified USSD template with {recipient} and {amount}."))
+              "In Settings, set your MoMo sending line and save an MTN *182* template with {recipient} and {amount}."
+            ))
           NavigationLink("Open Settings") { SettingsPage() }.buttonStyle(.bordered)
         } else {
           form

@@ -38,7 +38,7 @@ extension Ledger {
   }
 }
 
-let paymentRoutes = ["eKash · MTN MoMo", "eKash · Bank of Kigali", "MoMo Pay", "MTN MoMo"]
+let paymentRoutes = ["eKash · MTN MoMo", "MoMo Pay", "MTN MoMo"]
 
 func paymentRoute(_ method: String, _ source: BalanceSource?) -> String {
   if method == "eKash", let source { return method + " · " + source.rawValue }
@@ -90,10 +90,9 @@ struct Entry: Codable, Identifiable {
   var cost: Int { amount + (fee ?? 0) }
   var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
   var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
+  var isBK: Bool { method == "Bank" || funding == .bk || balance?.source == .bk }
   func code(_ pattern: String) -> String? {
-    guard paymentRoutes.contains(route), Ledger.valid(pattern), amount > 0,
-      pattern.components(separatedBy: "{recipient}").count == 2,
-      pattern.components(separatedBy: "{amount}").count == 2,
+    guard !isBK, paymentRoutes.contains(route), Ledger.momoTemplate(pattern), amount > 0,
       let reference = recipientNumber(self.reference, method: method)
     else { return nil }
     return pattern.replacingOccurrences(of: "{recipient}", with: reference)
@@ -113,11 +112,16 @@ struct Ledger: Codable {
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
   static func phoneURL(_ code: String) -> URL? {
-    guard code.count <= 182, code == code.clean,
+    guard code.hasPrefix("*182*"), code.count <= 182, code == code.clean,
       code.range(of: #"^\*[0-9]+(?:\*[0-9]+)+#$"#, options: .regularExpression) != nil
     else { return nil }
     // The final # is data, never a URL fragment.
     return URL(string: "tel:" + code.dropLast() + "%23")
+  }
+  static func momoTemplate(_ pattern: String) -> Bool {
+    valid(pattern) && pattern.hasPrefix("*182*")
+      && pattern.components(separatedBy: "{recipient}").count == 2
+      && pattern.components(separatedBy: "{amount}").count == 2
   }
   static func valid(_ pattern: String) -> Bool {
     pattern.count <= 100 && pattern.contains("{amount}")
@@ -130,7 +134,8 @@ struct Ledger: Codable {
     guard version == 1, Set(groups.map(\.id)).count == groups.count,
       Set(entries.map(\.id)).count == entries.count,
       templates.allSatisfy({
-        (legacyMethods.contains($0.key) || paymentRoutes.contains($0.key)) && Self.valid($0.value)
+        (legacyMethods.contains($0.key) || $0.key == paymentRoute("eKash", .bk)
+          || paymentRoutes.contains($0.key)) && Self.valid($0.value)
       })
     else { return false }
     let roots = Set(options().map(\.id))
@@ -396,8 +401,7 @@ extension Ledger {
   var motoMethods: [String] {
     paymentRoutes.filter { method in
       guard let pattern = templates[method] else { return false }
-      return Self.valid(pattern) && pattern.components(separatedBy: "{recipient}").count == 2
-        && pattern.components(separatedBy: "{amount}").count == 2
+      return Self.momoTemplate(pattern)
     }
   }
 
@@ -408,7 +412,7 @@ extension Ledger {
     else { return nil }
     var ride = Entry(
       amount: amount, method: base, payee: "Moto", reference: number, purpose: "Moto ride")
-    if base == "eKash" { ride.funding = method == paymentRoute("eKash", .bk) ? .bk : .momo }
+    if base == "eKash" { ride.funding = .momo }
     return ride
   }
 
@@ -461,6 +465,7 @@ extension Entry {
   }
 
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
+    guard !isBK && !ride.isBK else { return false }
     guard recipientNumber(reference, method: method) != nil, let timestamp = confirmationDate,
       importedMessage == true,
       direction == "Expense" || (method == "eKash" && direction == "Transfer"),
