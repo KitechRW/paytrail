@@ -189,7 +189,12 @@ struct Editor: View {
               LabeledContent("Total paid", value: money(value + fee))
             }
           }
-          if let id = item.confirmationID { LabeledContent("Transaction ID", value: id) }
+          if let id = item.confirmationID {
+            LabeledContent(
+              item.externalID == nil ? "Transaction ID" : "Transaction ID / FT ID", value: id
+            ).textSelection(.enabled)
+          }
+          if let et = item.externalID { LabeledContent("ET ID", value: et).textSelection(.enabled) }
           Text(
             "Check for an existing entry, verify the amount, name and date, then choose a category and save. Missing dates default to now."
           ).font(.footnote)
@@ -241,6 +246,13 @@ struct Editor: View {
         }
       }
       Section("Payment details") {
+        TextField(
+          "Payment reference (optional)",
+          text: Binding(
+            get: { item.paymentReference ?? "" },
+            set: { item.paymentReference = $0.isEmpty ? nil : $0 })
+        )
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
         VStack(alignment: .leading, spacing: 4) {
           if !item.smsOnly && item.importedMessage != true && item.direction != "Income" {
             RecentRecipients(route: item.route) { entry in
@@ -259,7 +271,9 @@ struct Editor: View {
         }
         if item.institution != .equity {
           VStack(alignment: .leading, spacing: 4) {
-            Text("Reference").font(.caption).foregroundStyle(.secondary)
+            Text(item.method == "MoMo Pay" ? "MoMo merchant code" : "Phone or account number").font(
+              .caption
+            ).foregroundStyle(.secondary)
             TextField(recipientHint(item.method), text: $item.reference).keyboardType(.phonePad)
               .textInputAutocapitalization(.never).autocorrectionDisabled()
               .focused($field, equals: .reference).submitLabel(.next)
@@ -308,6 +322,8 @@ struct Editor: View {
               item.date = Date()
               item.receipt = nil
               item.confirmationID = nil
+              item.externalID = nil
+              item.paymentReference = nil
               item.confirmationDate = nil
               item.accountSuffix = nil
               item.balance = nil
@@ -342,6 +358,12 @@ struct Editor: View {
         }.disabled(field == .notes).accessibilityLabel("Next field")
         Spacer()
         Button("Done") { field = nil }.bold().accessibilityIdentifier("editorDone")
+      }
+    }
+    .onAppear {
+      if original == nil && item.isYegoPayment && item.category == nil {
+        item.category =
+          store.book.options().first { !$0.archived && $0.name.lowercased() == "transport" }?.id
       }
     }
     .onChange(of: item.category) { item.child = nil }

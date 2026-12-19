@@ -361,7 +361,10 @@ struct RideReview: View {
       Section("From M-Money") {
         LabeledContent("SMS status", value: message.status)
         Text(message.payee).font(.title3.bold())
-        Text(message.reference)
+        if message.merchantCode == nil { Text(message.reference) }
+        ForEach(message.receiptDetails, id: \.self) { detail in
+          Text(detail).font(.footnote).textSelection(.enabled)
+        }
         Text(message.date, format: .dateTime.day().month().hour().minute().second())
         LabeledContent("Amount", value: money(message.amount))
         LabeledContent("Service charge", value: message.fee.map(money) ?? "Not shown")

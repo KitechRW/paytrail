@@ -88,6 +88,22 @@ struct Entry: Codable, Identifiable {
   var category: UUID?, child: UUID?
   var receipt: Data?
   var confirmationID: String?
+  var externalID: String?
+  var paymentReference: String?
+  var merchantCode: String? {
+    method == "MoMo Pay" ? recipientNumber(reference, method: method) : nil
+  }
+  var receiptDetails: [String] {
+    [
+      confirmationID.map { "Transaction ID " + $0 }, externalID.map { "ET ID " + $0 },
+      paymentReference.map { "Reference " + $0 }, merchantCode.map { "MoMo code " + $0 },
+    ].compactMap { $0 }
+  }
+  var isYegoPayment: Bool {
+    institution == .momo
+      && ["yego innovision ltd", "yego innovision limited", "yego innovision"].contains(
+        payee.clean.lowercased())
+  }
   var importedMessage: Bool?
   var quick: Bool?
   var templateKey: String?
@@ -231,7 +247,7 @@ struct Filters {
         && (status.isEmpty || status == e.status) && (direction.isEmpty || direction == e.direction)
         && (category == nil || category == e.category) && (child == nil || child == e.child)
         && (query.isEmpty
-          || [e.payee, e.purpose, e.notes, e.reference].joined(separator: " ")
+          || ([e.payee, e.purpose, e.notes, e.reference] + e.receiptDetails).joined(separator: " ")
             .localizedCaseInsensitiveContains(query))
     }.sorted { $0.date > $1.date }
   }
@@ -271,6 +287,18 @@ enum MoneyMessage {
       #"\b(?:ft\s*id|tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
     guard identifiers.count <= 1 else { return nil }
     let messageID = identifiers.first?.first?.uppercased()
+    let external = groups(#"\bET\s*Id\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{2,63})\b"#)
+    let refs = groups(
+      #"\bRef(?:erence)?(?: (?:number|no))?(?:\. *| *[:#] *| +)([A-Z0-9][A-Z0-9_-]{2,63})\b"#)
+    let codes = groups(#"\b(?:MoMo(?: Pay)?|merchant)\s+code\s*[:#-]?\s*([0-9]{6})\b"#)
+    guard external.count <= 1, refs.count <= 1, codes.count <= 1 else { return nil }
+    let merchant = codes.first?.first
+    if let merchant, recipientNumber(merchant, method: "MoMo Pay") == nil { return nil }
+    func attach(_ entry: inout Entry) {
+      entry.confirmationID = messageID
+      entry.externalID = external.first?.first
+      entry.paymentReference = refs.first?.first
+    }
     let fees = groups(
       #"\b(?:transaction\s+)?(?:fees?|charges?)\s*(?::|=|of|is)?\s*(?:(?:RWF|FRW)\s*([0-9][0-9,]*)|([0-9][0-9,]*)\s*(?:RWF|FRW))\b"#
     )
@@ -342,7 +370,16 @@ enum MoneyMessage {
         amount: amount, date: date, status: outcome, direction: "Transfer",
         payee: t[1], purpose: "MoMo transaction")
       entry.importedMessage = true
-      entry.confirmationID = messageID
+      attach(&entry)
+      if let merchant {
+        entry.method = "MoMo Pay"
+        entry.reference = merchant
+        entry.direction = "Expense"
+      }
+      if entry.isYegoPayment {
+        entry.direction = "Expense"
+        entry.purpose = "Transport"
+      }
       entry.fee = fee
       entry.balance = snapshot(date)
       entry.confirmationDate = date
@@ -363,7 +400,7 @@ enum MoneyMessage {
         purpose: "M-Money")
       entry.importedMessage = true
       entry.fee = fee
-      entry.confirmationID = messageID
+      attach(&entry)
       entry.balance = snapshot(date)
       entry.confirmationDate = date
       return entry
@@ -372,7 +409,7 @@ enum MoneyMessage {
     let action = #"(payment of|paid|sent|transferred|received)"#
     let matches = groups(
       #"\b"# + action + #"\s+"# + value
-        + #"\s+(to|from)\s+(.{1,100}?)(?=\s+(?:on|at|has|failed|declined|unsuccessful|was|via|fee|balance|new balance|transaction ID|txid|with|your)\b|[.,;](?: |$)|$)"#
+        + #"\s+(to|from)\s+(.{1,100}?)(?=\s+(?:on|at|has|failed|declined|unsuccessful|was|via|merchant code|momo code|momo pay code|ref|reference|fee|balance|new balance|transaction ID|txid|with|your)\b|[.,;](?: |$)|$)"#
     )
     guard matches.count == 1, let m = matches.first,
       let amount = Int(m[1].replacingOccurrences(of: ",", with: "")), amount > 0,
@@ -403,7 +440,12 @@ enum MoneyMessage {
     if !entry.reference.isEmpty && recipientNumber(entry.reference, method: entry.method) == nil {
       entry.reference = ""
     }
-    entry.confirmationID = messageID
+    if let merchant, !received {
+      guard entry.reference.isEmpty || entry.reference == merchant else { return nil }
+      entry.method = "MoMo Pay"
+      entry.reference = merchant
+    }
+    attach(&entry)
     entry.fee = fee
     if let stamp = groups(#"\b([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(?::[0-9]{2})?)\b"#)
       .first?.first
@@ -440,6 +482,9 @@ extension Entry {
         return otherID == confirmationID && institution == other.institution
       }
       guard other.importedMessage == true else { return false }
+      if let externalID, externalID == other.externalID && institution == other.institution {
+        return true
+      }
       return !reference.isEmpty && other.matchReference == matchReference && other.amount == amount
         && other.direction == direction
         && abs((other.confirmationDate ?? other.date).timeIntervalSince(confirmationDate ?? date))
@@ -546,6 +591,8 @@ extension Ledger {
     result.entries[i].fee = sms.fee ?? entries[i].fee
     result.entries[i].confirmationDate = sms.confirmationDate
     result.entries[i].confirmationID = sms.confirmationID
+    result.entries[i].externalID = sms.externalID
+    result.entries[i].paymentReference = sms.paymentReference ?? entries[i].paymentReference
     result.entries[i].importedMessage = true
     result.entries[i].status = sms.status
     return result.valid ? result : nil
@@ -880,5 +927,32 @@ extension Ledger {
       }
     }
     return count > 1 ? total : nil
+  }
+}
+
+extension Ledger {
+  // Offer a review of missing fields only for a unique, exact receipt match.
+  func enrichedReceipt(_ sms: Entry) -> Entry? {
+    guard sms.importedMessage == true, let id = sms.confirmationID else { return nil }
+    let found = entries.filter {
+      $0.importedMessage == true && $0.confirmationID == id && $0.institution == sms.institution
+        && $0.amount == sms.amount && $0.confirmationDate == sms.confirmationDate
+        && $0.payee.caseInsensitiveCompare(sms.payee) == .orderedSame
+    }
+    guard found.count == 1, var entry = found.first else { return nil }
+    var changed = false
+    if entry.externalID == nil, let et = sms.externalID {
+      entry.externalID = et
+      changed = true
+    }
+    if entry.paymentReference == nil, let ref = sms.paymentReference {
+      entry.paymentReference = ref
+      changed = true
+    }
+    if entry.reference.isEmpty, entry.method == "MoMo Pay", let code = sms.merchantCode {
+      entry.reference = code
+      changed = true
+    }
+    return changed ? entry : nil
   }
 }

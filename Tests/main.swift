@@ -329,3 +329,38 @@ print("Equity and account checks passed")
 precondition(eqRestore.reportedTotal == nil)
 equities.entries[2].accountSuffix = "5555"
 precondition(equities.reportedTotal == Decimal(string: "5236.69"))
+
+let transportSMS =
+  "*164*S*Y'ello, A transaction of 750 RWF by Yego Innovision Ltd was completed at 2025-02-05 09:10:11. Balance:1200 RWF. Fee 0 RWF. FT Id: 55555555555. ET Id: T2-demo123-789.*EN#"
+let transportPayment = MoneyMessage.parse(transportSMS)!
+precondition(transportPayment.direction == "Expense" && transportPayment.spending == 750)
+precondition(
+  transportPayment.confirmationID == "55555555555"
+    && transportPayment.externalID == "T2-demo123-789")
+precondition(transportPayment.merchantCode == nil && transportPayment.reference.isEmpty)
+precondition(partner.externalID == "T2-abcdef" && partner.direction == "Transfer")
+let coded = MoneyMessage.parse(
+  "TxId:99999999*S*Your payment of 350 RWF to Sample Shop MoMo code: 001002 was completed at 2025-01-05 08:00:00. Ref: INV-001. Balance: 700 RWF. Fee 0 RWF.*EN#"
+)!
+precondition(
+  coded.merchantCode == "001002" && coded.payee == "Sample Shop"
+    && coded.paymentReference == "INV-001")
+precondition(shop.merchantCode == "000123" && transferred.merchantCode == nil)
+let identifiersBook = [transportPayment, coded]
+for query in ["T2-demo", "55555555555", "001002", "INV-001"] {
+  precondition(Filters(period: "All time", query: query).select(identifiersBook).count == 1)
+}
+var oldPayment = transportPayment
+oldPayment.externalID = nil
+oldPayment.direction = "Transfer"
+let enriched = Ledger(entries: [oldPayment]).enrichedReceipt(transportPayment)!
+precondition(
+  enriched.id == oldPayment.id && enriched.externalID == transportPayment.externalID
+    && enriched.direction == "Transfer")
+precondition(Ledger(entries: [enriched]).enrichedReceipt(transportPayment) == nil)
+let referenceBackup = try JSONDecoder().decode(
+  [Entry].self, from: JSONEncoder().encode(identifiersBook))
+precondition(
+  referenceBackup[0].externalID == transportPayment.externalID
+    && referenceBackup[1].paymentReference == "INV-001")
+print("Receipt reference checks passed")

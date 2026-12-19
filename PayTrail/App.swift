@@ -97,7 +97,14 @@ struct Root: View {
                   historyEntry = saved
                 }.id(newID)
                   .editorDestination($inbox.pending) { entry in
-                    if entry.repeatsConfirmation(in: store.book) {
+                    if let existing = store.book.enrichedReceipt(entry) {
+                      Editor(initial: existing) { _ in
+                        inbox.pending = nil
+                        historyEntry = nil
+                        filters = Filters(period: "All time")
+                        tab = 1
+                      }.id(existing.id)
+                    } else if entry.repeatsConfirmation(in: store.book) {
                       ContentUnavailableView(
                         "Already recorded", systemImage: "checkmark.circle",
                         description: Text(
@@ -283,7 +290,7 @@ struct History: View {
         }
       }
     }.navigationTitle("Transactions").toolbar { ReportButton(filters: filters) }.searchable(
-      text: $filters.query, prompt: "Payee, purpose or notes")
+      text: $filters.query, prompt: "Payee, reference, ID or MoMo code")
   }
 }
 
