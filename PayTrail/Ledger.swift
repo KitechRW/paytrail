@@ -169,9 +169,13 @@ enum MoneyMessage {
     }
     guard
       groups(
-        #"\b(failed|unsuccessful|revers(?:al|ed)|declined|pending|cancelled|canceled|OTP|PIN|verification code|password|request|not completed)\b"#
+        #"\b((?:not|never) (?:successful|sent|paid|transferred|received)|will be|scheduled|processing|initiated|awaiting|revers(?:al|ed)|pending|cancelled|canceled|OTP|PIN|verification code|password|request|not completed)\b"#
       ).isEmpty
     else { return nil }
+    let failed = !groups(
+      #"\b(?:failed|failure|unsuccessful|declined|rejected|denied|insufficient funds|could not|unable to)\b"#
+    ).isEmpty
+    let outcome = failed ? "Failed" : "Successful"
     let identifiers = groups(
       #"\b(?:ft\s*id|tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
     guard identifiers.count <= 1 else { return nil }
@@ -212,7 +216,7 @@ enum MoneyMessage {
     if bank {
       guard
         let b = groups(
-          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *RWF *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *COMPLETED Date: *(.{1,32}?) Channel: *MOBILE Available Balance: *RWF "#
+          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *RWF *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *(?:COMPLETED|FAILED|DECLINED|UNSUCCESSFUL) Date: *(.{1,32}?) Channel: *MOBILE Available Balance: *RWF "#
         ).first,
         let amount = rwf(b[2]), amount > 0, let fee, amount <= Int.max - fee,
         let date = timestamp(b[4]), reported != nil
@@ -220,7 +224,7 @@ enum MoneyMessage {
       let ekash = b[0].uppercased() == "EKASH"
       var entry = Entry(
         amount: amount, date: date, method: ekash ? "eKash" : "Bank",
-        status: "Draft", direction: "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
+        status: outcome, direction: "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
         purpose: ekash ? "BK to eKash" : "BK transfer")
       entry.confirmationID = b[3].uppercased()
       entry.importedMessage = true
@@ -236,7 +240,7 @@ enum MoneyMessage {
         let date = timestamp(t[2])
       else { return nil }
       var entry = Entry(
-        amount: amount, date: date, status: "Draft", direction: "Transfer",
+        amount: amount, date: date, status: outcome, direction: "Transfer",
         payee: t[1], purpose: "MoMo transaction")
       entry.importedMessage = true
       entry.confirmationID = messageID
@@ -256,7 +260,7 @@ enum MoneyMessage {
         let date = timestamp(t[3])
       else { return nil }
       var entry = Entry(
-        amount: amount, date: date, status: "Draft", payee: t[1].clean, reference: t[2],
+        amount: amount, date: date, status: outcome, payee: t[1].clean, reference: t[2],
         purpose: "M-Money")
       entry.importedMessage = true
       entry.fee = fee
@@ -269,7 +273,7 @@ enum MoneyMessage {
     let action = #"(payment of|paid|sent|transferred|received)"#
     let matches = groups(
       #"\b"# + action + #"\s+"# + value
-        + #"\s+(to|from)\s+(.{1,100}?)(?=\s+(?:on|at|has been|was|via|fee|balance|new balance|transaction ID|txid|with|your)\b|[.,;](?: |$)|$)"#
+        + #"\s+(to|from)\s+(.{1,100}?)(?=\s+(?:on|at|has|failed|declined|unsuccessful|was|via|fee|balance|new balance|transaction ID|txid|with|your)\b|[.,;](?: |$)|$)"#
     )
     guard matches.count == 1, let m = matches.first,
       let amount = Int(m[1].replacingOccurrences(of: ",", with: "")), amount > 0,
@@ -278,10 +282,15 @@ enum MoneyMessage {
     else { return nil }
     let received = m[0].lowercased() == "received"
     guard received == (m[2].lowercased() == "from") else { return nil }
+    if m[0].lowercased() == "payment of", !failed,
+      groups(#"\b(?:completed|successful|successfully paid|processed successfully)\b"#).isEmpty
+    {
+      return nil
+    }
     var entry = Entry(amount: amount)
     entry.importedMessage = true
     entry.direction = received ? "Income" : "Expense"
-    entry.status = "Draft"
+    entry.status = outcome
     entry.payee = m[3].clean.replacingOccurrences(
       of: #" \(\*+[0-9]+\)$"#, with: "", options: .regularExpression)
     entry.purpose = "M-Money"
@@ -396,7 +405,8 @@ extension Entry {
     guard let timestamp = confirmationDate, importedMessage == true, direction == "Expense",
       ride.importedMessage != true, ride.direction == "Expense",
       ride.purpose == "Moto ride" || (categoryID != nil && ride.child == categoryID),
-      ride.status == "Pending" || ride.status == "Successful",
+      (status == "Successful" && ["Pending", "Successful"].contains(ride.status))
+        || (status == "Failed" && ride.status == "Pending"),
       method == ride.method, amount == ride.amount, !matchReference.isEmpty,
       matchReference == ride.matchReference
     else { return false }
@@ -416,7 +426,7 @@ extension Ledger {
     result.entries[i].confirmationDate = sms.confirmationDate
     result.entries[i].confirmationID = sms.confirmationID
     result.entries[i].importedMessage = true
-    result.entries[i].status = "Successful"
+    result.entries[i].status = sms.status
     return result.valid ? result : nil
   }
 }

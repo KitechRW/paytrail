@@ -209,18 +209,19 @@ struct RideReview: View {
     }.sorted { $0.date > $1.date }
     List {
       Section("From M-Money") {
+        LabeledContent("SMS status", value: message.status)
         Text(message.payee).font(.title3.bold())
         Text(message.reference)
         Text(message.date, format: .dateTime.day().month().hour().minute().second())
         LabeledContent("Fare", value: money(message.amount))
         LabeledContent("Service charge", value: message.fee.map(money) ?? "Not shown")
-        if message.fee != nil {
+        if message.status == "Successful", message.fee != nil {
           LabeledContent("Total paid", value: money(message.cost)).bold()
         }
       }
       Section {
         Text(
-          "Check the name, fare and time. Choose the ride to update. This marks it successful without adding a second expense."
+          "Check the name, fare and time. Choose the ride to update. This sets its status to \(message.status) without adding another entry."
         )
         ForEach(matches) { ride in
           VStack(alignment: .leading, spacing: 10) {

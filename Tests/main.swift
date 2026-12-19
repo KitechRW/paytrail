@@ -40,11 +40,11 @@ let merchant = MoneyMessage.parse(
 )
 precondition(merchant?.amount == 1250 && merchant?.payee == "Test Store")
 precondition(merchant?.reference == "001234" && merchant?.confirmationID == "12345678")
-precondition(merchant?.status == "Draft" && merchant?.spending == 0)
+precondition(merchant?.status == "Successful" && merchant?.spending == 1250)
 let incoming = MoneyMessage.parse("You have received RWF 2500 from Jane on 2026-11-30 08:00:00.")
 precondition(incoming?.direction == "Income" && incoming?.payee == "Jane")
 for invalid in [
-  "Payment of 300 RWF to Ada failed", "Reversal of payment of 150 RWF to Shop", "OTP 1234",
+  "Payment of 300 RWF to Ada pending", "Reversal of payment of 150 RWF to Shop", "OTP 1234",
   "Your balance is 100 RWF", "Sent 400 RWF to Test. Sent 100 RWF to Test.",
 ] {
   precondition(MoneyMessage.parse(invalid) == nil)
@@ -54,7 +54,7 @@ let transferText =
   "*165*S*800 RWF transferred to Test Person (250700000000) at 2025-01-02 12:00:00 .Fee: 20RWF.Balance: 9999RWF.Dial *123# for offers *EN#"
 let transferred = MoneyMessage.parse(transferText)!
 precondition(transferred.amount == 800 && transferred.reference == "250700000000")
-precondition(transferred.payee == "Test Person" && transferred.status == "Draft")
+precondition(transferred.payee == "Test Person" && transferred.status == "Successful")
 precondition(transferred.fee == 20 && transferred.notes.isEmpty)
 precondition(transferred.date == ISO8601DateFormatter().date(from: "2025-01-02T10:00:00Z"))
 let repeated = MoneyMessage.parse(transferText)!
@@ -138,7 +138,8 @@ precondition(
   bankEntry.fee == 20 && bankEntry.amount == 900 && bankEntry.balance?.amount == 2500
     && bankEntry.reference.isEmpty)
 precondition(
-  MoneyMessage.parse(bankText.replacingOccurrences(of: "COMPLETED", with: "FAILED")) == nil)
+  MoneyMessage.parse(bankText.replacingOccurrences(of: "COMPLETED", with: "FAILED"))?.status
+    == "Failed")
 let domestic = MoneyMessage.parse(
   "TRANSFER - Bank of Kigali Credited account: 000000000000000  Debited account: 000000000000  Amount: RWF 1,200,000 Transaction Charge: RWF 0 Event #: FTCMTEST002  Status: COMPLETED Date: 1/3/25, 3:22 PM  Channel:MOBILE Available Balance:  RWF 48,000 For enquiry call BK: 000"
 )!
@@ -146,9 +147,24 @@ precondition(
   domestic.amount == 1_200_000
     && domestic.date == ISO8601DateFormatter().date(from: "2025-01-03T13:22:00Z"))
 var statements = Ledger(entries: [receipt, bankEntry, remittance, shop, partner, domestic])
-precondition(statements.latestBalance(.bk) == nil)
-for i in statements.entries.indices { statements.entries[i].status = "Successful" }
+precondition(statements.entries.allSatisfy { $0.status == "Successful" })
 precondition(
   statements.latestBalance(.bk)?.amount == 2500 && statements.latestBalance(.momo)?.amount == 456)
 precondition(roundTrip.latestBalance(.momo)?.amount == 9999)
 print("Balance checks passed")
+let decline = MoneyMessage.parse(
+  "Your payment of 300 RWF to Test Store 000123 was declined at 2025-01-03 12:30:00. Balance: 700 RWF."
+)!
+precondition(decline.status == "Failed" && decline.spending == 0)
+precondition(Ledger(entries: [decline]).latestBalance(.momo) == nil)
+precondition(MoneyMessage.parse("Payment of 300 RWF to Ada failed")?.status == "Failed")
+precondition(MoneyMessage.parse("Payment of 300 RWF to Ada") == nil)
+var pendingBook = Ledger()
+pendingBook.templates["MoMo Pay"] = "*123*{recipient}*{amount}#"
+var attempt = pendingBook.motoRide(fare: "300", recipient: "000123", method: "MoMo Pay")!
+attempt.date = decline.date
+pendingBook = pendingBook.startingMoto(attempt)!
+precondition(pendingBook.linkingRide(attempt.id, to: decline)?.entries.first?.status == "Failed")
+pendingBook.entries[0].status = "Successful"
+precondition(pendingBook.linkingRide(attempt.id, to: decline) == nil)
+print("SMS outcome checks passed")

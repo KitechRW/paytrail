@@ -9,7 +9,7 @@ import SwiftUI
   func receive(_ message: String) {
     guard pending == nil else {
       issue =
-        "Finish reviewing your current SMS draft first. Import the next message afterwards."
+        "Finish reviewing your current SMS import first. Import the next message afterwards."
       return
     }
     guard let parsed = MoneyMessage.parse(message) else {

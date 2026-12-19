@@ -83,13 +83,14 @@ struct Editor: View {
     Form {
       if item.importedMessage == true {
         Section("SMS • Review before saving") {
-          if let balance = item.balance {
+          LabeledContent("Status", value: item.status)
+          if item.status == "Successful", let balance = item.balance {
             LabeledContent(balance.source.rawValue + " balance", value: money(balance.amount))
-            Text("Save as Successful to include this balance. Check the direction. Choose Transfer for money moved between your accounts.").font(.footnote)
+            Text("Check the direction. Choose Transfer for money moved between your accounts.").font(.footnote)
           }
           if let fee = item.fee {
             LabeledContent("Service charge", value: money(fee))
-            if item.direction == "Expense", let value = Int(amount), value > 0,
+            if item.status == "Successful", item.direction == "Expense", let value = Int(amount), value > 0,
               value <= Int.max - fee
             {
               LabeledContent("Total paid", value: money(value + fee))
@@ -97,7 +98,7 @@ struct Editor: View {
           }
           if let id = item.confirmationID { LabeledContent("Transaction ID", value: id) }
           Text(
-            "Check for an existing entry, verify the amount, name and date, then choose a category and status. Missing dates default to now."
+            "Check for an existing entry, verify the amount, name and date, then choose a category and save. Missing dates default to now."
           ).font(.footnote)
         }
       }
@@ -120,7 +121,7 @@ struct Editor: View {
             if let message = values.first { MoneyInbox.shared.receive(message) }
           }
           Text(
-            "Copy one payment or receipt SMS in Messages, then paste it here to review a separate draft."
+            "Copy one payment or receipt SMS in Messages, then paste it here to review the transaction."
           ).font(.footnote)
         }
       }
