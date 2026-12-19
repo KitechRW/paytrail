@@ -131,19 +131,7 @@ struct MotoPayment: View {
     let options = book.favorites
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Menu {
-          ForEach(options) { action in
-            Button(
-              book.actionName(action) + " · " + book.templateName(action) + " · "
-                + book.name(action.category)
-            ) {
-              applyPreset(action)
-              field = .recipient
-            }
-          }
-        } label: {
-          Label("Quick actions", systemImage: "bolt.fill")
-        }.disabled(options.isEmpty)
+        Text("Quick actions").font(.headline)
         Spacer()
         if let entry = currentAction, let key = book.actionKey(entry) {
           let pinned = book.pins?.contains(key) == true
@@ -156,6 +144,33 @@ struct MotoPayment: View {
             Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
           }
         }
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          NavigationLink {
+            MotoPayment()
+          } label: {
+            Label("Pay Moto", systemImage: "road.lanes")
+              .padding(.horizontal, 12).frame(minHeight: 54)
+              .foregroundStyle(.white)
+              .background(pine, in: RoundedRectangle(cornerRadius: 12))
+          }
+          ForEach(options) { action in
+            let pinned = book.pins?.contains(action.shortcutKey ?? "") == true
+            Button {
+              applyPreset(action)
+              field = .recipient
+            } label: {
+              VStack(alignment: .leading, spacing: 3) {
+                Label(book.actionName(action), systemImage: pinned ? "pin.fill" : "arrow.clockwise")
+                Text(book.templateName(action) + " · " + book.name(action.category)).font(.caption)
+              }
+              .padding(.horizontal, 12).frame(minHeight: 54)
+              .foregroundStyle(pine)
+              .background(paymentMint, in: RoundedRectangle(cornerRadius: 12))
+            }
+          }
+        }.font(.subheadline.bold()).buttonStyle(.plain)
       }
       LabeledContent("Purpose") {
         TextField("Purpose", text: $purpose).multilineTextAlignment(.trailing).focused(
@@ -279,8 +294,8 @@ struct MotoPayment: View {
               Text("Paste the M-Money confirmation to add the recipient’s name and fee.").font(
                 .footnote
               ).foregroundStyle(.secondary)
-              PasteButton(payloadType: String.self) { values in
-                guard let value = values.first, let message = MoneyMessage.parse(value),
+              SMSPaste(title: "Paste payment confirmation") { value in
+                guard let message = MoneyMessage.parse(value),
                   message.matchesRide(ride, categoryID: store.book.motoCategoryID),
                   !message.repeatsConfirmation(in: store.book)
                 else {

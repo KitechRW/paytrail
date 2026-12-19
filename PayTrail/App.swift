@@ -299,6 +299,7 @@ struct Dashboard: View {
   @Binding var filters: Filters
   @Binding var tab: Int
   @Binding var draft: Entry?
+  @State private var showingPayment = false
   @State private var scope = Filters()
   var body: some View {
     let rows = scope.select(store.book.trackedEntries)
@@ -306,7 +307,6 @@ struct Dashboard: View {
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
     List {
-      Section { PaymentActions() }
       Section {
         VStack(alignment: .leading, spacing: 12) {
           Label("Successful expenses", systemImage: "arrow.up.right.circle").font(.subheadline)
@@ -319,9 +319,10 @@ struct Dashboard: View {
       }
       Section {
         AccountBalances(book: store.book)
-        PasteButton(payloadType: String.self) { values in
-          if let message = values.first { MoneyInbox.shared.receive(message) }
-        }
+        PaymentActions { showingPayment = true }
+          .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
       } header: {
         Text("Last reported balances")
       } footer: {
@@ -359,6 +360,9 @@ struct Dashboard: View {
         "PayTrail-generated record · User entered. Spending includes successful expenses only. Pending expenses are separate."
       ).font(.footnote).foregroundStyle(.secondary)
     }.navigationTitle("PayTrail").toolbar { ReportButton(filters: scope) }
+      .navigationDestination(isPresented: $showingPayment) {
+        MotoPayment(quick: true, seed: store.book.favorites.first)
+      }
   }
 }
 

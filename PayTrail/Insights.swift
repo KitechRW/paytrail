@@ -58,57 +58,60 @@ struct SpendingTrend: View {
   }
 }
 
-struct PaymentActions: View {
-  @EnvironmentObject var store: Store
+let paymentMint = Color(red: 0.82, green: 0.96, blue: 0.89)
+
+private struct PaymentLabel: View {
+  let title: String
+  let icon: String
+  var primary = false
+
   var body: some View {
-    let top = store.book.favorites
-    VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        NavigationLink {
-          MotoPayment(quick: true, seed: top.first)
-        } label: {
-          tile("Quick Pay", "arrow.up.right")
-        }
-        NavigationLink {
-          if let first = top.first { MotoPayment(quick: true, seed: first) } else { MotoPayment() }
-        } label: {
-          VStack(spacing: 3) {
-            tile(top.first.map { store.book.actionName($0) } ?? "Pay Moto", "bolt.fill")
-            if let first = top.first { Text(store.book.templateName(first)).font(.caption.bold()) }
-          }
-        }
-      }.buttonStyle(.plain)
-      if top.count > 1 {
-        Text("More payment actions").font(.subheadline.bold())
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 10) {
-            ForEach(Array(top.dropFirst())) { entry in
-              NavigationLink {
-                MotoPayment(quick: true, seed: entry)
-              } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                  Label(
-                    store.book.actionName(entry),
-                    systemImage: store.book.pins?.contains(entry.shortcutKey ?? "") == true
-                      ? "pin.fill" : "arrow.clockwise"
-                  )
-                  .font(.subheadline.bold()).lineLimit(1)
-                  Text(store.book.name(entry.category)).font(.caption)
-                  Text(store.book.templateName(entry)).font(.caption.bold())
-                }.padding(12).frame(width: 158, alignment: .leading)
-                  .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
-              }.buttonStyle(.plain)
-            }
-          }
-        }
-      }
-    }.padding(.vertical, 5)
+    HStack(spacing: 6) {
+      Image(systemName: icon)
+      Text(title)
+    }
+    .font(.subheadline.bold())
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 6)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, minHeight: 52)
+    .foregroundStyle(primary ? Color.white : pine)
+    .background(primary ? pine : paymentMint, in: RoundedRectangle(cornerRadius: 15))
   }
-  private func tile(_ name: String, _ icon: String) -> some View {
-    VStack(spacing: 8) {
-      Image(systemName: icon).font(.title2)
-      Text(name).font(.headline)
-    }.frame(maxWidth: .infinity, minHeight: 84).foregroundStyle(pine)
-      .background(Color(red: 0.82, green: 0.96, blue: 0.89), in: RoundedRectangle(cornerRadius: 16))
+}
+
+private struct SMSLabel: LabelStyle {
+  let title: String
+
+  func makeBody(configuration: Configuration) -> some View {
+    PaymentLabel(title: title, icon: "doc.on.clipboard")
+  }
+}
+
+struct SMSPaste: View {
+  var title = "Import SMS"
+  var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
+
+  var body: some View {
+    PasteButton(payloadType: String.self) { values in
+      if let message = values.first { receive(message) }
+    }
+    .buttonStyle(.plain)
+    .labelStyle(SMSLabel(title: title))
+    .accessibilityLabel(title)
+    .accessibilityHint("Paste a copied confirmation for review")
+  }
+}
+
+struct PaymentActions: View {
+  let openPayment: () -> Void
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Button(action: openPayment) {
+        PaymentLabel(title: "Quick Pay", icon: "bolt.fill", primary: true)
+      }.buttonStyle(.plain)
+      SMSPaste()
+    }
   }
 }

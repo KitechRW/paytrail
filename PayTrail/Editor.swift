@@ -226,9 +226,7 @@ struct Editor: View {
       }
       if original == nil && item.importedMessage != true {
         Section("MoMo, BK or Equity SMS") {
-          PasteButton(payloadType: String.self) { values in
-            if let message = values.first { MoneyInbox.shared.receive(message) }
-          }
+          SMSPaste()
           Text(
             "Copy one payment or receipt SMS in Messages, then paste it here to review the transaction."
           ).font(.footnote)
