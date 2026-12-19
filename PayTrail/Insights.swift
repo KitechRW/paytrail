@@ -66,7 +66,6 @@ let paymentMint = Color(red: 0.82, green: 0.96, blue: 0.89)
 private struct PaymentLabel: View {
   let title: String
   let icon: String
-  var primary = false
 
   var body: some View {
     HStack(spacing: 6) {
@@ -78,8 +77,8 @@ private struct PaymentLabel: View {
     .padding(.horizontal, 6)
     .padding(.vertical, 8)
     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 52)
-    .foregroundStyle(primary ? Color.white : pine)
-    .background(primary ? pine : paymentMint, in: RoundedRectangle(cornerRadius: 15))
+    .foregroundStyle(Color.white)
+    .background(pine, in: RoundedRectangle(cornerRadius: 15))
   }
 }
 
@@ -112,12 +111,28 @@ struct SMSPaste: View {
 struct PaymentActions: View {
   let openPayment: () -> Void
 
+  @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 52
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private var quickPay: some View {
+    Button(action: openPayment) {
+      PaymentLabel(title: "Quick Pay", icon: "bolt.fill")
+    }.buttonStyle(.plain)
+  }
+
   var body: some View {
-    HStack(spacing: 10) {
-      Button(action: openPayment) {
-        PaymentLabel(title: "Quick Pay", icon: "bolt.fill", primary: true)
-      }.buttonStyle(.plain)
-      SMSPaste()
+    if typeSize.isAccessibilitySize {
+      VStack(spacing: 10) {
+        quickPay
+        SMSPaste()
+      }
+    } else {
+      GeometryReader { proxy in
+        HStack(spacing: 10) {
+          quickPay.frame(width: max(0, proxy.size.width - 10) * 0.46)
+          SMSPaste()
+        }.frame(height: proxy.size.height)
+      }.frame(height: max(52, rowHeight))
     }
   }
 }
