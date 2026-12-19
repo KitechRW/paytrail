@@ -97,6 +97,10 @@ struct Editor: View {
       item.balance?.dayOnly = false
       item.confirmationDate = item.date
     }
+    guard store.book.accepts(item) else {
+      problem = "Check the account in Settings. This receipt has not been saved."
+      return
+    }
     var b = store.book
     if item.repeatsConfirmation(in: b) {
       problem = "This confirmation is already recorded."
@@ -138,27 +142,12 @@ struct Editor: View {
           LabeledContent("Status", value: item.status)
           if let provider = item.institution {
             LabeledContent("Institution", value: provider.rawValue)
-            TextField(
-              "My account · last 4 digits (optional)",
-              text: Binding(
-                get: { item.accountSuffix ?? "" },
-                set: { item.accountSuffix = $0.isEmpty ? nil : $0 }
-              )
-            ).keyboardType(.numberPad)
-            let known = Set(
-              store.book.entries.filter { $0.institution == provider }.compactMap(\.accountSuffix)
-            ).sorted()
-            if !known.isEmpty {
-              Menu("Choose account") {
-                ForEach(known, id: \.self) { suffix in
-                  Button("•••• " + suffix) { item.accountSuffix = suffix }
-                }
-                Button("Unassigned") { item.accountSuffix = nil }
-              }
+            if let suffix = item.accountSuffix {
+              LabeledContent("Account on receipt", value: "•••• " + suffix)
             }
-            if item.accountSuffix == nil {
-              Text("No account selected. This receipt stays in the provider’s unassigned group.")
-                .font(.caption)
+            if !store.book.accepts(item) {
+              Text("This receipt does not match the tracked account. Check Settings before saving.")
+                .foregroundStyle(.red)
             }
           }
           if let suffix = item.counterpartySuffix {

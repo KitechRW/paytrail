@@ -38,7 +38,7 @@ Test offline creation, inline categories, relaunch, receipt selection, duplicate
 
 ## MoMo, BK and Equity balances
 
-Overview groups SMS balances by institution and optional last four account digits. Select the correct account during review when the SMS omits it. Unassigned receipts share a group within the institution. Accounts with identical last four digits cannot be distinguished. Reported total is hidden for conflicting times, missing balances or mixed assigned and unassigned groups at one provider. These are historical SMS snapshots, never live balances.
+PayTrail tracks one account per institution. Only import receipts for that account. Receipts without your account digits are grouped with the tracked account, including previously saved receipts. An incoming receipt that omits the balance does not erase the last reported value. When an existing ledger contains several distinct account suffixes for the same provider, choose one under Settings → Tracked accounts. Other numbered receipts are preserved in backups and excluded from the tracked totals. A different incoming suffix is blocked. Two accounts ending in the same four digits cannot be distinguished.
 
 Equity supports outgoing RWF transfers with service and SMS charges, incoming named deposits and incoming eKash alerts. Check the institution for eKash because the message may omit it. Transaction amounts and fees use whole RWF. Balances preserve hundredths. Date-only receipts use the Kigali calendar day. If same-day balances conflict, enter the known time from Messages. A receipt without a balance does not replace an earlier balance. Account filters apply to charts, transactions and PDF reports.
 

@@ -26,7 +26,7 @@ struct ReportButton: View {
 
 enum Statement {
   static func generate(_ book: Ledger, _ filters: Filters) -> Data {
-    let rows = filters.select(book.entries)
+    let rows = filters.select(book.trackedEntries)
     let ink = UIColor(red: 0.04, green: 0.24, blue: 0.21, alpha: 1)
     let gray = UIColor(white: 0.28, alpha: 1)
     let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))

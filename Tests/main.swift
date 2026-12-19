@@ -318,7 +318,8 @@ equities.entries[1].accountSuffix = "3333"
 equities.entries.append(eqIn)
 for i in equities.entries.indices { equities.entries[i].category = equities.groups[0].id }
 let eqRestore = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(equities))
-precondition(eqRestore.valid && eqRestore.snapshots(eqIn.accountLabel).first?.cents == 69)
+precondition(
+  eqRestore.valid && eqRestore.needsSelection(.equity) && eqRestore.latestBalance(.equity) == nil)
 precondition(
   Filters(period: "All time", account: eqIn.accountLabel).select(eqRestore.entries).count == 2)
 precondition(MoneyMessage.parse(eqText.replacingOccurrences(of: "20.00", with: "20.20")) == nil)
@@ -328,7 +329,23 @@ precondition(
 print("Equity and account checks passed")
 precondition(eqRestore.reportedTotal == nil)
 equities.entries[2].accountSuffix = "5555"
-precondition(equities.reportedTotal == Decimal(string: "5236.69"))
+precondition(equities.reportedTotal == nil)
+equities.trackedSuffixes = ["Equity Bank": "3333"]
+precondition(equities.latestBalance(.equity)?.cents == 69 && equities.trackedEntries.count == 2)
+precondition(!equities.accepts(equities.entries[0]) && equities.accepts(eqIn))
+let personal = Ledger(entries: [eqIn, eqOut, bankEntry, receipt])
+precondition(personal.balanceLabels.count == 3 && personal.accountLabels.count == 3)
+precondition(personal.latestBalance(.equity)?.amount == 780)
+precondition(personal.reportedTotal == 3736)
+precondition(personal.trackedEntries.count == 4 && personal.accepts(eqOut))
+precondition(
+  Filters(period: "All time", account: "Equity Bank").select(personal.trackedEntries).count == 2)
+var different = eqIn
+different.accountSuffix = "9876"
+precondition(!personal.accepts(different))
+let accountRestore = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(equities))
+precondition(accountRestore.valid && accountRestore.trackedSuffix(.equity) == "3333")
+print("Personal account checks passed")
 
 let transportSMS =
   "*164*S*Y'ello, A transaction of 750 RWF by Yego Innovision Ltd was completed at 2025-02-05 09:10:11. Balance:1200 RWF. Fee 0 RWF. FT Id: 55555555555. ET Id: T2-demo123-789.*EN#"

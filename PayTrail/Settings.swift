@@ -73,6 +73,36 @@ struct SettingsPage: View {
         }
         Text("Templates appear in Quick Pay and Pay Moto. BK is SMS-only.").font(.footnote)
       }
+      Section("Tracked accounts") {
+        ForEach(BalanceSource.allCases, id: \.self) { provider in
+          let known = store.book.suffixes(provider)
+          if known.count > 1 {
+            Picker(
+              provider.rawValue,
+              selection: Binding(
+                get: { store.book.trackedSuffix(provider) ?? "" },
+                set: { newValue in
+                  guard known.contains(newValue) else { return }
+                  var next = store.book
+                  var map = next.trackedSuffixes ?? [:]
+                  map[provider.rawValue] = newValue
+                  next.trackedSuffixes = map
+                  _ = store.save(next)
+                })
+            ) {
+              Text("Choose").tag("")
+              ForEach(known, id: \.self) { suffix in Text("•••• " + suffix).tag(suffix) }
+            }
+          } else {
+            LabeledContent(
+              provider.rawValue,
+              value: store.book.trackedSuffix(provider).map { "•••• " + $0 } ?? "One account")
+          }
+        }
+        Text(
+          "Track one account per institution. Only paste receipts for that account. Receipts without digits are included automatically. Other numbered accounts stay in your backup."
+        ).font(.footnote)
+      }
       Section("Backup and restore") {
         Text(
           "Records stay on this device. No account or analytics. Back up before removing or reinstalling the app. Exports are unencrypted and JSON includes receipt images."

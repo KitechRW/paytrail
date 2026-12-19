@@ -262,7 +262,7 @@ struct History: View {
   @Binding var filters: Filters
   @Binding var draft: Entry?
   var body: some View {
-    let days = Dictionary(grouping: filters.select(store.book.entries)) {
+    let days = Dictionary(grouping: filters.select(store.book.trackedEntries)) {
       Calendar.current.startOfDay(for: $0.date)
     }
     List {
@@ -301,7 +301,7 @@ struct Dashboard: View {
   @Binding var draft: Entry?
   @State private var scope = Filters()
   var body: some View {
-    let rows = scope.select(store.book.entries)
+    let rows = scope.select(store.book.trackedEntries)
     let spent = rows.map(\.spending).reduce(0, +)
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
@@ -414,18 +414,16 @@ struct AccountBalances: View {
     }
     ForEach(labels, id: \.self) { label in
       let values = book.snapshots(label)
-      let unassigned =
-        BalanceSource.allCases.contains { $0.rawValue == label }
-        && book.accountLabels.contains(label)
+      let conflict = BalanceSource(rawValue: label).map { book.needsSelection($0) } ?? false
       VStack(alignment: .leading, spacing: 5) {
         LabeledContent(label) {
           if values.count == 1, let snapshot = values.first {
             Text(snapshot.display).bold().monospacedDigit()
           } else {
-            Text(values.isEmpty ? "No balance yet" : "Check times")
+            Text(
+              conflict ? "Choose in Settings" : (values.isEmpty ? "No balance yet" : "Check times"))
           }
         }
-        if unassigned { Text("Unassigned account").font(.caption).foregroundStyle(.secondary) }
         if let value = values.first {
           if values.count > 1 {
             Text("Open the receipts in Transactions and add the missing times.").font(.caption)

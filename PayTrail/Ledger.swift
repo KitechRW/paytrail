@@ -37,12 +37,8 @@ struct StatementBalance: Codable {
 
 extension Ledger {
   func latestBalance(_ source: BalanceSource) -> StatementBalance? {
-    entries.compactMap { entry -> StatementBalance? in
-      guard entry.status == "Successful", entry.importedMessage == true,
-        entry.balance?.source == source
-      else { return nil }
-      return entry.balance
-    }.max { $0.date < $1.date }
+    let values = snapshots(source.rawValue)
+    return values.count == 1 ? values.first : nil
   }
 }
 
@@ -153,6 +149,7 @@ struct Ledger: Codable {
   var extraTemplates: [NamedTemplate]?
   var pins: Set<String>?
   var savedActions: [PaymentPreset]?
+  var trackedSuffixes: [String: String]?
   var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
@@ -177,7 +174,12 @@ struct Ledger: Codable {
   }
   var valid: Bool {
     let extra = extraTemplates ?? []
-    guard Set(extra.map { $0.id }).count == extra.count,
+    guard
+      (trackedSuffixes ?? [:]).allSatisfy({
+        BalanceSource(rawValue: $0.key) != nil
+          && $0.value.range(of: #"^[0-9]{4}$"#, options: .regularExpression) != nil
+      }),
+      Set(extra.map { $0.id }).count == extra.count,
       Set(extra.map { $0.name.lowercased() }).count == extra.count,
       extra.allSatisfy({
         !$0.name.clean.isEmpty && $0.name.count <= 40 && !paymentRoutes.contains($0.name)
@@ -243,7 +245,8 @@ struct Filters {
         period == "Custom"
         ? (e.date >= cal.startOfDay(for: start) && cal.startOfDay(for: e.date) <= end)
         : (interval.start <= e.date && e.date < interval.end)
-      return (account.isEmpty || account == e.accountLabel) && (period == "All time" || within)
+      return (account.isEmpty || account == e.institution?.rawValue || account == e.accountLabel)
+        && (period == "All time" || within)
         && (method.isEmpty || e.method == method)
         && (status.isEmpty || status == e.status) && (direction.isEmpty || direction == e.direction)
         && (category == nil || category == e.category) && (child == nil || child == e.child)
@@ -680,7 +683,7 @@ extension Ledger {
   var favorites: [Entry] {
     var counts = [String: Int]()
     var latest = [String: Entry]()
-    for e in entries {
+    for e in trackedEntries {
       guard let key = actionKey(e) else { continue }
       counts[key, default: 0] += 1
       if latest[key] == nil || latest[key]!.date < e.date { latest[key] = e }
@@ -886,18 +889,44 @@ extension MoneyMessage {
 }
 
 extension Ledger {
-  var accountLabels: [String] {
-    Set(entries.compactMap { $0.institution == nil ? nil : $0.accountLabel }).sorted()
+  func suffixes(_ source: BalanceSource) -> [String] {
+    Set(entries.filter { $0.institution == source }.compactMap(\.accountSuffix)).sorted()
   }
-  var balanceLabels: [String] {
-    BalanceSource.allCases.flatMap { provider -> [String] in
-      let labels = Set(entries.filter { $0.institution == provider }.map(\.accountLabel)).sorted()
-      return labels.isEmpty ? [provider.rawValue] : labels
+  func trackedSuffix(_ source: BalanceSource) -> String? {
+    if let selected = trackedSuffixes?[source.rawValue] { return selected }
+    let known = suffixes(source)
+    return known.count == 1 ? known.first : nil
+  }
+  func needsSelection(_ source: BalanceSource) -> Bool {
+    trackedSuffixes?[source.rawValue] == nil && suffixes(source).count > 1
+  }
+  func accepts(_ entry: Entry) -> Bool {
+    guard let source = entry.institution else { return true }
+    if needsSelection(source) { return false }
+    guard let incoming = entry.accountSuffix, let selected = trackedSuffix(source) else {
+      return true
+    }
+    return incoming == selected
+  }
+  var trackedEntries: [Entry] {
+    let selections = Dictionary(
+      uniqueKeysWithValues: BalanceSource.allCases.map { ($0, trackedSuffix($0)) })
+    return entries.filter { entry in
+      guard let source = entry.institution, let suffix = entry.accountSuffix else { return true }
+      return (selections[source] ?? nil) == suffix
     }
   }
+  var accountLabels: [String] {
+    Set(entries.compactMap { $0.institution?.rawValue }).sorted()
+  }
+  var balanceLabels: [String] { BalanceSource.allCases.map(\.rawValue) }
   func snapshots(_ label: String) -> [StatementBalance] {
+    guard let source = BalanceSource(rawValue: label), !needsSelection(source) else { return [] }
+    let selected = trackedSuffix(source)
     let values = entries.compactMap { entry -> StatementBalance? in
-      guard entry.accountLabel == label, entry.status == "Successful", entry.importedMessage == true
+      guard entry.institution == source,
+        entry.accountSuffix == nil || entry.accountSuffix == selected,
+        entry.status == "Successful", entry.importedMessage == true
       else { return nil }
       return entry.balance
     }
@@ -916,17 +945,15 @@ extension Ledger {
     var total = Decimal.zero
     var count = 0
     for source in BalanceSource.allCases {
-      let rows = entries.filter {
+      guard !needsSelection(source) else { return nil }
+      if !entries.contains(where: {
         $0.institution == source && $0.status == "Successful" && $0.importedMessage == true
+      }) {
+        continue
       }
-      let labels = Set(rows.map(\.accountLabel))
-      if labels.count > 1 && labels.contains(source.rawValue) { return nil }
-      for label in labels {
-        let current = snapshots(label)
-        guard current.count == 1, let balance = current.first else { return nil }
-        total += balance.exact
-        count += 1
-      }
+      guard let balance = latestBalance(source) else { return nil }
+      total += balance.exact
+      count += 1
     }
     return count > 1 ? total : nil
   }
