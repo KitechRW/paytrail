@@ -130,7 +130,7 @@ let partner = MoneyMessage.parse(
   "*164*S*Y'ello, A transaction of 900 RWF by Example Ltd  was completed at 2025-01-04 16:14:41. Balance:2102 RWF. Fee  0 RWF. FT Id: 44444444444. ET  Id: T2-abcdef.*EN#"
 )!
 precondition(
-  partner.direction == "Transfer" && partner.balance?.amount == 2102
+  partner.direction == "Expense" && partner.balance?.amount == 2102
     && partner.confirmationID == "44444444444")
 let bankText =
   "TRANSFER - EKASH Beneficiary: Test Person Credited account: 0700000000 Debited account: 000000000000 Amount:RWF 900.00 Transaction Charge:RWF 20 Event #:FTCMTEST001 Status: COMPLETED Date: 2025-01-04 16:14:03.632 Channel:MOBILE Available Balance:RWF 2,500 For enquiry call BK:000"
@@ -338,7 +338,7 @@ precondition(
   transportPayment.confirmationID == "55555555555"
     && transportPayment.externalID == "T2-demo123-789")
 precondition(transportPayment.merchantCode == nil && transportPayment.reference.isEmpty)
-precondition(partner.externalID == "T2-abcdef" && partner.direction == "Transfer")
+precondition(partner.externalID == "T2-abcdef" && partner.direction == "Expense")
 let coded = MoneyMessage.parse(
   "TxId:99999999*S*Your payment of 350 RWF to Sample Shop MoMo code: 001002 was completed at 2025-01-05 08:00:00. Ref: INV-001. Balance: 700 RWF. Fee 0 RWF.*EN#"
 )!
@@ -364,3 +364,24 @@ precondition(
   referenceBackup[0].externalID == transportPayment.externalID
     && referenceBackup[1].paymentReference == "INV-001")
 print("Receipt reference checks passed")
+for merchantName in ["Example Pharmacy", "Market 42", "Test Payments Ltd"] {
+  let sample = transportSMS.replacingOccurrences(of: "Yego Innovision Ltd", with: merchantName)
+    .replacingOccurrences(of: "Fee 0", with: "Fee 15")
+  let popup = MoneyMessage.parse(sample)!
+  precondition(popup.method == "MoMo Pay" && popup.direction == "Expense" && popup.spending == 765)
+  precondition(
+    popup.payee == merchantName && popup.purpose != "Transport" && popup.reference.isEmpty)
+  let plain = sample.replacingOccurrences(of: "*164*S*", with: "")
+  precondition(MoneyMessage.parse(plain)?.direction == "Transfer")
+  precondition(
+    MoneyMessage.parse(sample.replacingOccurrences(of: "was completed", with: "is pending")) == nil)
+}
+var legacyPopup = partner
+legacyPopup.method = "MTN MoMo"
+legacyPopup.direction = "Transfer"
+legacyPopup.popupPayment = nil
+let corrected = Ledger(entries: [legacyPopup]).enrichedReceipt(partner)!
+precondition(
+  corrected.id == legacyPopup.id && corrected.spending == 900 && corrected.method == "MoMo Pay")
+precondition(Ledger(entries: [corrected]).enrichedReceipt(partner) == nil)
+print("Popup expense checks passed")

@@ -322,6 +322,7 @@ struct Editor: View {
               item.date = Date()
               item.receipt = nil
               item.confirmationID = nil
+              item.popupPayment = nil
               item.externalID = nil
               item.paymentReference = nil
               item.confirmationDate = nil

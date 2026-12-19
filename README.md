@@ -44,7 +44,7 @@ Equity supports outgoing RWF transfers with service and SMS charges, incoming na
 
  Paste a single SMS, review the direction and category, select Successful and save. The source and timestamp come from the receipt. Import order and spending filters do not change which balance wins. Removing a receipt or changing its status rolls back to the next eligible snapshot. No live account connection is used. Balances are included in unencrypted JSON backups. Older entries without snapshots cannot supply a balance.
 
-Supported English formats include MoMo transfers, merchant payments, incoming deposits and remittances, Y’ello partner transactions, and completed BK mobile transfers including eKash. Generic partner messages and BK transfers default to Transfer. Check the direction before saving, particularly for payments to a business. Each side of a wallet top-up has its own receipt and balance. Transfer charges stay on the entry and are excluded from expense-only totals.
+Supported English formats include MoMo transfers, merchant payments, incoming deposits and remittances, Y’ello partner transactions, and completed BK mobile transfers including eKash. Unprefixed partner messages without a merchant code and BK transfers default to Transfer. Check the direction before saving, particularly for payments to a business. Each side of a wallet top-up has its own receipt and balance. Transfer charges stay on the entry and are excluded from expense-only totals.
 
 ## Review a confirmation
 
@@ -79,4 +79,4 @@ Today and Yesterday follow device-local dates. This week and Last week start on 
 
 ### Payment references
 
-Transaction search includes the provider transaction ID, ET ID, optional payment reference and MoMo merchant code. A merchant code keeps its leading zeros. Transaction and external IDs are never used as payment destinations. Re-pasting an older SMS with the same provider ID, amount, time and payee can fill missing references on the existing record after review. Existing classifications stay unchanged. New Yego Innovision partner receipts default to Expense and suggest Transport when available. Check the direction and category before saving.
+Transaction search includes the provider transaction ID, ET ID, optional payment reference and MoMo merchant code. A merchant code keeps its leading zeros. Transaction and external IDs are never used as payment destinations. Re-pasting an older SMS with the same provider ID, amount, time and payee can fill missing references on the existing record after review. Completed \`*164*S*\` Y’ello popup receipts default to MoMo Pay expenses for every merchant. Yego only suggests Transport. Re-pasting a matching older default MoMo transfer opens a correction for review before saving. No merchant code is inferred from the prefix. Check the direction and category before saving.

@@ -88,6 +88,7 @@ struct Entry: Codable, Identifiable {
   var category: UUID?, child: UUID?
   var receipt: Data?
   var confirmationID: String?
+  var popupPayment: Bool?
   var externalID: String?
   var paymentReference: String?
   var merchantCode: String? {
@@ -361,7 +362,7 @@ enum MoneyMessage {
       return entry
     }
     if let t = groups(
-      #"^(?:\*164\*S\*)?Y['’]ello, A transaction of ([0-9,]+) RWF by (.{1,100}?) was completed at ([0-9-]+ [0-9:]+)\."#
+      #"^(?:\*164\*S\*\s*)?Y['’]ello, A transaction of ([0-9,]+) RWF by (.{1,100}?) was completed at ([0-9-]+ [0-9:]+)\."#
     ).first {
       guard let amount = rwf(t[0]), amount > 0, amount <= Int.max - (fee ?? 0),
         let date = timestamp(t[2])
@@ -371,15 +372,15 @@ enum MoneyMessage {
         payee: t[1], purpose: "MoMo transaction")
       entry.importedMessage = true
       attach(&entry)
-      if let merchant {
+      // The popup receipt identifies the payment channel even without a merchant code.
+      let popup = line.uppercased().hasPrefix("*164*S*")
+      if popup || merchant != nil {
+        entry.popupPayment = popup
         entry.method = "MoMo Pay"
-        entry.reference = merchant
+        entry.reference = merchant ?? ""
         entry.direction = "Expense"
       }
-      if entry.isYegoPayment {
-        entry.direction = "Expense"
-        entry.purpose = "Transport"
-      }
+      if entry.isYegoPayment { entry.purpose = "Transport" }
       entry.fee = fee
       entry.balance = snapshot(date)
       entry.confirmationDate = date
@@ -591,6 +592,7 @@ extension Ledger {
     result.entries[i].fee = sms.fee ?? entries[i].fee
     result.entries[i].confirmationDate = sms.confirmationDate
     result.entries[i].confirmationID = sms.confirmationID
+    result.entries[i].popupPayment = sms.popupPayment
     result.entries[i].externalID = sms.externalID
     result.entries[i].paymentReference = sms.paymentReference ?? entries[i].paymentReference
     result.entries[i].importedMessage = true
@@ -941,6 +943,15 @@ extension Ledger {
     }
     guard found.count == 1, var entry = found.first else { return nil }
     var changed = false
+    if sms.popupPayment == true, entry.popupPayment == nil, entry.method == "MTN MoMo",
+      entry.direction == "Transfer", entry.reference.isEmpty, entry.status == "Successful",
+      entry.purpose == "MoMo transaction"
+    {
+      entry.popupPayment = true
+      entry.method = "MoMo Pay"
+      entry.direction = "Expense"
+      changed = true
+    }
     if entry.externalID == nil, let et = sms.externalID {
       entry.externalID = et
       changed = true
