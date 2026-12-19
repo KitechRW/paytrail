@@ -416,9 +416,10 @@ struct AccountBalances: View {
   var body: some View {
     let labels = book.balanceLabels
     if let total = book.reportedTotal {
-      LabeledContent(
-        "Reported total", value: total.formatted(.number.precision(.fractionLength(0...2))) + " RWF"
-      ).bold()
+      LabeledContent("Reported total") {
+        Text(total.formatted(.number.precision(.fractionLength(0...2))) + " RWF")
+          .font(.title3.bold()).monospacedDigit().foregroundStyle(Color.primary)
+      }.font(.headline.bold())
     }
     ForEach(labels, id: \.self) { label in
       let values = book.snapshots(label)

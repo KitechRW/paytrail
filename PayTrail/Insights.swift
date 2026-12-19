@@ -86,7 +86,13 @@ struct SMSPaste: View {
   var title = "Import SMS"
   var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
 
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var hasText = false
   @State private var missingText = false
+
+  private func refreshAvailability() {
+    hasText = UIPasteboard.general.hasStrings
+  }
 
   var body: some View {
     Button {
@@ -99,7 +105,15 @@ struct SMSPaste: View {
       PaymentLabel(title: title, icon: "doc.on.clipboard")
     }
     .buttonStyle(.plain)
-    .accessibilityHint("Paste a copied confirmation for review")
+    .disabled(!hasText)
+    .opacity(hasText ? 1 : 0.42)
+    .onChange(of: scenePhase, initial: true) { _, phase in
+      if phase == .active { refreshAvailability() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+      if scenePhase == .active { refreshAvailability() }
+    }
+    .accessibilityHint(hasText ? "Paste a copied confirmation for review" : "Copy an SMS first")
     .alert("No SMS available", isPresented: $missingText) {
       Button("OK", role: .cancel) {}
     } message: {
