@@ -116,6 +116,7 @@ struct SettingsPage: View {
         Button("Clear all data", role: .destructive) { clearing = true }
       }
     }.navigationTitle("Settings")
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         if editingTemplate {
           ToolbarItem(placement: .topBarTrailing) {
@@ -211,6 +212,7 @@ struct TemplateForm: View {
       }
       if existing { Button("Delete template", role: .destructive) { deleting = true } }
     }.navigationTitle(existing ? "Edit template" : "Add template")
+      .navigationBarTitleDisplayMode(.inline)
       .confirmationDialog("Remove this template?", isPresented: $deleting) {
         Button("Delete", role: .destructive) {
           var book = store.book

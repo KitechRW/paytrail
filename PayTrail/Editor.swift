@@ -427,6 +427,7 @@ struct Categories: View {
         Label(parent == nil ? "Add category" : "Add subcategory", systemImage: "plus")
       }
     }.navigationTitle(parent == nil ? "Categories" : store.book.name(parent))
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar { EditButton() }
       .editorDestination($editing) { g in GroupForm(group: g) { _ in } }
   }

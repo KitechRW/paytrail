@@ -80,6 +80,7 @@ struct Root: View {
         // Reserve menu space inside the keyboard-adjusted safe area.
         GeometryReader { viewport in
           VStack(spacing: 0) {
+            PayTrailHeader()
             TabView(selection: $tab) {
               NavigationStack {
                 Dashboard(filters: $filters, tab: $tab, draft: $overviewEntry)
@@ -153,7 +154,12 @@ struct Root: View {
           .frame(width: viewport.size.width, height: viewport.size.height)
         }
       } else {
-        Button("Retry opening ledger") { store.load(context) }
+        VStack {
+          PayTrailHeader()
+          Spacer()
+          Button("Retry opening ledger") { store.load(context) }
+          Spacer()
+        }
       }
     }
     .task { store.load(context) }
@@ -175,6 +181,23 @@ struct Root: View {
     } message: {
       Text(store.error ?? "")
     }
+  }
+}
+
+private struct PayTrailHeader: View {
+  var body: some View {
+    HStack(spacing: 7) {
+      Image("HeaderLogo").renderingMode(.original).resizable()
+        .frame(width: 28, height: 28)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .accessibilityHidden(true)
+      Text("PayTrail").font(.headline).accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("brand.title")
+    }
+    .frame(maxWidth: .infinity, minHeight: 40)
+    .fixedSize(horizontal: false, vertical: true)
+    .background(.bar)
+    .layoutPriority(1)
   }
 }
 
@@ -293,7 +316,7 @@ struct History: View {
           }
         }
       }
-    }.navigationTitle("Transactions").toolbar { ReportButton(filters: filters) }.searchable(
+    }.navigationTitle("Transactions").navigationBarTitleDisplayMode(.inline).toolbar { ReportButton(filters: filters) }.searchable(
       text: $filters.query, prompt: "Payee, reference, ID or MoMo code")
   }
 }
@@ -364,18 +387,9 @@ struct Dashboard: View {
         "PayTrail-generated record · User entered. Spending includes successful expenses only. Pending expenses are separate."
       ).font(.footnote).foregroundStyle(.secondary)
     }
-      .navigationTitle("PayTrail")
+      .navigationTitle("Overview")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .principal) {
-          HStack(spacing: 7) {
-            Image("HeaderLogo").renderingMode(.original).resizable()
-              .frame(width: 28, height: 28)
-              .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-              .accessibilityHidden(true)
-            Text("PayTrail").font(.headline).accessibilityAddTraits(.isHeader)
-          }
-        }
         ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: scope) }
       }
       .navigationDestination(isPresented: $showingPayment) {

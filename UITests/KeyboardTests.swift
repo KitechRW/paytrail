@@ -2,6 +2,7 @@ import XCTest
 
 final class KeyboardTests: XCTestCase {
   @MainActor private func checkMenu(_ app: XCUIApplication) {
+    XCTAssertTrue(app.staticTexts["brand.title"].isHittable)
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
     for index in 0...4 {
@@ -9,6 +10,25 @@ final class KeyboardTests: XCTestCase {
       XCTAssertTrue(button.isHittable, "Menu item \(index) is covered")
       XCTAssertLessThanOrEqual(button.frame.maxY, keyboard.frame.minY + 1)
     }
+  }
+
+  @MainActor func testPersistentHeader() {
+    let app = XCUIApplication()
+    app.launch()
+    let title = app.staticTexts["brand.title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 30))
+    let top = title.frame.minY
+    for index in [1, 2, 3, 4, 0] {
+      app.buttons["menu.\(index)"].tap()
+      XCTAssertTrue(title.isHittable)
+      XCTAssertEqual(title.frame.minY, top, accuracy: 1)
+    }
+    let quickPay = app.buttons["Quick Pay"]
+    if !quickPay.isHittable { app.swipeUp() }
+    quickPay.tap()
+    XCTAssertTrue(app.navigationBars["Quick Pay"].waitForExistence(timeout: 5))
+    XCTAssertTrue(title.isHittable)
+    XCTAssertEqual(title.frame.minY, top, accuracy: 1)
   }
 
   @MainActor func testMenuAboveKeyboard() {
