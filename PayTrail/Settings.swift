@@ -71,7 +71,7 @@ struct SettingsPage: View {
         } label: {
           Label("Add template", systemImage: "plus.circle")
         }
-        Text("Templates appear in Quick Pay and Pay Moto. For BK eKash, choose Bank of Kigali in Quick Pay. Enter your PIN only in the bank menu.").font(.footnote)
+        Text("Templates appear in Quick Pay and Pay Moto. For BK eKash, choose Bank of Kigali in Quick Pay. Never put a PIN in a saved template.").font(.footnote)
       }
       Section("Tracked accounts") {
         ForEach(BalanceSource.allCases, id: \.self) { provider in

@@ -420,3 +420,18 @@ precondition(bkBook.latestBalance(.bk)?.amount == 2500 && bkBook.entries[0].spen
 bkBook.toggleAction(bkBook.entries[0])
 precondition(bkBook.savedActions?.first?.entry.route == bkKey)
 print("BK eKash menu and reconciliation checks passed")
+
+let testBKPin = "0387"
+precondition(bkPending.bkPaymentURL(pin: testBKPin)?.absoluteString ==
+  "tel:*334*0387*2*4*0700000000*1*900%23")
+for invalid in ["", "123", "1234567", "12*4", "123#", "１２３４", "1234\n"] {
+  precondition(bkPending.bkPaymentURL(pin: invalid) == nil)
+}
+precondition(momoRide.bkPaymentURL(pin: testBKPin) == nil)
+precondition(bkBook.entries[0].bkPaymentURL(pin: testBKPin) == nil)
+var invalidBK = bkPending
+invalidBK.reference = "0700000000*1"
+precondition(invalidBK.bkPaymentURL(pin: testBKPin) == nil)
+let dialBackup = try JSONEncoder().encode(bkBook)
+precondition(!String(decoding: dialBackup, as: UTF8.self).contains("*334*0387*"))
+print("BK shortcut checks passed")

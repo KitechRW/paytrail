@@ -130,6 +130,19 @@ struct Entry: Codable, Identifiable {
   var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
   var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
   var isBKQuick: Bool { route == bkEKash && institution == .bk && quick == true }
+  static func validBKPin(_ pin: String) -> Bool {
+    (4...6).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
+  }
+
+  // Construct only at handoff. Never expose a PIN-bearing string to templates or previews.
+  func bkPaymentURL(pin: String) -> URL? {
+    guard isBKQuick, status == "Pending", direction == "Transfer", importedMessage != true,
+      templateKey == nil, amount > 0, Self.validBKPin(pin),
+      let id = recipientNumber(reference, method: "eKash"), id == reference
+    else { return nil }
+    return URL(string: "tel:*334*\(pin)*2*4*\(id)*1*\(amount)%23")
+  }
+
   func launchCode(_ pattern: String) -> String? {
     if isBKQuick {
       guard templateKey == nil, amount > 0, recipientNumber(reference, method: "eKash") != nil

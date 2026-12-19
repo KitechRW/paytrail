@@ -231,7 +231,7 @@ struct MotoPayment: View {
         }
       }.pickerStyle(.menu).tint(accent)
       if method == bkEKash {
-        Text("Open *334# and enter your PIN only in BK’s menu. Follow the prompts for 2 → 4 → eKash ID → 1 → amount. Verify the beneficiary before confirming.")
+        Text("Check the eKash ID and amount carefully. Calling the shortcut may complete the transfer immediately.")
           .font(.footnote)
       } else if quick, let ride { Text(ride.payee).font(.headline) }
       VStack(alignment: .leading, spacing: 10) {
@@ -275,14 +275,20 @@ struct MotoPayment: View {
         if ride.isBKQuick {
           LabeledContent("eKash ID", value: ride.reference)
           LabeledContent("Transfer", value: money(ride.amount))
+          BKPaymentControls(transfer: ride) { destination in
+            start(ride, url: destination)
+          }
+          Button("Use BK menu instead (*334#)") { start(ride, url: url) }
+            .frame(minHeight: 44)
+        } else {
+          Text(verbatim: code).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
+          Button {
+            start(ride, url: url)
+          } label: {
+            Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
+              .frame(maxWidth: .infinity, minHeight: 44)
+          }.buttonStyle(.borderedProminent).tint(pine).font(.headline)
         }
-        Text(verbatim: code).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
-        Button {
-          start(ride, url: url)
-        } label: {
-          Label(ride.isBKQuick ? "Open BK menu" : "Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
-            .frame(maxWidth: .infinity, minHeight: 44)
-        }.buttonStyle(.borderedProminent).tint(pine).font(.headline)
         Text(
           "Check the number before tapping Call. The payment stays pending until you confirm the result."
         ).font(.footnote).foregroundStyle(.secondary)
@@ -431,5 +437,44 @@ struct RideReview: View {
         Editor(initial: message) { _ in finished() }
       }
     }.navigationTitle("Review SMS").navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct BKPaymentControls: View {
+  let transfer: Entry
+  let launch: (URL) -> Void
+  @Environment(\.scenePhase) private var phase
+  @State private var pin = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("The iOS Call prompt and call history may show your PIN. Use the BK menu below to keep it out of the dial string.")
+        .font(.footnote)
+      SecureField("BK PIN (4–6 digits)", text: $pin)
+        .keyboardType(.numberPad)
+        .textFieldStyle(.roundedBorder)
+        .privacySensitive()
+        .submitLabel(.done)
+      if !pin.isEmpty && !Entry.validBKPin(pin) {
+        Text("Enter 4–6 digits.").font(.caption)
+      }
+      Button {
+        guard let destination = transfer.bkPaymentURL(pin: pin) else {
+          pin = ""
+          return
+        }
+        pin = ""
+        launch(destination)
+      } label: {
+        Label("Pay " + money(transfer.amount), systemImage: "phone.arrow.up.right")
+          .frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .buttonStyle(.borderedProminent).tint(pine).font(.headline)
+      .disabled(!Entry.validBKPin(pin))
+    }
+    .onChange(of: transfer.reference) { pin = "" }
+    .onChange(of: transfer.amount) { pin = "" }
+    .onChange(of: phase) { if phase != .active { pin = "" } }
+    .onDisappear { pin = "" }
   }
 }
