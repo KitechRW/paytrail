@@ -42,6 +42,7 @@ extension Ledger {
   }
 }
 
+let bkEKash = paymentRoute("eKash", .bk)
 let paymentRoutes = ["eKash · MTN MoMo", "MoMo Pay", "MTN MoMo"]
 
 func paymentRoute(_ method: String, _ source: BalanceSource?) -> String {
@@ -128,6 +129,15 @@ struct Entry: Codable, Identifiable {
   var cost: Int { amount + (fee ?? 0) }
   var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
   var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
+  var isBKQuick: Bool { route == bkEKash && institution == .bk && quick == true }
+  func launchCode(_ pattern: String) -> String? {
+    if isBKQuick {
+      guard templateKey == nil, amount > 0, recipientNumber(reference, method: "eKash") != nil
+      else { return nil }
+      return "*334#"
+    }
+    return code(pattern)
+  }
   var smsOnly: Bool { method == "Bank" || institution == .bk || institution == .equity }
   func code(_ pattern: String) -> String? {
     guard !smsOnly, paymentRoutes.contains(route), Ledger.momoTemplate(pattern), amount > 0,
@@ -154,6 +164,7 @@ struct Ledger: Codable {
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
   static func phoneURL(_ code: String) -> URL? {
+    if code == "*334#" { return URL(string: "tel:*334%23") }
     guard code.hasPrefix("*182*"), code.count <= 182, code == code.clean,
       code.range(of: #"^\*[0-9]+(?:\*[0-9]+)+#$"#, options: .regularExpression) != nil
     else { return nil }
@@ -568,11 +579,13 @@ extension Entry {
   }
 
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
-    guard !smsOnly && !ride.smsOnly else { return false }
+    if smsOnly || ride.smsOnly {
+      guard ride.isBKQuick, institution == .bk, route == bkEKash else { return false }
+    }
     guard recipientNumber(reference, method: method) != nil, let timestamp = confirmationDate,
       importedMessage == true,
       direction == "Expense" || (method == "eKash" && direction == "Transfer"),
-      ride.importedMessage != true, ride.direction == "Expense",
+      ride.importedMessage != true, ride.direction == "Expense" || (ride.isBKQuick && ride.direction == "Transfer"),
       ride.quick == true || ride.purpose == "Moto ride"
         || (categoryID != nil && ride.child == categoryID),
       (status == "Successful" && ["Pending", "Successful"].contains(ride.status))
@@ -592,6 +605,7 @@ extension Ledger {
     var result = self
     result.entries[i].payee = sms.payee
     result.entries[i].balance = sms.balance
+    if sms.accountSuffix != nil { result.entries[i].accountSuffix = sms.accountSuffix }
     result.entries[i].fee = sms.fee ?? entries[i].fee
     result.entries[i].confirmationDate = sms.confirmationDate
     result.entries[i].confirmationID = sms.confirmationID
@@ -623,7 +637,9 @@ extension Entry {
     return value
   }
   var shortcutKey: String? {
-    guard !smsOnly, status == "Successful", direction == "Expense", paymentRoutes.contains(route),
+    guard status == "Successful",
+      (isBKQuick && direction != "Income") ||
+        (!smsOnly && direction == "Expense" && paymentRoutes.contains(route)),
       let category
     else { return nil }
     return "action|" + (templateKey ?? route) + "|" + category.uuidString + "|"
@@ -639,7 +655,7 @@ extension Ledger {
     return title.lowercased().hasPrefix("pay ") ? title : "Pay " + title
   }
   func actionKey(_ entry: Entry) -> String? {
-    guard let key = entry.shortcutKey, Ledger.momoTemplate(pattern(for: entry)),
+    guard let key = entry.shortcutKey, entry.isBKQuick || Ledger.momoTemplate(pattern(for: entry)),
       groups.contains(where: { $0.id == entry.category && !$0.archived }),
       entry.child == nil
         || groups.contains(where: {
@@ -650,6 +666,20 @@ extension Ledger {
     else { return nil }
     return key
   }
+  var quickChoices: [NamedTemplate] {
+    choices + [NamedTemplate(name: bkEKash, route: bkEKash)]
+  }
+
+  func bkTransfer(amount: String, recipient: String) -> Entry? {
+    guard let value = Int(amount), value > 0, amount.allSatisfy({ $0.isNumber }),
+      let number = recipientNumber(recipient, method: "eKash") else { return nil }
+    var entry = Entry(amount: value, method: "eKash", direction: "Transfer",
+                      payee: number, reference: number, purpose: "BK to eKash")
+    entry.funding = .bk
+    entry.quick = true
+    return entry
+  }
+
   var choices: [NamedTemplate] {
     motoMethods.map { NamedTemplate(name: $0, route: $0, pattern: templates[$0]!) }
       + (extraTemplates ?? [])
@@ -707,7 +737,7 @@ extension Ledger {
   func startingQuick(_ entry: Entry) -> Ledger? {
     guard entry.quick == true, entry.status == "Pending",
       !entries.contains(where: { $0.id == entry.id }),
-      let code = entry.code(pattern(for: entry)), Self.phoneURL(code) != nil
+      let code = entry.launchCode(pattern(for: entry)), Self.phoneURL(code) != nil
     else { return nil }
     var next = self
     var record = entry
@@ -792,6 +822,7 @@ extension Filters {
 // Pins intentionally have no recipient, amount, SMS, receipt or payment state.
 struct PaymentPreset: Codable {
   let id: UUID
+  let funding: BalanceSource?
   let method: String
   let templateKey: String?
   let purpose: String
@@ -800,6 +831,7 @@ struct PaymentPreset: Codable {
   let date: Date
   init(_ source: Entry) {
     id = UUID()
+    funding = source.funding
     method = source.method
     templateKey = source.templateKey
     purpose = source.actionPurpose
@@ -812,7 +844,13 @@ struct PaymentPreset: Codable {
       id: id, date: date, method: method, status: "Successful", purpose: purpose,
       category: category, child: child)
     e.templateKey = templateKey
-    if method == "eKash" { e.funding = .momo }
+    if method == "eKash" {
+      e.funding = funding ?? .momo
+      if e.funding == .bk {
+        e.quick = true
+        e.direction = "Transfer"
+      }
+    }
     return e
   }
 }

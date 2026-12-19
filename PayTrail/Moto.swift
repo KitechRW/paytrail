@@ -14,7 +14,7 @@ struct MotoPayment: View {
   @State private var selected = ""
   @State private var loaded = false
   private var choice: NamedTemplate? {
-    let options = store.book.choices
+    let options = quick ? store.book.quickChoices : store.book.choices
     let key = selected.isEmpty ? (seed?.templateKey ?? seed?.route ?? preferred) : selected
     return options.first { $0.key == key }
       ?? (seed == nil && selected.isEmpty ? options.first : nil)
@@ -68,7 +68,7 @@ struct MotoPayment: View {
     }
     guard store.save(next) else { return }
     savedID = ride.id
-    preferred = ride.templateKey ?? ride.route
+    if !ride.isBKQuick { preferred = ride.templateKey ?? ride.route }
     UIApplication.shared.open(url, options: [:]) { opened in
       if !opened { error = "Phone didn’t open. The payment is pending in Transactions." }
     }
@@ -87,7 +87,9 @@ struct MotoPayment: View {
 
   private func payment(_ book: Ledger) -> Entry? {
     guard let choice,
-      var entry = book.motoRide(
+      var entry = method == bkEKash
+        ? book.bkTransfer(amount: fare, recipient: recipient)
+        : book.motoRide(
         fare: fare, recipient: recipient, method: method,
         templateKey: choice.key == method ? nil : choice.key)
     else { return nil }
@@ -117,12 +119,17 @@ struct MotoPayment: View {
 
   private var currentAction: Entry? {
     guard let choice, let category, !purpose.clean.isEmpty else { return nil }
-    let method = choice.route == paymentRoute("eKash", .momo) ? "eKash" : choice.route
+    let method = choice.route.hasPrefix("eKash · ") ? "eKash" : choice.route
     var e = Entry(
       method: method, status: "Successful", purpose: purpose.clean, category: category, child: child
     )
     e.templateKey = choice.key == choice.route ? nil : choice.key
     if method == "eKash" { e.funding = .momo }
+    if choice.route == bkEKash {
+      e.funding = .bk
+      e.quick = true
+      e.direction = "Transfer"
+    }
     return e
   }
 
@@ -218,12 +225,15 @@ struct MotoPayment: View {
             field = .recipient
           })
       ) {
-        ForEach(book.choices, id: \.key) { option in
+        ForEach(quick ? book.quickChoices : book.choices, id: \.key) { option in
           Text(option.key == option.route ? option.name : option.name + " · " + option.route).tag(
             option.key)
         }
       }.pickerStyle(.menu).tint(accent)
-      if quick, let ride { Text(ride.payee).font(.headline) }
+      if method == bkEKash {
+        Text("Open *334# and enter your PIN only in BK’s menu. Follow the prompts for 2 → 4 → eKash ID → 1 → amount. Verify the beneficiary before confirming.")
+          .font(.footnote)
+      } else if quick, let ride { Text(ride.payee).font(.headline) }
       VStack(alignment: .leading, spacing: 10) {
         HStack {
           TextField(quick ? "Amount" : "Fare", text: $fare).keyboardType(.numberPad).focused(
@@ -252,21 +262,25 @@ struct MotoPayment: View {
           recipient = entry.reference
           field = nil
         }
-        Text(recipientHint(base)).font(.caption).foregroundStyle(
+        Text(method == bkEKash ? "eKash ID · " + recipientHint(base) : recipientHint(base)).font(.caption).foregroundStyle(
           .secondary)
         TextField(base == "MoMo Pay" ? "Enter code" : "Enter number", text: $recipient)
           .keyboardType(.numberPad).focused($field, equals: .recipient)
           .font(.title3.monospacedDigit()).frame(minHeight: 44)
       }.padding(16).background(
         Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-      if let ride, let code = ride.code(book.pattern(for: ride)),
+      if let ride, let code = ride.launchCode(book.pattern(for: ride)),
         let url = Ledger.phoneURL(code)
       {
+        if ride.isBKQuick {
+          LabeledContent("eKash ID", value: ride.reference)
+          LabeledContent("Transfer", value: money(ride.amount))
+        }
         Text(verbatim: code).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
         Button {
           start(ride, url: url)
         } label: {
-          Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
+          Label(ride.isBKQuick ? "Open BK menu" : "Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
             .frame(maxWidth: .infinity, minHeight: 44)
         }.buttonStyle(.borderedProminent).tint(pine).font(.headline)
         Text(
@@ -291,7 +305,7 @@ struct MotoPayment: View {
             Text(ride.route + " · " + ride.reference)
             if ride.status == "Pending" {
               Text("Did the payment go through?").font(.headline)
-              Text("Paste the M-Money confirmation to add the recipient’s name and fee.").font(
+              Text("Paste the SMS confirmation to add the recipient’s name and fee.").font(
                 .footnote
               ).foregroundStyle(.secondary)
               SMSPaste(title: "Paste payment confirmation") { value in
@@ -353,7 +367,7 @@ struct MotoPayment: View {
       guard !loaded else { return }
       loaded = true
       if quick { applyPreset(seed) }
-      if !method.isEmpty {
+      if !method.isEmpty && method != bkEKash {
         field = .recipient
       }
     }
@@ -373,7 +387,7 @@ struct RideReview: View {
         && message.matchesRide($0, categoryID: store.book.motoCategoryID)
     }.sorted { $0.date > $1.date }
     List {
-      Section("From M-Money") {
+      Section(message.route) {
         LabeledContent("SMS status", value: message.status)
         Text(message.payee).font(.title3.bold())
         if message.merchantCode == nil { Text(message.reference) }

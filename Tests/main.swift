@@ -402,3 +402,21 @@ precondition(
   corrected.id == legacyPopup.id && corrected.spending == 900 && corrected.method == "MoMo Pay")
 precondition(Ledger(entries: [corrected]).enrichedReceipt(partner) == nil)
 print("Popup expense checks passed")
+
+var bkBook = Ledger()
+precondition(bkBook.quickChoices.contains { $0.route == bkKey })
+precondition(bkBook.bkTransfer(amount: "0", recipient: "0700000000") == nil)
+precondition(bkBook.bkTransfer(amount: "900", recipient: "*123#") == nil)
+var bkPending = bkBook.bkTransfer(amount: "900", recipient: "0700000000")!
+bkPending.date = bankEntry.date
+bkPending.category = bkBook.groups.first!.id
+precondition(bkPending.launchCode("ignored") == "*334#")
+precondition(Ledger.phoneURL("*334#")?.absoluteString == "tel:*334%23")
+precondition(Ledger.phoneURL("*334*1234*2*4*0700000000*1*900#") == nil)
+bkBook = bkBook.startingQuick(bkPending)!
+bkBook = bkBook.linkingRide(bkPending.id, to: bankEntry)!
+precondition(bkBook.entries.count == 1 && bkBook.entries[0].fee == 20)
+precondition(bkBook.latestBalance(.bk)?.amount == 2500 && bkBook.entries[0].spending == 0)
+bkBook.toggleAction(bkBook.entries[0])
+precondition(bkBook.savedActions?.first?.entry.route == bkKey)
+print("BK eKash menu and reconciliation checks passed")

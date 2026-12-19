@@ -63,7 +63,7 @@ Paste a confirmation on the pending Moto screen, from New or through Shortcuts. 
 
 ## Payment methods and recipients
 
-PayTrail initiates only MTN MoMo, MoMo Pay and eKash funded from MTN MoMo. BK and BK-funded eKash are SMS-only. Older templates remain readable in backups but BK and unassigned eKash templates cannot initiate payments. Use only verified MTN templates beginning with `*182*`.
+PayTrail initiates only MTN MoMo, MoMo Pay and eKash funded from MTN MoMo. Quick Pay also opens the BK eKash menu via `*334#`. Enter the PIN only in BK’s menu, follow its prompts and re-enter the ID and amount. Paste the BK SMS to reconcile the pending transfer. Older templates remain readable in backups but BK and unassigned eKash templates cannot initiate payments. Use only verified MTN templates beginning with `*182*`.
 
 Check the outgoing SIM in Phone. No sending line setup is needed.
 
