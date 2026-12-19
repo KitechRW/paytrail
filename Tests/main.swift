@@ -254,3 +254,31 @@ precondition(shortcuts.valid && shortcuts.favorites.isEmpty)
 shortcuts.extraTemplates = [NamedTemplate(name: "Invalid", route: bkKey, pattern: custom.pattern)]
 precondition(!shortcuts.valid)
 print("Period, chart, Quick Pay and template checks passed")
+
+var presets = savedShortcuts
+presets.pins = nil
+let alternate = NamedTemplate(
+  name: "Market", route: custom.route, pattern: "*182*8*2*{recipient}*{amount}#")
+presets.extraTemplates = [custom, alternate]
+var lunch = repeatShop
+lunch.payee = "Sample name"
+lunch.reference = "000987"
+presets.toggleAction(lunch)
+var altLunch = lunch
+altLunch.templateKey = alternate.key
+presets.toggleAction(altLunch)
+precondition(presets.savedActions?.count == 2 && presets.pins?.count == 2)
+presets.entries = []
+let presetData = try JSONEncoder().encode(presets)
+let presetJSON = String(decoding: presetData, as: UTF8.self)
+precondition(!presetJSON.contains("000987") && !presetJSON.contains("Sample name"))
+var decodedPins = try JSONDecoder().decode(Ledger.self, from: presetData)
+precondition(decodedPins.valid && decodedPins.favorites.count == 2)
+precondition(
+  decodedPins.favorites.allSatisfy {
+    $0.reference.isEmpty && $0.amount == 0 && $0.category == lunch.category && $0.purpose == "Lunch"
+  })
+decodedPins.toggleAction(lunch)
+precondition(
+  decodedPins.favorites.count == 1 && decodedPins.favorites.first?.templateKey == alternate.key)
+print("Quick Pay preset checks passed")

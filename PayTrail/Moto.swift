@@ -8,6 +8,9 @@ struct MotoPayment: View {
   @AppStorage("motoMethod") private var preferred = ""
   var quick = false
   var seed: Entry? = nil
+  @State private var purpose = ""
+  @State private var category: UUID?
+  @State private var child: UUID?
   @State private var selected = ""
   @State private var loaded = false
   private var choice: NamedTemplate? {
@@ -22,16 +25,17 @@ struct MotoPayment: View {
   @State private var review: Entry?
   @State private var error = ""
   @FocusState private var field: Field?
-  private enum Field { case fare, recipient }
+  private enum Field { case fare, recipient, purpose }
 
   private var method: String {
     choice?.route ?? ""
   }
   private var fares: [Int] {
     if quick {
+      let action = currentAction
       let values = store.book.entries.filter { entry in
         guard entry.shortcutKey != nil else { return false }
-        if let seed { return entry.shortcutKey == seed.shortcutKey }
+        if let action { return entry.shortcutKey == action.shortcutKey }
         return entry.route == method
       }
       let counts = Dictionary(grouping: values, by: { $0.amount })
@@ -89,15 +93,97 @@ struct MotoPayment: View {
     else { return nil }
     if quick {
       entry.quick = true
-      entry.purpose = "Quick Pay"
+      guard !purpose.clean.isEmpty, let category else { return nil }
+      entry.purpose = purpose.clean
       entry.payee = entry.reference
-      if let seed {
-        entry.category = seed.category
-        entry.child = seed.child
-        entry.purpose = seed.actionPurpose.isEmpty ? "Quick Pay" : seed.actionPurpose
-      }
+      entry.category = category
+      entry.child = child
     }
     return entry
+  }
+
+  private func applyPreset(_ action: Entry?) {
+    let book = store.book
+    let roots = book.options().filter { !$0.archived }
+    category =
+      action?.category ?? roots.first { $0.name.lowercased() == "other" }?.id ?? roots.first?.id
+    child = action?.child
+    purpose = action?.actionPurpose ?? ""
+    if purpose.isEmpty { purpose = book.name(child ?? category) }
+    if let action { selected = action.templateKey ?? action.route }
+    recipient = ""
+    fare = ""
+  }
+
+  private var currentAction: Entry? {
+    guard let choice, let category, !purpose.clean.isEmpty else { return nil }
+    let method = choice.route == paymentRoute("eKash", .momo) ? "eKash" : choice.route
+    var e = Entry(
+      method: method, status: "Successful", purpose: purpose.clean, category: category, child: child
+    )
+    e.templateKey = choice.key == choice.route ? nil : choice.key
+    if method == "eKash" { e.funding = .momo }
+    return e
+  }
+
+  private var presetControls: some View {
+    let book = store.book
+    let options = book.favorites
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Menu {
+          ForEach(options) { action in
+            Button(
+              book.actionName(action) + " · " + book.templateName(action) + " · "
+                + book.name(action.category)
+            ) {
+              applyPreset(action)
+              field = .recipient
+            }
+          }
+        } label: {
+          Label("Quick actions", systemImage: "bolt.fill")
+        }.disabled(options.isEmpty)
+        Spacer()
+        if let entry = currentAction, let key = book.actionKey(entry) {
+          let pinned = book.pins?.contains(key) == true
+          Button {
+            field = nil
+            var next = book
+            next.toggleAction(entry)
+            _ = store.save(next)
+          } label: {
+            Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+          }
+        }
+      }
+      LabeledContent("Purpose") {
+        TextField("Purpose", text: $purpose).multilineTextAlignment(.trailing).focused(
+          $field, equals: .purpose
+        ).submitLabel(.done)
+      }
+      LabeledContent("Category") {
+        Menu {
+          ForEach(book.options().filter { !$0.archived }) { group in
+            Button(group.name) {
+              category = group.id
+              child = nil
+            }
+            ForEach(book.options(group.id).filter { !$0.archived }) { sub in
+              Button(group.name + " · " + sub.name) {
+                category = group.id
+                child = sub.id
+              }
+            }
+          }
+        } label: {
+          Text(
+            [book.name(category), book.name(child)].filter { !$0.isEmpty }.joined(separator: " · ")
+              + " ⌄")
+        }
+      }
+    }.padding(14).background(
+      Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
   }
 
   @ViewBuilder private var form: some View {
@@ -106,12 +192,7 @@ struct MotoPayment: View {
     let base = method.hasPrefix("eKash · ") ? "eKash" : method
     let accent = scheme == .dark ? Color.mint : pine
     VStack(alignment: .leading, spacing: 14) {
-      if let seed {
-        Label(
-          [book.name(seed.category), book.name(seed.child)].filter { !$0.isEmpty }.joined(
-            separator: " · "), systemImage: "tag.fill"
-        ).font(.subheadline.bold()).foregroundStyle(accent)
-      }
+      if quick { presetControls }
       Picker(
         "Payment template",
         selection: Binding(
@@ -248,7 +329,7 @@ struct MotoPayment: View {
     }
     .scrollDismissesKeyboard(.interactively)
     .background(Color(uiColor: .systemGroupedBackground))
-    .navigationTitle(seed.map { store.book.actionName($0) } ?? (quick ? "Quick Pay" : "Pay Moto"))
+    .navigationTitle(quick ? "Quick Pay" : "Pay Moto")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if field != nil { ToolbarItem(placement: .topBarTrailing) { Button("Done") { field = nil } } }
@@ -256,6 +337,7 @@ struct MotoPayment: View {
     .onAppear {
       guard !loaded else { return }
       loaded = true
+      if quick { applyPreset(seed) }
       if !method.isEmpty {
         field = .recipient
       }

@@ -112,6 +112,7 @@ struct Ledger: Codable {
   var templates = [String: String]()
   var extraTemplates: [NamedTemplate]?
   var pins: Set<String>?
+  var savedActions: [PaymentPreset]?
   var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
@@ -533,7 +534,8 @@ extension Entry {
     guard !isBK, status == "Successful", direction == "Expense", paymentRoutes.contains(route),
       let category
     else { return nil }
-    return "purpose|" + category.uuidString + "|" + (child?.uuidString ?? "") + "|"
+    return "action|" + (templateKey ?? route) + "|" + category.uuidString + "|"
+      + (child?.uuidString ?? "") + "|"
       + actionPurpose.lowercased()
   }
 }
@@ -547,7 +549,10 @@ extension Ledger {
   func actionKey(_ entry: Entry) -> String? {
     guard let key = entry.shortcutKey, Ledger.momoTemplate(pattern(for: entry)),
       groups.contains(where: { $0.id == entry.category && !$0.archived }),
-      entry.child == nil || groups.contains(where: { $0.id == entry.child && !$0.archived }),
+      entry.child == nil
+        || groups.contains(where: {
+          $0.id == entry.child && $0.parent == entry.category && !$0.archived
+        }),
       !(entry.actionPurpose.isEmpty && entry.child == nil
         && name(entry.category).lowercased() == "other")
     else { return nil }
@@ -564,6 +569,25 @@ extension Ledger {
     }
     return templates[entry.route] ?? ""
   }
+  func templateName(_ entry: Entry) -> String {
+    extraTemplates?.first { $0.id.uuidString == entry.templateKey }?.name ?? entry.route
+  }
+
+  mutating func toggleAction(_ entry: Entry) {
+    guard let key = actionKey(entry) else { return }
+    var keys = pins ?? []
+    var presets = savedActions ?? []
+    presets.removeAll { $0.entry.shortcutKey == key }
+    if keys.contains(key) {
+      keys.remove(key)
+    } else {
+      keys.insert(key)
+      presets.insert(PaymentPreset(entry), at: 0)
+    }
+    pins = keys
+    savedActions = presets
+  }
+
   var favorites: [Entry] {
     var counts = [String: Int]()
     var latest = [String: Entry]()
@@ -571,6 +595,14 @@ extension Ledger {
       guard let key = actionKey(e) else { continue }
       counts[key, default: 0] += 1
       if latest[key] == nil || latest[key]!.date < e.date { latest[key] = e }
+    }
+    for preset in savedActions ?? [] {
+      let e = preset.entry
+      guard let key = actionKey(e), pins?.contains(key) == true else { continue }
+      if latest[key] == nil {
+        latest[key] = e
+        counts[key] = 0
+      }
     }
     return latest.keys.sorted { a, b in
       let pa = pins?.contains(a) == true
@@ -662,5 +694,33 @@ extension Filters {
       points = totals.keys.sorted().map { SpendPoint(id: $0, amount: totals[$0]!) }
     }
     return (unit, points)
+  }
+}
+
+// Pins intentionally have no recipient, amount, SMS, receipt or payment state.
+struct PaymentPreset: Codable {
+  let id: UUID
+  let method: String
+  let templateKey: String?
+  let purpose: String
+  let category: UUID?
+  let child: UUID?
+  let date: Date
+  init(_ source: Entry) {
+    id = UUID()
+    method = source.method
+    templateKey = source.templateKey
+    purpose = source.actionPurpose
+    category = source.category
+    child = source.child
+    date = Date()
+  }
+  var entry: Entry {
+    var e = Entry(
+      id: id, date: date, method: method, status: "Successful", purpose: purpose,
+      category: category, child: child)
+    e.templateKey = templateKey
+    if method == "eKash" { e.funding = .momo }
+    return e
   }
 }

@@ -65,21 +65,24 @@ struct PaymentActions: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         NavigationLink {
-          MotoPayment(quick: true)
+          MotoPayment(quick: true, seed: top.first)
         } label: {
           tile("Quick Pay", "arrow.up.right")
         }
         NavigationLink {
           if let first = top.first { MotoPayment(quick: true, seed: first) } else { MotoPayment() }
         } label: {
-          tile(top.first.map { store.book.actionName($0) } ?? "Pay Moto", "bolt.fill")
+          VStack(spacing: 3) {
+            tile(top.first.map { store.book.actionName($0) } ?? "Pay Moto", "bolt.fill")
+            if let first = top.first { Text(store.book.templateName(first)).font(.caption.bold()) }
+          }
         }
       }.buttonStyle(.plain)
       if top.count > 1 {
         Text("More payment actions").font(.subheadline.bold())
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 10) {
-            ForEach(top.dropFirst().prefix(7)) { entry in
+            ForEach(Array(top.dropFirst())) { entry in
               NavigationLink {
                 MotoPayment(quick: true, seed: entry)
               } label: {
@@ -91,7 +94,7 @@ struct PaymentActions: View {
                   )
                   .font(.subheadline.bold()).lineLimit(1)
                   Text(store.book.name(entry.category)).font(.caption)
-                  Text(entry.route).font(.caption.bold())
+                  Text(store.book.templateName(entry)).font(.caption.bold())
                 }.padding(12).frame(width: 158, alignment: .leading)
                   .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
               }.buttonStyle(.plain)

@@ -270,9 +270,7 @@ struct History: View {
                   let pinned = store.book.pins?.contains(key) == true
                   Button(pinned ? "Unpin action" : "Pin action") {
                     var next = store.book
-                    var pins = next.pins ?? []
-                    if pinned { pins.remove(key) } else { pins.insert(key) }
-                    next.pins = pins
+                    next.toggleAction(e)
                     _ = store.save(next)
                   }.tint(pine)
                 }
