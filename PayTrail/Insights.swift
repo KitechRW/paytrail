@@ -1,5 +1,6 @@
 import Charts
 import SwiftUI
+import UIKit
 
 struct SpendingTrend: View {
   let rows: [Entry]
@@ -16,7 +17,9 @@ struct SpendingTrend: View {
     let title =
       unit == .hour ? "Hourly" : unit == .day ? "Daily" : unit == .month ? "Monthly" : "Yearly"
     VStack(alignment: .leading, spacing: 12) {
-      Label(title + " spending", systemImage: "chart.line.uptrend.xyaxis").font(.headline)
+      Label { Text(title + " spending") } icon: {
+        Image(systemName: "chart.line.uptrend.xyaxis").foregroundStyle(accent)
+      }.font(.headline)
       if let point = focus ?? peak {
         HStack {
           Text(focus == nil ? "Peak" : "Selected").font(.caption.bold()).foregroundStyle(accent)
@@ -74,17 +77,9 @@ private struct PaymentLabel: View {
     .multilineTextAlignment(.center)
     .padding(.horizontal, 6)
     .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, minHeight: 52)
+    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 52)
     .foregroundStyle(primary ? Color.white : pine)
     .background(primary ? pine : paymentMint, in: RoundedRectangle(cornerRadius: 15))
-  }
-}
-
-private struct SMSLabel: LabelStyle {
-  let title: String
-
-  func makeBody(configuration: Configuration) -> some View {
-    PaymentLabel(title: title, icon: "doc.on.clipboard")
   }
 }
 
@@ -92,14 +87,25 @@ struct SMSPaste: View {
   var title = "Import SMS"
   var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
 
+  @State private var missingText = false
+
   var body: some View {
-    PasteButton(payloadType: String.self) { values in
-      if let message = values.first { receive(message) }
+    Button {
+      guard let message = UIPasteboard.general.string, !message.clean.isEmpty else {
+        missingText = true
+        return
+      }
+      receive(message)
+    } label: {
+      PaymentLabel(title: title, icon: "doc.on.clipboard")
     }
     .buttonStyle(.plain)
-    .labelStyle(SMSLabel(title: title))
-    .accessibilityLabel(title)
     .accessibilityHint("Paste a copied confirmation for review")
+    .alert("No SMS available", isPresented: $missingText) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text("Copy a confirmation in Messages, then try again and allow pasting if prompted.")
+    }
   }
 }
 

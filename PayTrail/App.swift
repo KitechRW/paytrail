@@ -54,11 +54,15 @@ import SwiftUI
 
 @main struct PayTrailApp: App {
   var body: some Scene {
-    WindowGroup { Root() }.modelContainer(for: Snapshot.self)
+    WindowGroup { Root().tint(brandAccent) }.modelContainer(for: Snapshot.self)
   }
 }
 
 let pine = Color(red: 0.04, green: 0.31, blue: 0.27)
+let brandAccent = Color(uiColor: UIColor { traits in
+  traits.userInterfaceStyle == .dark ? .systemMint : UIColor(pine)
+})
+
 func money(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) + " RWF" }
 
 struct Root: View {
@@ -385,7 +389,7 @@ struct Breakdown: View {
           Spacer()
           Text(money(value)).bold()
         }
-        ProgressView(value: Double(value) / Double(total)).tint(.teal)
+        ProgressView(value: Double(value) / Double(total)).tint(brandAccent)
         Text(
           (Double(value) / Double(total)).formatted(.percent.precision(.fractionLength(1)))
             + " of spending"
