@@ -198,3 +198,52 @@ precondition(momoRide.code(routes.templates[bkKey]!) == nil)
 let restoredRoutes = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(routes))
 precondition(restoredRoutes.valid && restoredRoutes.motoMethods == [momoKey])
 print("Recipient and funding checks passed")
+
+let monday = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 14))!
+var first = item
+first.direction = "Expense"
+first.date = monday
+var sunday = first
+sunday.id = UUID()
+sunday.date = monday.addingTimeInterval(-1)
+let daily = Filters(period: "Today")
+let weekly = Filters(period: "This week")
+let sample = [first, sunday]
+precondition(daily.select(sample, now: monday).count == 1)
+precondition(weekly.select(sample, now: monday).first?.id == first.id)
+precondition(Filters(period: "Last week").select(sample, now: monday).first?.id == sunday.id)
+precondition(Filters(period: "Yesterday").select(sample, now: monday).first?.id == sunday.id)
+precondition(daily.trend(sample, now: monday).1.count == 24)
+let points = weekly.trend(sample, now: monday).1
+precondition(points.count == 7 && points.map(\.amount).reduce(0, +) == first.spending)
+var shortcuts = Ledger()
+let custom = NamedTemplate(
+  name: "Shop", route: "MoMo Pay", pattern: "*182*8*1*{recipient}*{amount}#")
+shortcuts.extraTemplates = [custom]
+precondition(shortcuts.valid)
+var purchase = shortcuts.motoRide(
+  fare: "1100", recipient: "000123", method: custom.route, templateKey: custom.key)!
+purchase.quick = true
+purchase.date = shop.date
+purchase.purpose = "Quick Pay"
+shortcuts = shortcuts.startingQuick(purchase)!
+precondition(shortcuts.favorites.isEmpty)
+shortcuts = shortcuts.linkingRide(purchase.id, to: shop)!
+precondition(shortcuts.entries.count == 1 && shortcuts.favorites.first?.payee == shop.payee)
+var repeatShop = shortcuts.entries[0]
+repeatShop.id = UUID()
+repeatShop.confirmationID = nil
+shortcuts.entries.append(repeatShop)
+var secondShop = repeatShop
+secondShop.id = UUID()
+secondShop.reference = "000124"
+shortcuts.entries.append(secondShop)
+precondition(shortcuts.favorites.count == 2 && shortcuts.favorites.first?.reference == "000123")
+shortcuts.pins = [secondShop.shortcutKey!]
+let savedShortcuts = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(shortcuts))
+precondition(savedShortcuts.valid && savedShortcuts.favorites.first?.reference == "000124")
+shortcuts.extraTemplates = []
+precondition(shortcuts.valid && shortcuts.favorites.isEmpty)
+shortcuts.extraTemplates = [NamedTemplate(name: "Invalid", route: bkKey, pattern: custom.pattern)]
+precondition(!shortcuts.valid)
+print("Period, chart, Quick Pay and template checks passed")

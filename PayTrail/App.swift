@@ -24,6 +24,7 @@ import SwiftUI
         guard value.valid else { throw CocoaError(.fileReadCorruptFile) }
         book = value
       }
+      UserDefaults.standard.removeObject(forKey: "sendingLine")
       ready = true
     } catch { self.error = error.localizedDescription }
   }
@@ -172,7 +173,12 @@ struct Controls: View {
   var body: some View {
     Section {
       Picker("Period", selection: $f.period) {
-        ForEach(["This month", "Last month", "This year", "Custom", "All time"], id: \.self) {
+        ForEach(
+          [
+            "Today", "Yesterday", "This week", "Last week", "This month", "Last month", "This year",
+            "Custom", "All time",
+          ], id: \.self
+        ) {
           Text($0)
         }
       }
@@ -259,6 +265,18 @@ struct History: View {
             } label: {
               EntryRow(entry: e)
             }.buttonStyle(.plain)
+              .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if let key = e.shortcutKey, e.code(store.book.pattern(for: e)) != nil {
+                  let pinned = store.book.pins?.contains(key) == true
+                  Button(pinned ? "Unpin" : "Pin") {
+                    var next = store.book
+                    var pins = next.pins ?? []
+                    if pinned { pins.remove(key) } else { pins.insert(key) }
+                    next.pins = pins
+                    _ = store.save(next)
+                  }.tint(pine)
+                }
+              }
           }
         }
       }
@@ -279,6 +297,7 @@ struct Dashboard: View {
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
     List {
+      Section { PaymentActions() }
       Section {
         VStack(alignment: .leading, spacing: 12) {
           Label("Successful expenses", systemImage: "arrow.up.right.circle").font(.subheadline)
@@ -288,20 +307,6 @@ struct Dashboard: View {
           Divider().overlay(.white.opacity(0.35))
           Text("Pending  ·  " + money(pending)).bold()
         }.foregroundStyle(.white).padding(.vertical, 12).listRowBackground(pine)
-      }
-      Section {
-        NavigationLink {
-          MotoPayment()
-        } label: {
-          HStack(spacing: 12) {
-            Image(systemName: "road.lanes").font(.title2).foregroundStyle(.white)
-              .frame(width: 44, height: 44).background(pine, in: Circle())
-            VStack(alignment: .leading, spacing: 3) {
-              Text("Pay Moto").font(.headline)
-              Text("Fare and driver’s number or code").font(.footnote).foregroundStyle(.secondary)
-            }
-          }.padding(.vertical, 3)
-        }
       }
       Section {
         ForEach(BalanceSource.allCases, id: \.self) { source in
@@ -325,7 +330,9 @@ struct Dashboard: View {
       } header: {
         Text("Last reported balances")
       } footer: {
-        Text("Paste one MoMo or BK SMS and save as Successful. Balances reflect the latest saved receipt for each provider.")
+        Text(
+          "Paste one MoMo or BK SMS and save as Successful. Balances reflect the latest saved receipt for each provider."
+        )
       }
       Controls(f: $scope)
       if store.book.entries.isEmpty {
@@ -334,6 +341,7 @@ struct Dashboard: View {
         Text("No records in this selection")
       }
       if spent > 0 {
+        SpendingTrend(rows: rows, filters: scope)
         Breakdown(rows: rows, total: spent) { group in
           filters = scope
           filters.category = group.parent ?? group.id
@@ -387,24 +395,6 @@ struct Breakdown: View {
     }.buttonStyle(.plain)
   }
   var body: some View {
-    let months = Dictionary(grouping: rows.filter { $0.spending > 0 }) {
-      Calendar.current.dateInterval(of: .month, for: $0.date)!.start
-    }
-    Section("Monthly spending · RWF") {
-      Chart(months.keys.sorted(), id: \.self) { month in
-        BarMark(
-          x: .value("Month", month, unit: .month),
-          y: .value("RWF", months[month]!.map(\.spending).reduce(0, +))
-        ).foregroundStyle(.teal)
-      }.frame(height: 140)
-      DisclosureGroup("Monthly totals") {
-        ForEach(months.keys.sorted(), id: \.self) { month in
-          LabeledContent(
-            month.formatted(.dateTime.month().year()),
-            value: money(months[month]!.map(\.spending).reduce(0, +)))
-        }
-      }
-    }
     Section("Top spending · \(rows.filter { $0.spending > 0 }.count) expenses") {
       ForEach(store.book.options().sorted { amount($0) > amount($1) }) { g in
         if amount(g) > 0 {

@@ -16,8 +16,6 @@ struct LocalFile: FileDocument {
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
   @State var method = "MTN MoMo"
-  @AppStorage("sendingLine") private var sendingLine = ""
-  @State private var lineInput = ""
   private var route: String { paymentRoute(method, .momo) }
   @State var pattern = ""
   @State var file = LocalFile(Data())
@@ -60,22 +58,20 @@ struct SettingsPage: View {
         }
         .accessibilityIdentifier("saveTemplate")
       }
-      Section("MoMo sending line") {
-        if sendingLine.isEmpty {
-          TextField("Your MoMo number", text: $lineInput).keyboardType(.phonePad)
-          Button("Set sending line") {
-            if let number = recipientNumber(lineInput, method: "MTN MoMo") {
-              sendingLine = String(number.suffix(4))
-              lineInput = ""
-            }
-          }.disabled(recipientNumber(lineInput, method: "MTN MoMo") == nil)
-        } else {
-          LabeledContent("MTN MoMo", value: "•••• " + String(sendingLine.suffix(4)))
-          Button("Remove sending line", role: .destructive) { sendingLine = "" }
+      Section("Additional templates") {
+        ForEach(store.book.extraTemplates ?? []) { template in
+          NavigationLink {
+            TemplateForm(value: template)
+          } label: {
+            LabeledContent(template.name, value: template.route)
+          }
         }
-        Text(
-          "Use this SIM in Phone. iOS chooses the outgoing line. PayTrail cannot verify it. BK transactions are imported by SMS only."
-        ).font(.footnote)
+        NavigationLink {
+          TemplateForm(value: NamedTemplate())
+        } label: {
+          Label("Add template", systemImage: "plus.circle")
+        }
+        Text("Templates appear in Quick Pay and Pay Moto. BK is SMS-only.").font(.footnote)
       }
       Section("Backup and restore") {
         Text(
@@ -140,11 +136,56 @@ struct SettingsPage: View {
       ) {
         Button("Erase and reset", role: .destructive) {
           if store.save(Ledger()) {
-            sendingLine = ""
-            lineInput = ""
             store.resetID = UUID()
             pattern = ""
           }
+        }
+      }
+  }
+}
+
+struct TemplateForm: View {
+  @EnvironmentObject var store: Store
+  @Environment(\.dismiss) var dismiss
+  @State var value: NamedTemplate
+  @State private var deleting = false
+  @State private var issue = ""
+  var body: some View {
+    let existing = store.book.extraTemplates?.contains { $0.id == value.id } == true
+    Form {
+      Section("Payment template") {
+        TextField("Name", text: $value.name)
+        Picker("Method", selection: $value.route) {
+          ForEach(paymentRoutes, id: \.self) { Text($0) }
+        }.disabled(existing)
+        TextField("Verified *182* code", text: $value.pattern, axis: .vertical)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+        Text(
+          "Include {recipient} and {amount} once each. Never include a PIN. Verify the menu on your SIM first."
+        ).font(.footnote)
+        if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
+        Button("Save template") {
+          var book = store.book
+          value.name = value.name.clean
+          value.pattern = value.pattern.clean
+          var list = book.extraTemplates ?? []
+          list.removeAll { $0.id == value.id }
+          list.append(value)
+          book.extraTemplates = list
+          guard book.valid else {
+            issue = "Use a unique name up to 40 characters and a valid *182* template."
+            return
+          }
+          if store.save(book) { dismiss() }
+        }
+      }
+      if existing { Button("Delete template", role: .destructive) { deleting = true } }
+    }.navigationTitle(existing ? "Edit template" : "Add template")
+      .confirmationDialog("Remove this template?", isPresented: $deleting) {
+        Button("Delete", role: .destructive) {
+          var book = store.book
+          book.extraTemplates?.removeAll { $0.id == value.id }
+          if store.save(book) { dismiss() }
         }
       }
   }

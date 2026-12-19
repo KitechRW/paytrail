@@ -61,6 +61,14 @@ Paste a confirmation on the pending Moto screen, from New or through Shortcuts. 
 
 PayTrail initiates only MTN MoMo, MoMo Pay and eKash funded from MTN MoMo. BK and BK-funded eKash are SMS-only. Older templates remain readable in backups but BK and unassigned eKash templates cannot initiate payments. Use only verified MTN templates beginning with `*182*`.
 
-Set one MoMo sending line in Settings before using Pay. The reminder stores only its last four digits locally outside the ledger backup. Set the same line as the iPhone default voice line and check the SIM in Phone. iOS controls the actual outgoing SIM. PayTrail cannot verify ownership or enforce SIM selection.
+Check the outgoing SIM in Phone. No sending line setup is needed.
 
 Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), six-digit merchant codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.
+
+## Quick Pay and spending trends
+
+Tap Quick Pay in Overview to select a saved template, recipient and amount. Verify the generated code and SIM. Pay saves a pending transaction before opening Phone. New payments use Other when available. Review a matching SMS to update the existing entry. Tap Pay Moto for Transport / Moto.
+
+Overview shows up to eight eligible recipients, pinned first, then ranked by successful expense count and recency for each template. Swipe right on a matching Transactions row to pin or unpin it. Check the prefilled recipient and amount before paying. Settings → Additional templates supports adding, editing and deleting named MTN templates. Deleting a template leaves its payments in the ledger. Backups include templates and pinned recipient references.
+
+Today and Yesterday follow device-local dates. This week and Last week start on Monday. Touch the spending chart to inspect a time interval. PDF reports use the selected period and filters.

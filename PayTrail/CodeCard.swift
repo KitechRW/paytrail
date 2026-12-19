@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 
 struct CodeCard: View {
-  @AppStorage("sendingLine") private var sendingLine = ""
   let code: String
   let method: String
   @State private var opening = false
@@ -25,12 +24,9 @@ struct CodeCard: View {
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel("USSD code " + code.map(String.init).joined(separator: " "))
-      if sendingLine.isEmpty {
-        Text("Set your MoMo sending line in Settings before calling.")
-      } else if let url = Ledger.phoneURL(code) {
-        Text("Use MTN MoMo SIM •••• " + String(sendingLine.suffix(4)) + " in Phone").font(.footnote)
+      if let url = Ledger.phoneURL(code) {
         Button {
-          guard !opening, !sendingLine.isEmpty else { return }
+          guard !opening else { return }
           opening = true
           declined = false
           UIApplication.shared.open(url, options: [:]) { accepted in

@@ -81,6 +81,8 @@ struct Entry: Codable, Identifiable {
   var receipt: Data?
   var confirmationID: String?
   var importedMessage: Bool?
+  var quick: Bool?
+  var templateKey: String?
   var funding: BalanceSource?
   var route: String { paymentRoute(method, funding) }
   var balance: StatementBalance?
@@ -108,6 +110,8 @@ struct Ledger: Codable {
   ].map { Grouping(name: $0) }
   var entries = [Entry]()
   var templates = [String: String]()
+  var extraTemplates: [NamedTemplate]?
+  var pins: Set<String>?
   var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
@@ -131,7 +135,14 @@ struct Ledger: Codable {
       && pattern == pattern.clean
   }
   var valid: Bool {
-    guard version == 1, Set(groups.map(\.id)).count == groups.count,
+    let extra = extraTemplates ?? []
+    guard Set(extra.map { $0.id }).count == extra.count,
+      Set(extra.map { $0.name.lowercased() }).count == extra.count,
+      extra.allSatisfy({
+        !$0.name.clean.isEmpty && $0.name.count <= 40 && !paymentRoutes.contains($0.name)
+          && paymentRoutes.contains($0.route) && Self.momoTemplate($0.pattern)
+      }),
+      version == 1, Set(groups.map(\.id)).count == groups.count,
       Set(entries.map(\.id)).count == entries.count,
       templates.allSatisfy({
         (legacyMethods.contains($0.key) || $0.key == paymentRoute("eKash", .bk)
@@ -180,8 +191,7 @@ struct Filters {
   var start = Date(), end = Date()
   func select(_ entries: [Entry], now: Date = Date()) -> [Entry] {
     let cal = Calendar.current
-    let anchor = period == "Last month" ? cal.date(byAdding: .month, value: -1, to: now)! : now
-    let interval = cal.dateInterval(of: period == "This year" ? .year : .month, for: anchor)!
+    let interval = window(now)
     return entries.filter { e in
       let within =
         period == "Custom"
@@ -405,13 +415,17 @@ extension Ledger {
     }
   }
 
-  func motoRide(fare: String, recipient: String, method: String) -> Entry? {
+  func motoRide(fare: String, recipient: String, method: String, templateKey: String? = nil)
+    -> Entry?
+  {
     let base = method.hasPrefix("eKash · ") ? "eKash" : method
-    guard motoMethods.contains(method), let amount = Int(fare), amount > 0,
+    guard choices.contains(where: { $0.route == method && $0.key == (templateKey ?? method) }),
+      let amount = Int(fare), amount > 0,
       fare.allSatisfy({ $0.isNumber }), let number = recipientNumber(recipient, method: base)
     else { return nil }
     var ride = Entry(
       amount: amount, method: base, payee: "Moto", reference: number, purpose: "Moto ride")
+    ride.templateKey = templateKey
     if base == "eKash" { ride.funding = .momo }
     return ride
   }
@@ -429,8 +443,7 @@ extension Ledger {
   // Resolve both levels in a copy so a cancelled ride never changes the ledger.
   func startingMoto(_ ride: Entry) -> Ledger? {
     guard !entries.contains(where: { $0.id == ride.id }), ride.status == "Pending",
-      let code = ride.code(templates[ride.route] ?? ""), Self.phoneURL(code) != nil,
-      motoMethods.contains(ride.route)
+      let code = ride.code(pattern(for: ride)), Self.phoneURL(code) != nil
     else { return nil }
     var next = self
     let existing = groups.first { $0.id == motoCategoryID && $0.parent != nil }
@@ -470,7 +483,8 @@ extension Entry {
       importedMessage == true,
       direction == "Expense" || (method == "eKash" && direction == "Transfer"),
       ride.importedMessage != true, ride.direction == "Expense",
-      ride.purpose == "Moto ride" || (categoryID != nil && ride.child == categoryID),
+      ride.quick == true || ride.purpose == "Moto ride"
+        || (categoryID != nil && ride.child == categoryID),
       (status == "Successful" && ["Pending", "Successful"].contains(ride.status))
         || (status == "Failed" && ride.status == "Pending"),
       route == ride.route, amount == ride.amount, !matchReference.isEmpty,
@@ -494,5 +508,134 @@ extension Ledger {
     result.entries[i].importedMessage = true
     result.entries[i].status = sms.status
     return result.valid ? result : nil
+  }
+}
+
+struct NamedTemplate: Codable, Identifiable {
+  var id = UUID()
+  var name = ""
+  var route = "MTN MoMo"
+  var pattern = ""
+}
+
+extension Entry {
+  var shortcutKey: String? {
+    guard !isBK, status == "Successful", direction == "Expense", paymentRoutes.contains(route),
+      let number = recipientNumber(reference, method: method)
+    else { return nil }
+    return route + "|" + (templateKey ?? route) + "|" + number
+  }
+}
+
+extension Ledger {
+  var choices: [NamedTemplate] {
+    motoMethods.map { NamedTemplate(name: $0, route: $0, pattern: templates[$0]!) }
+      + (extraTemplates ?? [])
+  }
+  func pattern(for entry: Entry) -> String {
+    if let key = entry.templateKey {
+      return extraTemplates?.first { $0.id.uuidString == key && $0.route == entry.route }?.pattern
+        ?? ""
+    }
+    return templates[entry.route] ?? ""
+  }
+  var favorites: [Entry] {
+    var counts = [String: Int]()
+    var latest = [String: Entry]()
+    for e in entries {
+      guard let key = e.shortcutKey, e.code(pattern(for: e)) != nil else { continue }
+      counts[key, default: 0] += 1
+      if latest[key] == nil || latest[key]!.date < e.date { latest[key] = e }
+    }
+    return latest.keys.sorted { a, b in
+      let pa = pins?.contains(a) == true
+      let pb = pins?.contains(b) == true
+      if pa != pb { return pa }
+      if counts[a] != counts[b] { return counts[a]! > counts[b]! }
+      return latest[a]!.date > latest[b]!.date
+    }.compactMap { latest[$0] }
+  }
+  func startingQuick(_ entry: Entry) -> Ledger? {
+    guard entry.quick == true, entry.status == "Pending",
+      !entries.contains(where: { $0.id == entry.id }),
+      let code = entry.code(pattern(for: entry)), Self.phoneURL(code) != nil
+    else { return nil }
+    var next = self
+    var record = entry
+    if !options().contains(where: { $0.id == entry.category && !$0.archived }) {
+      let fallback =
+        options().first { !$0.archived && $0.name.lowercased() == "other" }
+        ?? options().first { !$0.archived }
+      guard let fallback else { return nil }
+      record.category = fallback.id
+      record.child = nil
+    }
+    next.entries.append(record)
+    return next.valid ? next : nil
+  }
+}
+
+extension NamedTemplate {
+  var key: String { name == route ? route : id.uuidString }
+}
+
+extension Filters {
+  func window(_ now: Date) -> DateInterval {
+    var cal = Calendar.current
+    cal.firstWeekday = 2
+    let unit: Calendar.Component
+    switch period {
+    case "Today", "Yesterday": unit = .day
+    case "This week", "Last week": unit = .weekOfYear
+    case "This year": unit = .year
+    default: unit = .month
+    }
+    let previous = ["Yesterday", "Last week", "Last month"].contains(period)
+    return cal.dateInterval(
+      of: unit, for: cal.date(byAdding: unit, value: previous ? -1 : 0, to: now)!)!
+  }
+}
+
+struct SpendPoint: Identifiable {
+  let id: Date
+  let amount: Int
+}
+
+extension Filters {
+  func trend(_ rows: [Entry], now: Date = Date()) -> (Calendar.Component, [SpendPoint]) {
+    let cal = Calendar.current
+    let interval = window(now)
+    var lower = interval.start
+    var upper = interval.end
+    if period == "Custom" {
+      lower = cal.startOfDay(for: start)
+      upper = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: end))!
+    }
+    if period == "All time" {
+      guard let first = rows.map(\.date).min(), let last = rows.map(\.date).max() else {
+        return (.month, [])
+      }
+      lower = cal.startOfDay(for: first)
+      upper = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: last))!
+    }
+    let days = cal.dateComponents([.day], from: lower, to: upper).day ?? 0
+    let unit: Calendar.Component =
+      days <= 1 ? .hour : days <= 62 ? .day : days <= 1461 ? .month : .year
+    var totals = [Date: Int]()
+    for row in rows where row.date >= lower && row.date < upper {
+      if let bucket = cal.dateInterval(of: unit, for: row.date)?.start {
+        totals[bucket, default: 0] += row.spending
+      }
+    }
+    var cursor = cal.dateInterval(of: unit, for: lower)!.start
+    var points = [SpendPoint]()
+    while cursor < upper && points.count < 100 {
+      points.append(SpendPoint(id: cursor, amount: totals[cursor] ?? 0))
+      cursor = cal.date(byAdding: unit, value: 1, to: cursor)!
+    }
+    if cursor < upper {
+      points = totals.keys.sorted().map { SpendPoint(id: $0, amount: totals[$0]!) }
+    }
+    return (unit, points)
   }
 }

@@ -104,7 +104,7 @@ struct Editor: View {
       if let e = original, e.route == item.route, e.direction != "Income",
         item.direction != "Income", e.amount == Int(amount),
         e.reference == item.reference,
-        let code = e.code(store.book.templates[e.route] ?? "")
+        let code = e.code(store.book.pattern(for: e))
       {
         CodeCard(code: code, method: e.route).id(code)
         Text(
@@ -159,6 +159,7 @@ struct Editor: View {
         } else if methods.contains(item.method) {
           Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
             .onChange(of: item.method) {
+              item.templateKey = nil
               item.funding = item.method == "eKash" ? .momo : nil
               if item.importedMessage != true {
                 item.reference = ""
