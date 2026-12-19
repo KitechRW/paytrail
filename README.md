@@ -44,7 +44,7 @@ Equity supports outgoing RWF transfers with service and SMS charges, incoming na
 
  Paste a single SMS, review the direction and category, select Successful and save. The source and timestamp come from the receipt. Import order and spending filters do not change which balance wins. Removing a receipt or changing its status rolls back to the next eligible snapshot. No live account connection is used. Balances are included in unencrypted JSON backups. Older entries without snapshots cannot supply a balance.
 
-Supported English formats include MoMo transfers, merchant payments, incoming deposits and remittances, Y’ello partner transactions, and completed BK mobile transfers including eKash. Unprefixed partner messages without a merchant code and BK transfers default to Transfer. Check the direction before saving, particularly for payments to a business. Each side of a wallet top-up has its own receipt and balance. Transfer charges stay on the entry and are excluded from expense-only totals.
+Supported English formats include MoMo transfers, merchant payments, incoming deposits and remittances, Y’ello partner transactions, and completed BK mobile and USSD transfers including eKash. Unprefixed partner messages without a merchant code and BK transfers default to Transfer. Check the direction before saving, particularly for payments to a business. Each side of a wallet top-up has its own receipt and balance. Transfer charges stay on the entry and are excluded from expense-only totals.
 
 ## Review a confirmation
 

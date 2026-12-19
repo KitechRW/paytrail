@@ -435,3 +435,18 @@ precondition(invalidBK.bkPaymentURL(pin: testBKPin) == nil)
 let dialBackup = try JSONEncoder().encode(bkBook)
 precondition(!String(decoding: dialBackup, as: UTF8.self).contains("*334*0387*"))
 print("BK shortcut checks passed")
+
+let ussdReceipt =
+  "TRANSFER - EKASH Beneficiary: Sample Recipient Credited account: 0700000000 Debited account: 000000001234 Amount:RWF 1000.00 Transaction Charge:RWF 20 Event #:FTCMTEST002 Status: COMPLETED Date: 2026-12-19 22:15:18.819 Channel:USSD Available Balance:RWF 19,154 For enquiry call BK:000/000"
+guard let ussdEntry = MoneyMessage.parse(ussdReceipt) else { fatalError("BK USSD parse failed") }
+precondition(ussdEntry.status == "Successful" && ussdEntry.route == bkKey)
+precondition(ussdEntry.payee == "Sample Recipient" && ussdEntry.confirmationID == "FTCMTEST002")
+precondition(ussdEntry.amount == 1000 && ussdEntry.fee == 20 && ussdEntry.accountSuffix == "1234")
+var ussdPending = bkPending
+ussdPending.amount = 1000
+ussdPending.date = ussdEntry.date.addingTimeInterval(-30)
+let ussdBook = Ledger().startingQuick(ussdPending)!.linkingRide(ussdPending.id, to: ussdEntry)!
+precondition(ussdBook.entries.count == 1 && ussdBook.entries[0].status == "Successful")
+precondition(ussdBook.latestBalance(.bk)?.amount == 19154 && ussdEntry.repeatsConfirmation(in: ussdBook))
+precondition(MoneyMessage.parse(ussdReceipt.replacingOccurrences(of: "USSD", with: "UNKNOWN")) == nil)
+print("BK USSD receipt and pending transfer checks passed")

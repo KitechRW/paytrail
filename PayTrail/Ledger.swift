@@ -363,7 +363,7 @@ enum MoneyMessage {
     if bank {
       guard
         let b = groups(
-          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *RWF *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *(?:COMPLETED|FAILED|DECLINED|UNSUCCESSFUL) Date: *(.{1,32}?) Channel: *MOBILE Available Balance: *RWF "#
+          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *RWF *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *(?:COMPLETED|FAILED|DECLINED|UNSUCCESSFUL) Date: *(.{1,32}?) Channel: *(?:MOBILE|USSD) Available Balance: *RWF "#
         ).first,
         let amount = rwf(b[2]), amount > 0, let fee, amount <= Int.max - fee,
         let date = timestamp(b[4]), reported != nil
