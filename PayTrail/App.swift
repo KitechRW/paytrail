@@ -363,7 +363,21 @@ struct Dashboard: View {
       Text(
         "PayTrail-generated record · User entered. Spending includes successful expenses only. Pending expenses are separate."
       ).font(.footnote).foregroundStyle(.secondary)
-    }.navigationTitle("PayTrail").toolbar { ReportButton(filters: scope) }
+    }
+      .navigationTitle("PayTrail")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .principal) {
+          HStack(spacing: 7) {
+            Image("HeaderLogo").renderingMode(.original).resizable()
+              .frame(width: 28, height: 28)
+              .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+              .accessibilityHidden(true)
+            Text("PayTrail").font(.headline).accessibilityAddTraits(.isHeader)
+          }
+        }
+        ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: scope) }
+      }
       .navigationDestination(isPresented: $showingPayment) {
         MotoPayment(quick: true, seed: store.book.favorites.first)
       }
