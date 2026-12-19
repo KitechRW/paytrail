@@ -519,15 +519,40 @@ struct NamedTemplate: Codable, Identifiable {
 }
 
 extension Entry {
+  var actionPurpose: String {
+    let value = purpose.clean
+    if value.lowercased() == "moto ride" { return "Moto" }
+    if ["quick pay", "m-money", "momo transaction"].contains(value.lowercased())
+      || value.caseInsensitiveCompare(payee.clean) == .orderedSame || value == reference
+    {
+      return ""
+    }
+    return value
+  }
   var shortcutKey: String? {
     guard !isBK, status == "Successful", direction == "Expense", paymentRoutes.contains(route),
-      let number = recipientNumber(reference, method: method)
+      let category
     else { return nil }
-    return route + "|" + (templateKey ?? route) + "|" + number
+    return "purpose|" + category.uuidString + "|" + (child?.uuidString ?? "") + "|"
+      + actionPurpose.lowercased()
   }
 }
 
 extension Ledger {
+  func actionName(_ entry: Entry) -> String {
+    let title =
+      entry.actionPurpose.isEmpty ? name(entry.child ?? entry.category) : entry.actionPurpose
+    return title.lowercased().hasPrefix("pay ") ? title : "Pay " + title
+  }
+  func actionKey(_ entry: Entry) -> String? {
+    guard let key = entry.shortcutKey, Ledger.momoTemplate(pattern(for: entry)),
+      groups.contains(where: { $0.id == entry.category && !$0.archived }),
+      entry.child == nil || groups.contains(where: { $0.id == entry.child && !$0.archived }),
+      !(entry.actionPurpose.isEmpty && entry.child == nil
+        && name(entry.category).lowercased() == "other")
+    else { return nil }
+    return key
+  }
   var choices: [NamedTemplate] {
     motoMethods.map { NamedTemplate(name: $0, route: $0, pattern: templates[$0]!) }
       + (extraTemplates ?? [])
@@ -543,7 +568,7 @@ extension Ledger {
     var counts = [String: Int]()
     var latest = [String: Entry]()
     for e in entries {
-      guard let key = e.shortcutKey, e.code(pattern(for: e)) != nil else { continue }
+      guard let key = actionKey(e) else { continue }
       counts[key, default: 0] += 1
       if latest[key] == nil || latest[key]!.date < e.date { latest[key] = e }
     }

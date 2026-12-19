@@ -29,7 +29,11 @@ struct MotoPayment: View {
   }
   private var fares: [Int] {
     if quick {
-      let values = store.book.entries.filter { $0.route == method && $0.shortcutKey != nil }
+      let values = store.book.entries.filter { entry in
+        guard entry.shortcutKey != nil else { return false }
+        if let seed { return entry.shortcutKey == seed.shortcutKey }
+        return entry.route == method
+      }
       let counts = Dictionary(grouping: values, by: { $0.amount })
       var amounts = counts.keys.sorted { a, b in
         let x = counts[a]!.count
@@ -87,13 +91,10 @@ struct MotoPayment: View {
       entry.quick = true
       entry.purpose = "Quick Pay"
       entry.payee = entry.reference
-      if let old = seed, old.route == entry.route, old.matchReference == entry.matchReference,
-        old.templateKey == entry.templateKey
-      {
-        entry.payee = old.payee
-        entry.category = old.category
-        entry.child = old.child
-        entry.purpose = old.purpose
+      if let seed {
+        entry.category = seed.category
+        entry.child = seed.child
+        entry.purpose = seed.actionPurpose.isEmpty ? "Quick Pay" : seed.actionPurpose
       }
     }
     return entry
@@ -105,6 +106,12 @@ struct MotoPayment: View {
     let base = method.hasPrefix("eKash · ") ? "eKash" : method
     let accent = scheme == .dark ? Color.mint : pine
     VStack(alignment: .leading, spacing: 14) {
+      if let seed {
+        Label(
+          [book.name(seed.category), book.name(seed.child)].filter { !$0.isEmpty }.joined(
+            separator: " · "), systemImage: "tag.fill"
+        ).font(.subheadline.bold()).foregroundStyle(accent)
+      }
       Picker(
         "Payment template",
         selection: Binding(
@@ -241,17 +248,15 @@ struct MotoPayment: View {
     }
     .scrollDismissesKeyboard(.interactively)
     .background(Color(uiColor: .systemGroupedBackground))
-    .navigationTitle(quick ? "Quick Pay" : "Pay Moto").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(seed.map { store.book.actionName($0) } ?? (quick ? "Quick Pay" : "Pay Moto"))
+    .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if field != nil { ToolbarItem(placement: .topBarTrailing) { Button("Done") { field = nil } } }
     }
     .onAppear {
       guard !loaded else { return }
       loaded = true
-      if let seed {
-        recipient = seed.reference
-        fare = String(seed.amount)
-      } else if !method.isEmpty {
+      if !method.isEmpty {
         field = .recipient
       }
     }

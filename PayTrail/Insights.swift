@@ -70,28 +70,28 @@ struct PaymentActions: View {
           tile("Quick Pay", "arrow.up.right")
         }
         NavigationLink {
-          MotoPayment()
+          if let first = top.first { MotoPayment(quick: true, seed: first) } else { MotoPayment() }
         } label: {
-          tile("Pay Moto", "road.lanes")
+          tile(top.first.map { store.book.actionName($0) } ?? "Pay Moto", "bolt.fill")
         }
       }.buttonStyle(.plain)
-      if !top.isEmpty {
-        Text("Pinned & frequent").font(.subheadline.bold())
+      if top.count > 1 {
+        Text("More payment actions").font(.subheadline.bold())
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 10) {
-            ForEach(top.prefix(8)) { entry in
+            ForEach(top.dropFirst().prefix(7)) { entry in
               NavigationLink {
                 MotoPayment(quick: true, seed: entry)
               } label: {
                 VStack(alignment: .leading, spacing: 5) {
                   Label(
-                    entry.payee,
+                    store.book.actionName(entry),
                     systemImage: store.book.pins?.contains(entry.shortcutKey ?? "") == true
                       ? "pin.fill" : "arrow.clockwise"
                   )
                   .font(.subheadline.bold()).lineLimit(1)
-                  Text(entry.reference).font(.caption.monospacedDigit())
-                  Text(money(entry.amount)).font(.caption.bold())
+                  Text(store.book.name(entry.category)).font(.caption)
+                  Text(entry.route).font(.caption.bold())
                 }.padding(12).frame(width: 158, alignment: .leading)
                   .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
               }.buttonStyle(.plain)

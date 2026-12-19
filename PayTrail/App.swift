@@ -266,9 +266,9 @@ struct History: View {
               EntryRow(entry: e)
             }.buttonStyle(.plain)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                if let key = e.shortcutKey, e.code(store.book.pattern(for: e)) != nil {
+                if let key = store.book.actionKey(e) {
                   let pinned = store.book.pins?.contains(key) == true
-                  Button(pinned ? "Unpin" : "Pin") {
+                  Button(pinned ? "Unpin action" : "Pin action") {
                     var next = store.book
                     var pins = next.pins ?? []
                     if pinned { pins.remove(key) } else { pins.insert(key) }

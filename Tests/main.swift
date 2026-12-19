@@ -225,7 +225,7 @@ var purchase = shortcuts.motoRide(
   fare: "1100", recipient: "000123", method: custom.route, templateKey: custom.key)!
 purchase.quick = true
 purchase.date = shop.date
-purchase.purpose = "Quick Pay"
+purchase.purpose = "Lunch"
 shortcuts = shortcuts.startingQuick(purchase)!
 precondition(shortcuts.favorites.isEmpty)
 shortcuts = shortcuts.linkingRide(purchase.id, to: shop)!
@@ -238,10 +238,17 @@ var secondShop = repeatShop
 secondShop.id = UUID()
 secondShop.reference = "000124"
 shortcuts.entries.append(secondShop)
-precondition(shortcuts.favorites.count == 2 && shortcuts.favorites.first?.reference == "000123")
+precondition(
+  shortcuts.favorites.count == 1 && shortcuts.actionName(shortcuts.favorites[0]) == "Pay Lunch")
+secondShop.id = UUID()
+secondShop.purpose = "Dinner"
+shortcuts.entries.append(secondShop)
+precondition(shortcuts.favorites.count == 2 && shortcuts.favorites.first?.purpose == "Lunch")
+precondition(secondShop.shortcutKey != repeatShop.shortcutKey)
+precondition(updated.actionName(updated.entries[0]) == "Pay Moto")
 shortcuts.pins = [secondShop.shortcutKey!]
 let savedShortcuts = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(shortcuts))
-precondition(savedShortcuts.valid && savedShortcuts.favorites.first?.reference == "000124")
+precondition(savedShortcuts.valid && savedShortcuts.favorites.first?.purpose == "Dinner")
 shortcuts.extraTemplates = []
 precondition(shortcuts.valid && shortcuts.favorites.isEmpty)
 shortcuts.extraTemplates = [NamedTemplate(name: "Invalid", route: bkKey, pattern: custom.pattern)]
