@@ -303,6 +303,30 @@ struct Dashboard: View {
           }.padding(.vertical, 3)
         }
       }
+      Section {
+        ForEach(BalanceSource.allCases, id: \.self) { source in
+          VStack(alignment: .leading, spacing: 5) {
+            LabeledContent(source.rawValue) {
+              if let balance = store.book.latestBalance(source) {
+                Text(money(balance.amount)).bold().monospacedDigit().foregroundStyle(pine)
+              } else {
+                Text("No SMS yet")
+              }
+            }
+            if let balance = store.book.latestBalance(source) {
+              Text(balance.date, format: .dateTime.day().month().year().hour().minute().second())
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        }
+        PasteButton(payloadType: String.self) { values in
+          if let message = values.first { MoneyInbox.shared.receive(message) }
+        }
+      } header: {
+        Text("Last reported balances")
+      } footer: {
+        Text("Paste one MoMo or BK SMS and save as Successful. Balances reflect the latest saved receipt for each provider.")
+      }
       Controls(f: $scope)
       if store.book.entries.isEmpty {
         Button("Add first transaction") { tab = 2 }

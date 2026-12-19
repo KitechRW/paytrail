@@ -82,7 +82,11 @@ struct Editor: View {
   var body: some View {
     Form {
       if item.importedMessage == true {
-        Section("M-Money • Review before saving") {
+        Section("SMS • Review before saving") {
+          if let balance = item.balance {
+            LabeledContent(balance.source.rawValue + " balance", value: money(balance.amount))
+            Text("Save as Successful to include this balance. Check the direction. Choose Transfer for money moved between your accounts.").font(.footnote)
+          }
           if let fee = item.fee {
             LabeledContent("Service charge", value: money(fee))
             if item.direction == "Expense", let value = Int(amount), value > 0,
@@ -111,7 +115,7 @@ struct Editor: View {
         Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
       }
       if original == nil && item.importedMessage != true {
-        Section("M-Money confirmation") {
+        Section("MoMo or BK confirmation") {
           PasteButton(payloadType: String.self) { values in
             if let message = values.first { MoneyInbox.shared.receive(message) }
           }
@@ -171,6 +175,7 @@ struct Editor: View {
             item.receipt = nil
             item.confirmationID = nil
             item.confirmationDate = nil
+            item.balance = nil
             item.fee = nil
             item.importedMessage = nil
             item.status = "Pending"

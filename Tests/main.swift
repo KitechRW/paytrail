@@ -108,3 +108,47 @@ precondition(MoneyMessage.parse("Paid 800 RWF to Shop. Charge: RWF 1,200.")?.fee
 precondition(
   MoneyMessage.parse(transferText.replacingOccurrences(of: "20RWF", with: "0RWF"))?.fee == 0)
 print("Fee and matching checks passed")
+
+let receipt = MoneyMessage.parse(
+  "You have received 123 RWF from Test  LTD (*********000) at 2025-01-06 10:23:08 . Balance:456 RWF. FT Id: 11111111111"
+)!
+precondition(
+  receipt.payee == "Test LTD" && receipt.confirmationID == "11111111111"
+    && receipt.balance?.amount == 456)
+let remittance = MoneyMessage.parse(
+  "You have received 200 RWF from Example Limited (*********111) on your mobile money account at 2025-01-05 22:58:58. Message from Test, Example. Your new balance:300 RWF. Financial Transaction Id: 22222222222"
+)!
+precondition(
+  remittance.payee == "Example Limited" && remittance.confirmationID == "22222222222"
+    && remittance.balance?.amount == 300)
+let shop = MoneyMessage.parse(
+  "TxId:33333333333*S*Your payment of 1,100 RWF to TEST LIMITED 000123 was completed at 2025-01-04 17:04:43.  Balance: 1,002 RWF. Fee 0 RWF.*EN#"
+)!
+precondition(shop.balance?.amount == 1002 && shop.reference == "000123" && shop.fee == 0)
+let partner = MoneyMessage.parse(
+  "*164*S*Y'ello, A transaction of 900 RWF by Example Ltd  was completed at 2025-01-04 16:14:41. Balance:2102 RWF. Fee  0 RWF. FT Id: 44444444444. ET  Id: T2-abcdef.*EN#"
+)!
+precondition(
+  partner.direction == "Transfer" && partner.balance?.amount == 2102
+    && partner.confirmationID == "44444444444")
+let bankText =
+  "TRANSFER - EKASH Beneficiary: Test Person Credited account: 0700000000 Debited account: 000000000000 Amount:RWF 900.00 Transaction Charge:RWF 20 Event #:FTCMTEST001 Status: COMPLETED Date: 2025-01-04 16:14:03.632 Channel:MOBILE Available Balance:RWF 2,500 For enquiry call BK:000"
+let bankEntry = MoneyMessage.parse(bankText)!
+precondition(
+  bankEntry.fee == 20 && bankEntry.amount == 900 && bankEntry.balance?.amount == 2500
+    && bankEntry.reference.isEmpty)
+precondition(
+  MoneyMessage.parse(bankText.replacingOccurrences(of: "COMPLETED", with: "FAILED")) == nil)
+let domestic = MoneyMessage.parse(
+  "TRANSFER - Bank of Kigali Credited account: 000000000000000  Debited account: 000000000000  Amount: RWF 1,200,000 Transaction Charge: RWF 0 Event #: FTCMTEST002  Status: COMPLETED Date: 1/3/25, 3:22 PM  Channel:MOBILE Available Balance:  RWF 48,000 For enquiry call BK: 000"
+)!
+precondition(
+  domestic.amount == 1_200_000
+    && domestic.date == ISO8601DateFormatter().date(from: "2025-01-03T13:22:00Z"))
+var statements = Ledger(entries: [receipt, bankEntry, remittance, shop, partner, domestic])
+precondition(statements.latestBalance(.bk) == nil)
+for i in statements.entries.indices { statements.entries[i].status = "Successful" }
+precondition(
+  statements.latestBalance(.bk)?.amount == 2500 && statements.latestBalance(.momo)?.amount == 456)
+precondition(roundTrip.latestBalance(.momo)?.amount == 9999)
+print("Balance checks passed")

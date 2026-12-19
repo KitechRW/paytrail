@@ -36,9 +36,15 @@ Optional Drive delivery runs on trusted develop/main builds only. Set PAYTRAIL_F
 
 Test offline creation, inline categories, relaunch, receipt selection, duplicate, archive and reassignment. Confirm that only successful expenses affect totals. Check large text, VoiceOver, reduced motion, the single iOS Call prompt and cancellation of Phone handoff. Export and restore a disposable ledger and confirm invalid backups leave existing records intact.
 
-## Review an M-Money confirmation
+## MoMo and BK balances
 
-In Messages, copy a single English RWF transfer or payment confirmation. In PayTrail open New and use Paste under M-Money confirmation. Check the draft against the provider receipt, choose a category, select the outcome and save. Check for a pending manual entry first to avoid counting it twice. Incoming receipts default to Income and outgoing transfers to Expense. Choose Transfer for movement between your own accounts. Recognized fees are stored separately. Successful expense totals include the amount plus the fee once. The payment code always uses the original amount. Older fee notes are left unchanged. Dates in the supported timestamp format use Kigali time. Other messages can default to the current date.
+Overview shows the most recent reported balance per provider across all dates, assuming one wallet and one BK account. Paste a single SMS, review the direction and category, select Successful and save. The source and timestamp come from the receipt. Import order and spending filters do not change which balance wins. Removing a receipt or changing its status rolls back to the next eligible snapshot. No live account connection is used. Balances are included in unencrypted JSON backups. Older entries without snapshots cannot supply a balance.
+
+Supported English formats include MoMo transfers, merchant payments, incoming deposits and remittances, Y’ello partner transactions, and completed BK mobile transfers including eKash. Generic partner messages and BK transfers default to Transfer. Check the direction before saving, particularly for payments to a business. Each side of a wallet top-up has its own receipt and balance. Transfer charges stay on the entry and are excluded from expense-only totals.
+
+## Review a confirmation
+
+In Messages, copy a single English RWF transfer or payment confirmation. In PayTrail open New and use Paste under MoMo or BK confirmation. Check the draft against the provider receipt, choose a category, select the outcome and save. Check for a pending manual entry first to avoid counting it twice. Incoming receipts default to Income and outgoing transfers to Expense. Choose Transfer for movement between your own accounts. Recognized fees are stored separately. Successful expense totals include the amount plus the fee once. The payment code always uses the original amount. Older fee notes are left unchanged. Dates in the supported timestamp format use Kigali time. Other messages can default to the current date.
 
 For new messages on iPhone, create a personal Message automation in Shortcuts. Filter by the actual sender if available and a specific phrase such as “RWF transferred to”. Add PayTrail’s **Review M-Money confirmation** action. Set its Confirmation message parameter to the incoming message’s Content from Shortcut Input. The phone may require unlocking. Test first with fictional text. No historical inbox access or automatic saving is provided. The action opens the app and holds one pending draft in memory.
 

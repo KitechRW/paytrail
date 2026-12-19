@@ -15,6 +15,28 @@ struct Grouping: Codable, Identifiable {
   var archived = false
 }
 
+enum BalanceSource: String, Codable, CaseIterable {
+  case momo = "MTN MoMo"
+  case bk = "Bank of Kigali"
+}
+
+struct StatementBalance: Codable {
+  let source: BalanceSource
+  let amount: Int
+  let date: Date
+}
+
+extension Ledger {
+  func latestBalance(_ source: BalanceSource) -> StatementBalance? {
+    entries.compactMap { entry -> StatementBalance? in
+      guard entry.status == "Successful", entry.importedMessage == true,
+        entry.balance?.source == source
+      else { return nil }
+      return entry.balance
+    }.max { $0.date < $1.date }
+  }
+}
+
 struct Entry: Codable, Identifiable {
   var id = UUID()
   var amount = 0
@@ -25,6 +47,7 @@ struct Entry: Codable, Identifiable {
   var receipt: Data?
   var confirmationID: String?
   var importedMessage: Bool?
+  var balance: StatementBalance?
   var fee: Int?
   var confirmationDate: Date?
   var paidFees: Int { status == "Successful" ? fee ?? 0 : 0 }
@@ -81,7 +104,8 @@ struct Ledger: Codable {
     }
     var total = 0
     for e in entries {
-      guard e.amount > 0, e.amount <= Int.max - total, (e.fee ?? 0) >= 0,
+      guard (e.balance?.amount ?? 0) >= 0, e.amount > 0, e.amount <= Int.max - total,
+        (e.fee ?? 0) >= 0,
         (e.fee ?? 0) <= Int.max - total - e.amount, !e.payee.clean.isEmpty,
         !e.purpose.clean.isEmpty,
         methods.contains(e.method), statuses.contains(e.status), directions.contains(e.direction),
@@ -128,7 +152,7 @@ struct Filters {
   }
 }
 
-// Only the parsed fields survive import. No SMS body, balance or PIN is retained.
+// Only the parsed fields survive import. No SMS body or PIN is retained.
 enum MoneyMessage {
   static func parse(_ text: String) -> Entry? {
     guard text.count <= 2048 else { return nil }
@@ -149,7 +173,7 @@ enum MoneyMessage {
       ).isEmpty
     else { return nil }
     let identifiers = groups(
-      #"\b(?:tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
+      #"\b(?:ft\s*id|tx\s*id|transaction\s*(?:id|number))\s*[:#-]?\s*([A-Z0-9-]{5,40})\b"#)
     guard identifiers.count <= 1 else { return nil }
     let messageID = identifiers.first?.first?.uppercased()
     let fees = groups(
@@ -165,6 +189,61 @@ enum MoneyMessage {
         let parsed = Int(digits.replacingOccurrences(of: ",", with: ""))
       else { return nil }
       fee = parsed
+    }
+    let bank = line.uppercased().hasPrefix("TRANSFER - ")
+    func rwf(_ field: String) -> Int? {
+      guard
+        field.range(
+          of: #"^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.00)?$"#, options: .regularExpression)
+          != nil
+      else { return nil }
+      return Int(
+        field.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: ".00", with: ""))
+    }
+    let balances = groups(
+      #"\bbalance\s*:?\s*(?:(?:RWF|FRW)\s*([0-9,]+(?:\.[0-9]+)?)|([0-9,]+(?:\.[0-9]+)?)\s*(?:RWF|FRW))\b"#
+    )
+    guard balances.count <= 1 else { return nil }
+    let reported = balances.first.flatMap { rwf($0.joined()) }
+    if !balances.isEmpty && reported == nil { return nil }
+    func snapshot(_ date: Date) -> StatementBalance? {
+      reported.map { StatementBalance(source: bank ? .bk : .momo, amount: $0, date: date) }
+    }
+    if bank {
+      guard
+        let b = groups(
+          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *RWF *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *COMPLETED Date: *(.{1,32}?) Channel: *MOBILE Available Balance: *RWF "#
+        ).first,
+        let amount = rwf(b[2]), amount > 0, let fee, amount <= Int.max - fee,
+        let date = timestamp(b[4]), reported != nil
+      else { return nil }
+      let ekash = b[0].uppercased() == "EKASH"
+      var entry = Entry(
+        amount: amount, date: date, method: ekash ? "eKash" : "Bank",
+        status: "Draft", direction: "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
+        purpose: ekash ? "BK to eKash" : "BK transfer")
+      entry.confirmationID = b[3].uppercased()
+      entry.importedMessage = true
+      entry.fee = fee
+      entry.balance = snapshot(date)
+      entry.confirmationDate = date
+      return entry
+    }
+    if let t = groups(
+      #"^(?:\*164\*S\*)?Y['’]ello, A transaction of ([0-9,]+) RWF by (.{1,100}?) was completed at ([0-9-]+ [0-9:]+)\."#
+    ).first {
+      guard let amount = rwf(t[0]), amount > 0, amount <= Int.max - (fee ?? 0),
+        let date = timestamp(t[2])
+      else { return nil }
+      var entry = Entry(
+        amount: amount, date: date, status: "Draft", direction: "Transfer",
+        payee: t[1], purpose: "MoMo transaction")
+      entry.importedMessage = true
+      entry.confirmationID = messageID
+      entry.fee = fee
+      entry.balance = snapshot(date)
+      entry.confirmationDate = date
+      return entry
     }
     // The transfer receipt places its amount before the verb. Match only
     // the transaction portion, ignoring balances and promotional dial codes.
@@ -182,6 +261,7 @@ enum MoneyMessage {
       entry.importedMessage = true
       entry.fee = fee
       entry.confirmationID = messageID
+      entry.balance = snapshot(date)
       entry.confirmationDate = date
       return entry
     }
@@ -202,7 +282,8 @@ enum MoneyMessage {
     entry.importedMessage = true
     entry.direction = received ? "Income" : "Expense"
     entry.status = "Draft"
-    entry.payee = m[3].clean
+    entry.payee = m[3].clean.replacingOccurrences(
+      of: #" \(\*+[0-9]+\)$"#, with: "", options: .regularExpression)
     entry.purpose = "M-Money"
     if let parts = groups(#"\b(?:to|from)\s+(.+?)\s+\(?([0-9]{5,15})\)?(?=\s|[.,;]|$)"#).first,
       entry.payee.hasSuffix(parts[1]) || entry.payee.hasSuffix(parts[1] + ")")
@@ -218,6 +299,7 @@ enum MoneyMessage {
     {
       guard let date = timestamp(stamp) else { return nil }
       entry.date = date
+      entry.balance = snapshot(date)
       entry.confirmationDate = date
     }
     return entry
@@ -227,7 +309,13 @@ enum MoneyMessage {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "Africa/Kigali")
-    formatter.dateFormat = stamp.count == 16 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd HH:mm:ss"
+    if stamp.contains("/") {
+      formatter.dateFormat = "M/d/yy, h:mm a"
+    } else if stamp.contains(".") {
+      formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+    } else {
+      formatter.dateFormat = stamp.count == 16 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd HH:mm:ss"
+    }
     return formatter.date(from: stamp)
   }
 }
@@ -323,6 +411,7 @@ extension Ledger {
     else { return nil }
     var result = self
     result.entries[i].payee = sms.payee
+    result.entries[i].balance = sms.balance
     result.entries[i].fee = sms.fee ?? entries[i].fee
     result.entries[i].confirmationDate = sms.confirmationDate
     result.entries[i].confirmationID = sms.confirmationID
