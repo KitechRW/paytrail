@@ -172,6 +172,11 @@ struct Editor: View {
     .navigationTitle(original == nil ? "New transaction" : "Transaction")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
+      if original == nil && item.importedMessage != true {
+        ToolbarItem(placement: .topBarLeading) {
+          NavigationLink("Moto") { MotoPayment() }
+        }
+      }
       ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
       ToolbarItemGroup(placement: .keyboard) {
         Button {

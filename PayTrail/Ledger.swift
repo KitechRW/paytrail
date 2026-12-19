@@ -44,6 +44,7 @@ struct Ledger: Codable {
   ].map { Grouping(name: $0) }
   var entries = [Entry]()
   var templates = [String: String]()
+  var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
   static func phoneURL(_ code: String) -> URL? {
@@ -216,5 +217,53 @@ extension Entry {
       return !reference.isEmpty && other.reference == reference && other.amount == amount
         && other.direction == direction && abs(other.date.timeIntervalSince(date)) < 1
     }
+  }
+}
+
+extension Ledger {
+  var motoMethods: [String] {
+    methods.filter { method in
+      guard let pattern = templates[method] else { return false }
+      return Self.valid(pattern) && pattern.components(separatedBy: "{recipient}").count == 2
+        && pattern.components(separatedBy: "{amount}").count == 2
+    }
+  }
+
+  func motoRide(fare: String, recipient: String, method: String) -> Entry? {
+    let number = recipient.clean.replacingOccurrences(of: " ", with: "")
+    guard motoMethods.contains(method), let amount = Int(fare), amount > 0,
+      fare.allSatisfy({ $0.isNumber }),
+      number.range(of: #"^[0-9]{1,24}$"#, options: .regularExpression) != nil
+    else { return nil }
+    return Entry(
+      amount: amount, method: method, payee: "Moto", reference: number, purpose: "Moto ride")
+  }
+
+  // Resolve both levels in a copy so a cancelled ride never changes the ledger.
+  func startingMoto(_ ride: Entry) -> Ledger? {
+    guard !entries.contains(where: { $0.id == ride.id }), ride.status == "Pending",
+      let code = ride.code(templates[ride.method] ?? ""), Self.phoneURL(code) != nil,
+      motoMethods.contains(ride.method)
+    else { return nil }
+    var next = self
+    let existing = groups.first { $0.id == motoCategoryID && $0.parent != nil }
+    let parent =
+      options().first {
+        if let existing { return $0.id == existing.parent }
+        return $0.name.lowercased() == "transport"
+      } ?? Grouping(name: "Transport")
+    let child =
+      existing ?? options(parent.id).first { $0.name.lowercased() == "moto" }
+      ?? Grouping(name: "Moto", parent: parent.id)
+    guard !parent.archived, !child.archived else { return nil }
+    for group in [parent, child] where !groups.contains(where: { $0.id == group.id }) {
+      next.groups.append(group)
+    }
+    next.motoCategoryID = child.id
+    var record = ride
+    record.category = parent.id
+    record.child = child.id
+    next.entries.append(record)
+    return next
   }
 }

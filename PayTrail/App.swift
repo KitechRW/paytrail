@@ -273,6 +273,20 @@ struct Dashboard: View {
           Text("Pending  ·  " + money(pending)).bold()
         }.foregroundStyle(.white).padding(.vertical, 12).listRowBackground(pine)
       }
+      Section {
+        NavigationLink {
+          MotoPayment()
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "road.lanes").font(.title2).foregroundStyle(.white)
+              .frame(width: 44, height: 44).background(pine, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Pay Moto").font(.headline)
+              Text("Fare and driver’s number or code").font(.footnote).foregroundStyle(.secondary)
+            }
+          }.padding(.vertical, 3)
+        }
+      }
       Controls(f: $scope)
       if store.book.entries.isEmpty {
         Button("Add first transaction") { tab = 2 }

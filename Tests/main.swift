@@ -61,3 +61,21 @@ let repeated = MoneyMessage.parse(transferText)!
 precondition(repeated.repeatsConfirmation(in: Ledger(entries: [transferred])))
 precondition(MoneyMessage.parse(transferText + " " + transferText) == nil)
 print("Transfer confirmation checks passed")
+var rides = Ledger()
+precondition(rides.motoMethods.isEmpty)
+rides.templates["MoMo Pay"] = "*123*{recipient}*{amount}#"
+let ride = rides.motoRide(fare: "800", recipient: "001234", method: "MoMo Pay")!
+precondition(ride.code(rides.templates["MoMo Pay"]!) == "*123*001234*800#")
+precondition(rides.motoRide(fare: "0", recipient: "001234", method: "MoMo Pay") == nil)
+precondition(rides.motoRide(fare: "800", recipient: "01#23", method: "MoMo Pay") == nil)
+rides = rides.startingMoto(ride)!
+precondition(rides.valid && rides.entries[0].spending == 0 && rides.entries[0].status == "Pending")
+precondition(
+  rides.name(rides.entries[0].category) == "Transport"
+    && rides.name(rides.entries[0].child) == "Moto")
+precondition(rides.startingMoto(ride) == nil)
+let nextRide = rides.motoRide(fare: "500", recipient: "002345", method: "MoMo Pay")!
+precondition(rides.startingMoto(nextRide)?.groups.count == rides.groups.count)
+rides.groups[rides.groups.count - 1].archived = true
+precondition(rides.startingMoto(nextRide) == nil)
+print("Moto checks passed")

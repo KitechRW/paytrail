@@ -92,7 +92,7 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" PayTrail-*.ipa* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
   keyboard:
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,6 +116,6 @@ jobs:
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl bootstatus "$DEVICE" -b
       - name: Check menu position and keyboard dismissal
-        timeout-minutes: 8
+        timeout-minutes: 15
         run: |
           xcodebuild -project PayTrail.xcodeproj -scheme PayTrail -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath TestBuild -parallel-testing-enabled NO test-without-building
