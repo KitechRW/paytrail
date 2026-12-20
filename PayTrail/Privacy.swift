@@ -12,8 +12,29 @@ struct PrivacyGate: View {
   @AppStorage("lockDelay") private var delay = 0
   @State private var unlocked = false
   @State private var away: Date?
-  @State private var checking = false
+  @State private var attempt: LAContext?
   @State private var failed = false
+
+  @MainActor private func unlock() {
+    guard enabled, !unlocked, phase == .active, attempt == nil else { return }
+    let context = LAContext()
+    attempt = context
+    failed = false
+    Task { @MainActor in
+      let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
+        localizedReason: "Unlock your PayTrail ledger")) == true
+      guard attempt === context else { return }
+      attempt = nil
+      unlocked = ok
+      failed = !ok
+    }
+  }
+
+  private func resetAttempt() {
+    attempt?.invalidate()
+    attempt = nil
+    failed = false
+  }
 
   var body: some View {
     let locked = enabled && !unlocked
@@ -26,29 +47,34 @@ struct PrivacyGate: View {
           PayTrailHeader()
           Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(brandAccent)
           if locked && phase == .active {
-            Button("Unlock PayTrail") {
-              checking = true
-              Task {
-                let ok = await authorize("Unlock your PayTrail ledger")
-                unlocked = ok && away == nil
-                failed = !ok
-                checking = false
-              }
-            }.buttonStyle(.borderedProminent).disabled(checking)
-            if failed { Text("Unlock failed. Try your device passcode.").font(.footnote) }
+            if failed {
+              Text("PayTrail is locked.").font(.footnote)
+              Button("Try again") { unlock() }.buttonStyle(.borderedProminent)
+            } else {
+              ProgressView("Unlocking PayTrail…")
+            }
           }
         }
       }
     }
-    .onChange(of: enabled) { unlocked = enabled }
-    .onChange(of: phase) { _, next in
+    .onChange(of: enabled) {
+      resetAttempt()
+      // Changing this setting already required device authentication.
+      unlocked = enabled && away == nil
+    }
+    .onChange(of: phase, initial: true) { _, next in
       if next == .background {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        resetAttempt()
         away = Date()
         if delay == 0 { unlocked = false }
-      } else if next == .active, let start = away {
-        if Date().timeIntervalSince(start) >= Double(delay) { unlocked = false }
-        away = nil
+      } else if next == .active {
+        if let start = away {
+          if Date().timeIntervalSince(start) >= Double(delay) { unlocked = false }
+          away = nil
+        }
+        // Face ID itself can temporarily make the scene inactive.
+        if !failed { unlock() }
       }
     }
   }
@@ -69,6 +95,7 @@ struct PrivacySettings: View {
         }
       }))
       if enabled {
+        Text("Authentication starts automatically when you open a locked PayTrail.").font(.footnote)
         Picker("Lock after leaving", selection: $delay) {
           Text("Immediately").tag(0)
           Text("1 minute").tag(60)
