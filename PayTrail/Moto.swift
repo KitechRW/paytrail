@@ -288,7 +288,7 @@ struct QuickPayment: View {
         }
         if let suggested = choice?.suggestedRoute {
           Text("Check this template before calling. Its prefix matches " + paymentLabel(suggested) + ".")
-            .font(.footnote).foregroundStyle(.orange)
+            .font(.footnote).foregroundStyle(paymentAmber)
         }
         if choice == nil || editingTemplates || choice?.suggestedRoute != nil {
           NavigationLink(choice == nil ? "Set up " + paymentLabel(route) : "Manage templates") {
@@ -452,7 +452,7 @@ struct QuickPayment: View {
           error = ""
           review = message
         }
-        if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
+        if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(paymentAmber) }
       }.padding(16)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
 
@@ -461,7 +461,7 @@ struct QuickPayment: View {
         Divider()
         manualOutcome("Successful", icon: "checkmark.circle.fill", color: brandAccent)
         Divider()
-        manualOutcome("Failed", icon: "xmark.circle", color: .red)
+        manualOutcome("Failed", icon: "xmark.circle", color: paymentAmber)
         Divider()
         manualOutcome("Cancelled", icon: "minus.circle", color: .secondary)
       }.padding(.horizontal, 16).padding(.bottom, 4)
@@ -496,7 +496,7 @@ struct QuickPayment: View {
           shortcuts
           if let choice, Ledger.visibleRoutes(recipient).contains(choice.route) { form }
         }
-        if savedID == nil && !error.isEmpty { Text(error).foregroundStyle(.red) }
+        if savedID == nil && !error.isEmpty { Text(error).foregroundStyle(paymentAmber) }
       }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
     .id(savedID)
@@ -594,7 +594,7 @@ struct RideReview: View {
           }.padding(.vertical, 6)
         }
         if failed {
-          Text("The payment changed. Check Transactions before trying again.").foregroundStyle(.red)
+          Text("The payment changed. Check Transactions before trying again.").foregroundStyle(paymentAmber)
         }
       } header: {
         Text(message.unnumberedEKashReceipt ? "Possible matches" : (matches.count == 1 ? "Matching payment" : "Choose a matching payment"))
@@ -644,3 +644,9 @@ private struct BKPaymentControls: View {
     .onDisappear { pin = "" }
   }
 }
+
+private let paymentAmber = Color(uiColor: UIColor { traits in
+  traits.userInterfaceStyle == .dark
+    ? UIColor(red: 1, green: 0.79, blue: 0.32, alpha: 1)
+    : UIColor(red: 0.52, green: 0.34, blue: 0.02, alpha: 1)
+})
