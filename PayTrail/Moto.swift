@@ -6,18 +6,6 @@ struct QuickPayment: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
   @AppStorage("motoMethod") private var preferred = ""
-  @State private var stagedGroups = [Grouping]()
-  @State private var motoID: UUID?
-  private var paymentBook: Ledger {
-    var book = store.book
-    if let motoID, child == motoID {
-      for group in stagedGroups where !book.groups.contains(where: { $0.id == group.id }) {
-        book.groups.append(group)
-      }
-      book.motoCategoryID = motoID
-    }
-    return book
-  }
   @State private var purpose = ""
   @State private var category: UUID?
   @State private var child: UUID?
@@ -57,7 +45,7 @@ struct QuickPayment: View {
   private func start(_ ride: Entry, url: URL) {
     guard savedID == nil else { return }
     field = nil
-    guard let next = paymentBook.startingQuick(ride) else {
+    guard let next = store.book.startingQuick(ride) else {
       error = "Check your template and active categories."
       return
     }
@@ -98,22 +86,6 @@ struct QuickPayment: View {
     return entry
   }
 
-  private func applyMoto() {
-    guard let book = store.book.preparingMoto(),
-      let group = book.groups.first(where: { $0.id == book.motoCategoryID })
-    else {
-      error = "Restore the archived Transport or Moto category first."
-      return
-    }
-    stagedGroups = book.groups.filter { g in !store.book.groups.contains { $0.id == g.id } }
-    motoID = group.id
-    category = group.parent
-    child = group.id
-    purpose = "Moto ride"
-    error = ""
-    field = recipient.isEmpty ? .recipient : .fare
-  }
-
   private func applyPreset(_ action: Entry?) {
     error = ""
     let book = store.book
@@ -145,40 +117,37 @@ struct QuickPayment: View {
   @State private var editingDetails = false
 
   private func shortcutButton(_ action: Entry) -> some View {
-    let book = paymentBook
+    let book = store.book
     let active = currentAction?.shortcutKey == action.shortcutKey
-    let pinned = book.pins?.contains(action.shortcutKey ?? "") == true
     return Button {
       applyPreset(action)
       editingDetails = false
       field = recipient.isEmpty ? .recipient : (fare.isEmpty ? .fare : nil)
     } label: {
-      VStack(spacing: 3) {
-        Label(book.actionName(action), systemImage: pinned ? "pin.fill" : "clock")
-          .font(.subheadline.bold())
-        Text(action.paymentTitle).font(.caption)
-        if action.templateKey != nil { Text(book.templateName(action)).font(.caption2) }
-        if editingDetails { Text(book.name(action.child ?? action.category)).font(.caption) }
-      }
-      .frame(maxWidth: .infinity, minHeight: 52).padding(4)
+      Text(book.actionName(action))
+        .font(.subheadline.bold())
+        .frame(maxWidth: .infinity, minHeight: 46)
       .foregroundStyle(active ? Color.white : brandAccent)
       .background(active ? pine : brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
     }.buttonStyle(.plain)
   }
 
   private var shortcuts: some View {
-    let book = paymentBook
+    let book = store.book
     let visible = editingDetails ? book.favorites : book.quickTiles
     return VStack(spacing: 6) {
       LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-        if !visible.contains(where: { book.actionName($0).lowercased() == "pay moto" }) {
-          Button(action: applyMoto) {
-            Label("Pay Moto", systemImage: "road.lanes").font(.subheadline.bold())
-              .frame(maxWidth: .infinity, minHeight: 60)
-              .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-          }.buttonStyle(.plain).foregroundStyle(brandAccent)
+        ForEach(visible) { action in
+          VStack {
+            shortcutButton(action)
+            if editingDetails {
+              Text([action.paymentTitle, action.actionPurpose,
+                    action.templateKey == nil ? "" : book.templateName(action)]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
         }
-        ForEach(visible) { action in shortcutButton(action) }
         Button {
           field = nil
           editingDetails.toggle()
@@ -190,14 +159,14 @@ struct QuickPayment: View {
       if editingDetails {
         presetControls
       } else {
-        Text([purpose.clean, book.name(child ?? category)].filter { !$0.isEmpty }.joined(separator: " · "))
+        Text(book.name(child ?? category))
           .font(.caption).foregroundStyle(.secondary)
       }
     }.tint(brandAccent)
   }
 
   private var presetControls: some View {
-    let book = paymentBook
+    let book = store.book
     return VStack(alignment: .leading, spacing: 12) {
       LabeledContent("Purpose") {
         TextField("Purpose", text: $purpose).multilineTextAlignment(.trailing).focused(
@@ -370,7 +339,7 @@ struct QuickPayment: View {
   }
 
   @ViewBuilder private var form: some View {
-    let book = paymentBook
+    let book = store.book
     let ride = payment(book)
     let base = paymentMethod(for: method)
     VStack(alignment: .leading, spacing: 8) {
@@ -471,8 +440,8 @@ struct QuickPayment: View {
       }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if savedID == nil, let ride = payment(paymentBook), !ride.isBKQuick,
-         let code = ride.launchCode(paymentBook.pattern(for: ride)), let url = Ledger.phoneURL(code) {
+      if savedID == nil, let ride = payment(store.book), !ride.isBKQuick,
+         let code = ride.launchCode(store.book.pattern(for: ride)), let url = Ledger.phoneURL(code) {
         VStack(spacing: 4) {
           Text(ride.paymentTitle + " · " + ride.reference).font(.subheadline.bold())
           Button { start(ride, url: url) } label: {

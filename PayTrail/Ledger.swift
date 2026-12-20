@@ -724,9 +724,7 @@ extension Entry {
 
 extension Ledger {
   func actionName(_ entry: Entry) -> String {
-    let title =
-      entry.actionPurpose.isEmpty ? name(entry.child ?? entry.category) : entry.actionPurpose
-    return title.lowercased().hasPrefix("pay ") ? title : "Pay " + title
+    name(entry.child ?? entry.category)
   }
   func actionKey(_ entry: Entry) -> String? {
     guard let key = entry.shortcutKey, Ledger.verifiedTemplate(pattern(for: entry), route: entry.route),
@@ -1199,13 +1197,11 @@ struct RecipientMatch {
 }
 
 extension Ledger {
-  // Keep a single visible shortcut per purpose. All variants remain in Customize.
+  // Keep a single visible shortcut per category. All variants remain in Customize.
   var quickTiles: [Entry] {
     var seen = Set<String>()
     let unique = favorites.filter { seen.insert(actionName($0).lowercased()).inserted }
-    let first = Array(unique.prefix(2))
-    return first.contains { actionName($0).lowercased() == "pay moto" }
-      ? Array(unique.prefix(3)) : Array(unique.prefix(2))
+    return Array(unique.prefix(3))
   }
 }
 

@@ -239,13 +239,14 @@ secondShop.id = UUID()
 secondShop.reference = "000124"
 shortcuts.entries.append(secondShop)
 precondition(
-  shortcuts.favorites.count == 1 && shortcuts.actionName(shortcuts.favorites[0]) == "Pay Lunch")
+  shortcuts.favorites.count == 1 && shortcuts.actionName(shortcuts.favorites[0]) == "Other")
 secondShop.id = UUID()
 secondShop.purpose = "Dinner"
 shortcuts.entries.append(secondShop)
 precondition(shortcuts.favorites.count == 2 && shortcuts.favorites.first?.purpose == "Lunch")
+precondition(shortcuts.quickTiles.count == 1 && Ledger().quickTiles.isEmpty)
 precondition(secondShop.shortcutKey != repeatShop.shortcutKey)
-precondition(updated.actionName(updated.entries[0]) == "Pay Moto")
+precondition(updated.actionName(updated.entries[0]) == "Moto")
 shortcuts.pins = [secondShop.shortcutKey!]
 let savedShortcuts = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(shortcuts))
 precondition(savedShortcuts.valid && savedShortcuts.favorites.first?.purpose == "Dinner")
