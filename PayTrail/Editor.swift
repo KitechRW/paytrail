@@ -2,6 +2,7 @@ import PhotosUI
 import SwiftUI
 
 struct RecentRecipients: View {
+  @AppStorage("maskNumbers") private var mask = true
   @EnvironmentObject var store: Store
   let route: String
   let select: (Entry) -> Void
@@ -10,7 +11,7 @@ struct RecentRecipients: View {
     if !recent.isEmpty {
       Menu {
         ForEach(recent) { entry in
-          Button(entry.payee + " · " + entry.reference) { select(entry) }
+          Button(privateLabel(entry.payee, masked: mask) + " · " + privateLabel(entry.reference, masked: mask)) { select(entry) }
         }
       } label: {
         Label("Recent recipients", systemImage: "clock")
@@ -67,6 +68,11 @@ struct Editor: View {
   func save() {
     field = nil
     item.amount = Int(amount) ?? 0
+    if !item.isReturn { item.originalPayment = nil }
+    if item.direction == "Reversal" && item.originalPayment == nil {
+      problem = "Select the original payment to reverse."
+      return
+    }
     item.payee = item.payee.clean
     item.reference = item.reference.clean
     item.purpose = item.purpose.clean
@@ -76,7 +82,7 @@ struct Editor: View {
       problem = recipientHint(item.method)
       return
     }
-    if (!item.smsOnly || manualEKash) && methods.contains(item.method) && item.direction != "Income"
+    if (!item.smsOnly || manualEKash) && methods.contains(item.method) && !item.incoming
       && (item.importedMessage != true || item.method == "eKash") && !item.unnumberedEKashReceipt
     {
       if item.method == "eKash" && item.funding == nil {
@@ -113,6 +119,10 @@ struct Editor: View {
     }
     b.entries.removeAll { $0.id == item.id }
     b.entries.append(item)
+    guard b.validReturns() else {
+      problem = "Check the original payment, date, account and amount already refunded. A payment can only be reversed once."
+      return
+    }
     if store.save(b) {
       done(item)
     } else {
@@ -141,7 +151,7 @@ struct Editor: View {
           }
           if let suffix = item.counterpartySuffix {
             LabeledContent(
-              item.direction == "Income" ? "Sender account" : "Recipient account",
+              item.incoming ? "Sender account" : "Recipient account",
               value: "•••• " + suffix)
           }
           if item.balance?.dayOnly == true {
@@ -154,7 +164,7 @@ struct Editor: View {
           }
           if item.status == "Successful", let balance = item.balance {
             LabeledContent(balance.source.rawValue + " balance", value: balance.display)
-            Text("Choose Expense for purchases or Transfer for money moved between accounts.")
+            Text("For your own transfers, use Transfer on the debit and Transfer in on the credit. Only fees count toward spending.")
               .font(.footnote)
           }
           if let fee = item.fee {
@@ -193,7 +203,18 @@ struct Editor: View {
         } else {
           DatePicker("Date", selection: $item.date)
         }
-        if item.popupPayment == true || item.destinationInstitution != nil || (item.smsOnly && !manualEKash) {
+        if item.incoming && item.importedMessage != true && item.quick != true {
+          Picker("Received in", selection: Binding(
+            get: { item.institution ?? .momo },
+            set: { source in
+              item.method = source == .momo ? "MTN MoMo" : "Bank"
+              item.funding = source
+              item.templateKey = nil
+            }
+          )) {
+            ForEach(BalanceSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+          }
+        } else if item.popupPayment == true || item.destinationInstitution != nil || (item.smsOnly && !manualEKash) {
           LabeledContent("Method", value: item.paymentTitle)
         } else if methods.contains(item.method) {
           Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text(paymentLabel($0)).tag($0) } }
@@ -220,6 +241,20 @@ struct Editor: View {
           LabeledContent("Method", value: item.method)
         }
       }
+      if item.isReturn {
+        Section("Credit received") {
+          Picker("Original payment", selection: $item.originalPayment) {
+            Text(item.direction == "Refund" ? "Optional" : "Choose").tag(UUID?.none)
+            ForEach(store.book.trackedEntries.filter {
+              $0.direction == "Expense" && $0.status == "Successful" && $0.id != item.id
+            }.sorted { $0.date > $1.date }) { entry in
+              Text(entry.payee + " · " + money(entry.amount) + " · " + entry.date.formatted(date: .numeric, time: .omitted))
+                .tag(Optional(entry.id))
+            }
+          }
+          Text("Enter the amount actually returned, including any refunded fees. A reversal requires the original account.").font(.footnote)
+        }
+      }
       if original == nil && item.importedMessage != true {
         Section("MoMo, BK or Equity SMS") {
           SMSPaste()
@@ -237,14 +272,14 @@ struct Editor: View {
         )
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         VStack(alignment: .leading, spacing: 4) {
-          if (!item.smsOnly || manualEKash) && item.importedMessage != true && item.direction != "Income" {
+          if (!item.smsOnly || manualEKash) && item.importedMessage != true && !item.incoming {
             RecentRecipients(route: item.route) { entry in
               item.reference = entry.reference
               item.payee = entry.payee
               field = nil
             }
           }
-          Text(item.direction == "Income" ? "Sender" : "Recipient").font(.caption).foregroundStyle(
+          Text(item.incoming ? "Sender" : "Recipient").font(.caption).foregroundStyle(
             .secondary)
           TextField("Person or business", text: $item.payee)
             .accessibilityIdentifier("recipient").focused($field, equals: .recipient).submitLabel(
@@ -304,6 +339,7 @@ struct Editor: View {
               item.date = Date()
               item.receipt = nil
               item.confirmationID = nil
+              item.originalPayment = nil
               item.popupPayment = nil
               item.externalID = nil
               item.destinationInstitution = nil

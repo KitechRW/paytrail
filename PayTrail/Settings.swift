@@ -49,6 +49,45 @@ struct SettingsPage: View {
   @State var clearing = false
   @State var preview: Ledger?
 
+  @State private var password = ""
+  @State private var repeatPassword = ""
+  @State private var encrypted: ProtectedBackup?
+  @State private var busy = false
+
+  private func restore(_ data: Data) throws {
+    let next = try JSONDecoder().decode(Ledger.self, from: data)
+    guard next.valid else { throw CocoaError(.fileReadCorruptFile) }
+    preview = next
+  }
+
+  private func processBackup() {
+    let secret = password
+    let input = encrypted
+    busy = true
+    Task {
+      defer { busy = false; password = ""; repeatPassword = "" }
+      guard await authorize(input == nil ? "Protect your backup" : "Open this backup") else {
+        store.error = "Device authentication required."
+        return
+      }
+      do {
+        if let input {
+          let data = try await Task.detached { try input.open(secret) }.value
+          try restore(data)
+          encrypted = nil
+        } else {
+          let book = store.book
+          let data = try await Task.detached {
+            try ProtectedBackup.seal(JSONEncoder().encode(book), password: secret)
+          }.value
+          export("PayTrail-encrypted.json", data)
+        }
+      } catch {
+        store.error = input == nil ? "Could not create the backup." : "Check the password and backup file. Your records are unchanged."
+      }
+    }
+  }
+
   func export(_ name: String, _ data: Data) {
     filename = name
     file = LocalFile(data)
@@ -56,6 +95,7 @@ struct SettingsPage: View {
   }
   var body: some View {
     Form {
+      PrivacySettings()
       Section("Payment templates") {
         ForEach(Ledger.templateRoutes, id: \.self) { route in
           NavigationLink {
@@ -104,19 +144,24 @@ struct SettingsPage: View {
         ).font(.footnote)
       }
       Section("Backup and restore") {
-        Text(
-          "Records stay on this device. No account or analytics. Back up before removing or reinstalling the app. Exports are unencrypted and JSON includes receipt images."
-        )
-        Button("Save JSON backup") {
-          do { export("PayTrail.json", try JSONEncoder().encode(store.book)) } catch {
-            store.error = error.localizedDescription
-          }
+        Text("Encrypted backups include receipt images. Keep your password safe. PayTrail cannot recover it. Older JSON backups can still be imported.").font(.footnote)
+        SecureField("Backup password", text: $password)
+        if encrypted == nil {
+          SecureField("Repeat password", text: $repeatPassword)
+          Text("Use at least 12 characters.").font(.caption)
+          Button("Save encrypted backup") { processBackup() }
+            .disabled(password.count < 12 || password != repeatPassword)
+          Button("Import backup") { importing = true }
+        } else {
+          Button("Unlock backup") { processBackup() }.disabled(password.isEmpty)
+          Button("Cancel import") { encrypted = nil; password = "" }
         }
-        Button("Import JSON backup") { importing = true }
+        if busy { ProgressView() }
         Button("Clear all data", role: .destructive) { clearing = true }
-      }
+      }.disabled(busy)
     }.navigationTitle("Settings")
       .navigationBarTitleDisplayMode(.inline)
+      .onDisappear { password = ""; repeatPassword = ""; encrypted = nil }
       .fileExporter(
         isPresented: $exporting, document: file,
         contentType: .json,
@@ -130,9 +175,12 @@ struct SettingsPage: View {
           let url = try result.get()
           let scoped = url.startAccessingSecurityScopedResource()
           defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-          let next = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: url))
-          guard next.valid else { throw CocoaError(.fileReadCorruptFile) }
-          preview = next
+          let data = try Data(contentsOf: url)
+          password = ""
+          repeatPassword = ""
+          if let protected = try? JSONDecoder().decode(ProtectedBackup.self, from: data) {
+            encrypted = protected
+          } else { try restore(data) }
         } catch { store.error = error.localizedDescription }
       }
       .confirmationDialog(
@@ -141,8 +189,9 @@ struct SettingsPage: View {
         titleVisibility: .visible, presenting: preview
       ) { next in
         Button("Replace everything", role: .destructive) {
-          if store.save(next) {
-            store.resetID = UUID()
+          Task {
+            guard await authorize("Replace local records") else { store.error = "Device authentication required."; return }
+            if store.save(next) { store.resetID = UUID() }
           }
         }
       }
@@ -151,8 +200,9 @@ struct SettingsPage: View {
         titleVisibility: .visible
       ) {
         Button("Erase and reset", role: .destructive) {
-          if store.save(Ledger()) {
-            store.resetID = UUID()
+          Task {
+            guard await authorize("Erase all records") else { store.error = "Device authentication required."; return }
+            if store.save(Ledger()) { store.resetID = UUID() }
           }
         }
       }
@@ -267,7 +317,7 @@ struct TemplateForm: View {
         TextField("Name", text: $value.name)
         PaymentRoutePicker(route: $value.route)
         .onChange(of: value.route) { previous, current in
-          if current == bkEKash { value.pattern = bkShortcut }
+          if current == bkEKash { value.pattern = bkMenu }
           else if previous == bkEKash { value.pattern = "" }
           issue = ""
         }

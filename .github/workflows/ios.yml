@@ -27,6 +27,8 @@ jobs:
         with:
           persist-credentials: false
       - run: swiftc PayTrail/Ledger.swift Tests/main.swift -o /tmp/check && /tmp/check
+      - name: Verify password-protected backup round trip
+        run: swiftc PayTrail/ProtectedBackup.swift Tests/BackupCheck.swift -o /tmp/backup-check && /tmp/backup-check
       - name: Generate project with verified universal XcodeGen
         run: |
           curl --fail --location --retry 3 --output xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip

@@ -9,8 +9,14 @@ struct ReportButton: View {
   @State private var exporting = false
   var body: some View {
     Button {
-      report = LocalFile(Statement.generate(store.book, filters))
-      exporting = true
+      Task {
+        guard await authorize("Export an unencrypted PDF report") else {
+          store.error = "Device authentication required."
+          return
+        }
+        report = LocalFile(Statement.generate(store.book, filters))
+        exporting = true
+      }
     } label: {
       Label("Export PDF", systemImage: "doc.richtext")
     }
@@ -81,7 +87,7 @@ enum Statement {
       ).reduce(0, +)
       let total = rows.map(\.spending).reduce(0, +)
       for (x, label, value) in [
-        (36, "SUCCESSFUL EXPENSES", total), (305, "PENDING EXPENSES", pending),
+        (36, "NET SPENDING", rows.map(\.netSpending).reduce(0, +)), (305, "PENDING EXPENSES", pending),
       ] {
         line(label, CGFloat(x), y, 253, 10, true, gray)
         line(money(value), CGFloat(x), y + 17, 253, 17, true, ink)
@@ -89,9 +95,9 @@ enum Statement {
       y += 49
       line(
         "Includes " + money(rows.map(\.expenseFees).reduce(0, +))
-          + " in successful expense charges", 36, y, 520, 11, false, gray)
+          + " in fees. Returned " + money(rows.map(\.moneyBack).reduce(0, +)), 36, y, 520, 11, false, gray)
       y += 30
-      heading("Spending by category")
+      heading("Gross spending by category")
       let totals = Dictionary(grouping: rows.filter { $0.spending > 0 }, by: { $0.category })
         .mapValues { $0.map(\.spending).reduce(0, +) }
       if total == 0 {

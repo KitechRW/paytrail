@@ -54,7 +54,7 @@ import SwiftUI
 
 @main struct PayTrailApp: App {
   var body: some Scene {
-    WindowGroup { Root().tint(brandAccent) }.modelContainer(for: Snapshot.self)
+    WindowGroup { PrivacyGate().tint(brandAccent) }.modelContainer(for: Snapshot.self)
   }
 }
 
@@ -170,7 +170,7 @@ struct Root: View {
     }
     .environmentObject(store)
     .alert(
-      "Ledger unavailable",
+      "PayTrail",
       isPresented: Binding(get: { store.error != nil }, set: { _ in store.error = nil })
     ) {
       Button("OK") {}
@@ -260,12 +260,13 @@ struct Controls: View {
 }
 
 struct EntryRow: View {
+  @AppStorage("maskNumbers") private var mask = true
   @EnvironmentObject var store: Store
   let entry: Entry
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack {
-        Text(entry.payee)
+        Text(privateLabel(entry.payee, masked: mask))
         Spacer()
         Text(money(entry.direction == "Expense" ? entry.cost : entry.amount)).monospacedDigit()
       }.font(.headline)
@@ -281,6 +282,7 @@ struct EntryRow: View {
         Text(entry.date, style: .date)
         Spacer()
         Text(entry.direction + " · " + entry.status).bold()
+        Text(entry.importedMessage == true ? "SMS" : "Manual").foregroundStyle(.secondary)
       }.font(.caption)
     }.font(.subheadline).foregroundStyle(.primary).padding(.vertical, 5).contentShape(Rectangle())
   }
@@ -297,7 +299,7 @@ struct History: View {
     }
     List {
       Controls(f: $filters)
-      LabeledContent("Successful expenses", value: money(rows.map(\.spending).reduce(0, +))).bold()
+      LabeledContent("Net spending", value: money(rows.map(\.netSpending).reduce(0, +))).bold()
       if days.isEmpty { Text("No matching transactions") }
       ForEach(days.keys.sorted(by: >), id: \.self) { day in
         Section(day.formatted(date: .long, time: .omitted)) {
@@ -326,6 +328,7 @@ struct History: View {
 }
 
 struct Dashboard: View {
+  @AppStorage("hideBalances") private var hidden = false
   @EnvironmentObject var store: Store
   @Binding var filters: Filters
   @Binding var tab: Int
@@ -333,14 +336,18 @@ struct Dashboard: View {
   @State private var showingPayment = false
   var body: some View {
     let rows = filters.select(store.book.trackedEntries)
+    let returned = rows.map(\.moneyBack).reduce(0, +)
     let spent = rows.map(\.spending).reduce(0, +)
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
     List {
       Section {
         VStack(alignment: .leading, spacing: 12) {
-          Label("Successful expenses", systemImage: "arrow.up.right.circle").font(.subheadline)
-          Text(money(spent)).font(.largeTitle.bold()).minimumScaleFactor(0.5)
+          Label("Net spending", systemImage: "arrow.up.right.circle").font(.subheadline)
+          Text(money(spent - returned)).font(.largeTitle.bold()).minimumScaleFactor(0.5)
+          if returned > 0 {
+            Text("Returned  ·  " + money(returned)).font(.subheadline)
+          }
           Text("Includes " + money(rows.map(\.expenseFees).reduce(0, +)) + " in charges").font(
             .footnote)
           Divider().overlay(.white.opacity(0.35))
@@ -354,7 +361,13 @@ struct Dashboard: View {
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       } header: {
-        Text("Last reported balances")
+        HStack {
+          Text("Last reported balances")
+          Spacer()
+          Button { hidden.toggle() } label: {
+            Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 44, height: 44)
+          }.accessibilityLabel(hidden ? "Show balances" : "Hide balances")
+        }
       } footer: {
         Text(
           "Copy a MoMo, BK or Equity SMS to enable Paste SMS. Copy again to retry. Balances come from saved receipts and may be out of date."
@@ -371,7 +384,6 @@ struct Dashboard: View {
         Breakdown(rows: rows, total: spent) { group in
           filters.category = group.parent ?? group.id
           filters.child = group.parent == nil ? nil : group.id
-          filters.direction = "Expense"
           filters.status = "Successful"
           tab = 1
         }
@@ -386,7 +398,7 @@ struct Dashboard: View {
         }
       }
       Text(
-        "PayTrail-generated record · User entered. Spending includes successful expenses only. Pending expenses are separate."
+        "Charts show gross expenses and fees. Net spending subtracts successful refunds and reversals. Pending payments are separate."
       ).font(.footnote).foregroundStyle(.secondary)
     }
       .navigationTitle("Overview")
@@ -428,7 +440,7 @@ struct Breakdown: View {
     }.buttonStyle(.plain)
   }
   var body: some View {
-    Section("Top spending · \(rows.filter { $0.spending > 0 }.count) expenses") {
+    Section("Gross spending · \(rows.filter { $0.spending > 0 }.count) records") {
       ForEach(store.book.options().sorted { amount($0) > amount($1) }) { g in
         if amount(g) > 0 {
           line(g)
@@ -442,12 +454,13 @@ struct Breakdown: View {
 }
 
 struct AccountBalances: View {
+  @AppStorage("hideBalances") private var hidden = false
   let book: Ledger
   var body: some View {
     let labels = book.balanceLabels
     if let total = book.reportedTotal {
       LabeledContent("Reported total") {
-        Text(total.formatted(.number.precision(.fractionLength(0...2))) + " RWF")
+        Text(hidden ? "••••" : total.formatted(.number.precision(.fractionLength(0...2))) + " RWF")
           .font(.title3.bold()).monospacedDigit().foregroundStyle(Color.primary)
       }.font(.headline.bold())
     }
@@ -457,11 +470,16 @@ struct AccountBalances: View {
       VStack(alignment: .leading, spacing: 5) {
         LabeledContent(label) {
           if values.count == 1, let snapshot = values.first {
-            Text(snapshot.display).bold().monospacedDigit()
+            Text(hidden ? "••••" : snapshot.display).bold().monospacedDigit()
           } else {
             Text(
               conflict ? "Choose in Settings" : (values.isEmpty ? "No balance yet" : "Check times"))
           }
+        }
+        if let source = BalanceSource(rawValue: label), let estimate = book.estimate(source),
+           estimate != values.first?.exact, !hidden {
+          Text("Estimated from later records · " + estimate.formatted() + " RWF")
+            .font(.caption).foregroundStyle(brandAccent)
         }
         if let value = values.first {
           if values.count > 1 {

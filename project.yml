@@ -22,6 +22,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
+        NSFaceIDUsageDescription: "Unlock PayTrail and protect your financial records."
         NSPhotoLibraryUsageDescription: "Choose a receipt for your local ledger."
   PayTrailUITests:
     type: bundle.ui-testing

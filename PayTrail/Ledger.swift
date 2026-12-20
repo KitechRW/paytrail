@@ -3,7 +3,7 @@ import Foundation
 let methods = ["eKash", "MoMo Pay", "MTN MoMo"]
 let legacyMethods = ["MTN MoMo", "Airtel Money", "eKash", "MoMo Pay", "Bank", "Cash", "Other"]
 let statuses = ["Pending", "Successful", "Failed", "Cancelled", "Draft"]
-let directions = ["Expense", "Income", "Transfer"]
+let directions = ["Expense", "Income", "Transfer", "Transfer in", "Refund", "Reversal"]
 
 extension String {
   var clean: String { trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -93,6 +93,7 @@ struct Entry: Codable, Identifiable {
   var category: UUID?, child: UUID?
   var receipt: Data?
   var confirmationID: String?
+  var originalPayment: UUID?
   var popupPayment: Bool?
   var externalID: String?
   var destinationInstitution: String?
@@ -141,8 +142,8 @@ struct Entry: Codable, Identifiable {
   var confirmationDate: Date?
   var paidFees: Int { status == "Successful" ? fee ?? 0 : 0 }
   var cost: Int { amount + (fee ?? 0) }
-  var spending: Int { status == "Successful" && direction == "Expense" ? cost : 0 }
-  var expenseFees: Int { direction == "Expense" ? paidFees : 0 }
+  var spending: Int { status == "Successful" && direction == "Expense" ? cost : expenseFees }
+  var expenseFees: Int { direction == "Income" ? 0 : paidFees }
   var isBKQuick: Bool { route == bkEKash && institution == .bk && quick == true }
   static func validBKPin(_ pin: String) -> Bool {
     (4...6).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
@@ -265,7 +266,7 @@ struct Ledger: Codable {
       else { return false }
       total += e.cost
     }
-    return true
+    return validReturns()
   }
   mutating func replace(_ group: Grouping, with target: UUID?) {
     for i in entries.indices {
@@ -559,7 +560,7 @@ extension Entry {
         return true
       }
       return !reference.isEmpty && other.matchReference == matchReference && other.amount == amount
-        && other.direction == direction
+        && other.incoming == incoming
         && abs((other.confirmationDate ?? other.date).timeIntervalSince(confirmationDate ?? date))
           < 1
     }
@@ -592,7 +593,7 @@ extension Ledger {
   func recentRecipients(_ route: String) -> [Entry] {
     var seen = Set<String>()
     return Array(
-      entries.filter { $0.popupPayment != true && $0.route == route && $0.status == "Successful" && $0.direction != "Income" }
+      entries.filter { $0.popupPayment != true && $0.route == route && $0.status == "Successful" && !$0.incoming }
         .sorted { $0.date > $1.date }.filter {
           guard let number = recipientNumber($0.reference, method: $0.method) else { return false }
           return seen.insert(number).inserted
@@ -749,7 +750,7 @@ extension Ledger {
     return updated.valid ? updated : nil
   }
 
-  var bkPattern: String { templates[bkEKash] == bkMenu ? bkMenu : bkShortcut }
+  var bkPattern: String { templates[bkEKash] == bkShortcut ? bkShortcut : bkMenu }
 
   var quickChoices: [NamedTemplate] {
     choices + [NamedTemplate(name: bkEKash, route: bkEKash, pattern: bkPattern)]
@@ -1295,7 +1296,7 @@ extension Ledger {
     let pinned = pinnedCategories
     let active = Set(groups.filter { !$0.archived && $0.parent == nil }.map(\.id))
     var counts = [UUID: Int]()
-    for entry in trackedEntries where entry.status == "Successful" && entry.direction != "Income" {
+    for entry in trackedEntries where entry.status == "Successful" && !entry.incoming {
       if let id = entry.child ?? entry.category { counts[id, default: 0] += 1 }
     }
     return groups.filter { group in
@@ -1309,5 +1310,47 @@ extension Ledger {
 
   static func visibleRoutes(_ recipient: String) -> [String] {
     recipient.clean.isEmpty ? templateRoutes : RecipientMatch(recipient)?.routes ?? []
+  }
+}
+
+extension Entry {
+  var isReturn: Bool { direction == "Refund" || direction == "Reversal" }
+  var incoming: Bool { isReturn || direction == "Income" || direction == "Transfer in" }
+  var moneyBack: Int { isReturn && status == "Successful" ? amount : 0 }
+  var netSpending: Int { spending - moneyBack }
+}
+
+extension Ledger {
+  // Each incoming/outgoing leg belongs to the institution on its own receipt.
+  // Only apply entries strictly newer than the last unambiguous balance.
+  func estimate(_ source: BalanceSource) -> Decimal? {
+    guard let anchor = latestBalance(source), anchor.dayOnly != true else { return nil }
+    var result = anchor.exact
+    for row in trackedEntries where row.institution == source && row.status == "Successful" {
+      guard row.balance == nil, (row.confirmationDate ?? row.date) > anchor.date else { continue }
+      result += row.incoming ? Decimal(row.amount) - Decimal(row.paidFees) : -Decimal(row.cost)
+    }
+    return result
+  }
+
+  func validReturns() -> Bool {
+    var credited = [UUID: Int]()
+    var reversed = Set<UUID>()
+    for row in entries where row.isReturn {
+      guard let id = row.originalPayment else {
+        if row.direction == "Reversal" { return false }
+        continue
+      }
+      guard let original = entries.first(where: { $0.id == id }),
+        original.status == "Successful", original.direction == "Expense",
+        original.date <= row.date else { return false }
+      if row.status != "Successful" { continue }
+      if row.direction == "Reversal" {
+        guard row.institution == original.institution, reversed.insert(id).inserted else { return false }
+      }
+      guard row.amount <= original.cost - credited[id, default: 0] else { return false }
+      credited[id, default: 0] += row.amount
+    }
+    return true
   }
 }

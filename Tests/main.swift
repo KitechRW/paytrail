@@ -417,7 +417,7 @@ precondition(Ledger.phoneURL("*334*1234*2*4*0700000000*1*900#") == nil)
 bkBook = bkBook.startingQuick(bkPending)!
 bkBook = bkBook.linkingRide(bkPending.id, to: bankEntry)!
 precondition(bkBook.entries.count == 1 && bkBook.entries[0].fee == 20)
-precondition(bkBook.latestBalance(.bk)?.amount == 2500 && bkBook.entries[0].spending == 0)
+precondition(bkBook.latestBalance(.bk)?.amount == 2500 && bkBook.entries[0].spending == 20)
 bkBook.toggleAction(bkBook.entries[0])
 precondition(bkBook.savedActions?.first?.entry.route == bkKey)
 print("BK eKash menu and reconciliation checks passed")
@@ -648,3 +648,33 @@ precondition(Ledger.visibleRoutes("001234") == ["MoMo Pay", momoKey, bkKey])
 precondition(Ledger.visibleRoutes(sampleAccount) == [momoKey, bkKey])
 precondition(Ledger.visibleRoutes("12").isEmpty)
 print("Category pin migration and method visibility passed")
+
+precondition(Ledger().bkPattern == bkMenu)
+var accounting = bkBook
+var originalExpense = accounting.entries[0]
+originalExpense.direction = "Expense"
+accounting.entries = [originalExpense]
+var credit = Entry(amount: 400, date: originalExpense.date.addingTimeInterval(7200),
+  method: "Bank", status: "Successful", direction: "Refund", payee: "Shop",
+  purpose: "Returned goods", category: originalExpense.category)
+credit.originalPayment = originalExpense.id
+accounting.entries.append(credit)
+precondition(accounting.valid && accounting.estimate(.bk) == 2900)
+precondition(accounting.entries.map(\.netSpending).reduce(0,+) == 520)
+credit.status = "Pending"
+precondition(credit.netSpending == 0)
+credit.status = "Successful"
+credit.balance = StatementBalance(source: .bk, amount: 2900, date: credit.date)
+credit.importedMessage = true
+accounting.entries[1] = credit
+precondition(accounting.estimate(.bk) == 2900 && accounting.latestBalance(.bk)?.amount == 2900)
+credit.id = UUID()
+credit.direction = "Reversal"
+credit.amount = 521
+accounting.entries.append(credit)
+precondition(!accounting.valid)
+accounting.entries[2].amount = 520
+precondition(accounting.valid && accounting.entries.map(\.netSpending).reduce(0,+) == 0)
+accounting.entries[2].direction = "Transfer in"
+precondition(accounting.entries[2].netSpending == 0)
+print("Refund, reversal, transfer fee and reported balance checks passed")

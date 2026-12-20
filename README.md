@@ -6,9 +6,19 @@ Development happens on [develop](https://github.com/KitechRW/paytrail/tree/devel
 
 ## Use the ledger
 
-PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Only Successful expenses contribute to spending. Tap a category to inspect the supporting entries.
+PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Net spending includes successful expenses and transfer fees, less refunds and reversals. Tap a category to inspect the supporting entries.
 
 No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. Use Export PDF in Overview or Transactions to save the filtered report. Reports abbreviate long labels and omit receipts, references and notes. JSON is reserved for backup and restore in Settings. Choose On My iPhone for offline access.
+
+### Privacy and accounting
+
+Settings → Security and privacy lets you require Face ID, Touch ID or the device passcode when opening PayTrail. The optional lock delay starts on backgrounding. PayTrail covers its main view while inactive. Account and phone numbers are masked in lists by default. Review the full destination before calling.
+
+New JSON backups use AES-GCM with a random salt and a key derived using PBKDF2-HMAC-SHA256 (600,000 iterations). Use a unique password of at least 12 characters and store it separately. Forgotten backup passwords cannot be recovered. Legacy plaintext JSON imports remain available. Device authentication is required to export, replace data or erase the ledger. Exported PDFs are unencrypted.
+
+Record both legs of an own-account transfer using Transfer on the sending account and Transfer in on the receiving account. Only their fees count toward spending. Incoming transfers are excluded from ordinary income. The app never assumes that a transfer destination belongs to you. For money returned, choose Refund or Reversal on the incoming receipt or enter the credit manually. A reversal requires a matching successful expense at the same institution. Use the amount actually returned. Linked returns cannot exceed the original cost. Gross charts show spending before credits. Net totals apply credits on the day received.
+
+Estimates apply later successful entries without reported balances to the latest timestamped receipt for each institution. Incomplete records can make estimates inaccurate. Date-only anchors and conflicting balances do not produce estimates. SMS labels identify data entered from a message and do not establish authenticity.
 
 ### USSD
 
@@ -34,7 +44,7 @@ Optional Drive delivery runs on trusted develop/main builds only. Set PAYTRAIL_F
 
 ## Physical-device checklist
 
-Test offline creation, inline categories, relaunch, receipt selection, duplicate, archive and reassignment. Confirm that only successful expenses affect totals. Check large text, VoiceOver, reduced motion, the single iOS Call prompt and cancellation of Phone handoff. Export and restore a disposable ledger and confirm invalid backups leave existing records intact.
+Test offline creation, inline categories, relaunch, receipt selection, duplicate, archive and reassignment. Check that only successful entries affect net spending. Check large text, VoiceOver, reduced motion, the single iOS Call prompt and cancellation of Phone handoff. Export and restore a disposable ledger and confirm invalid backups leave existing records intact.
 
 ## MoMo, BK and Equity balances
 
@@ -42,7 +52,7 @@ PayTrail tracks one account per institution. Only import receipts for that accou
 
 Equity supports outgoing RWF transfers with service and SMS charges, incoming named deposits and incoming eKash alerts. Check the institution for eKash because the message may omit it. Transaction amounts and fees use whole RWF. Balances preserve hundredths. Date-only receipts use the Kigali calendar day. If same-day balances conflict, enter the known time from Messages. A receipt without a balance does not replace an earlier balance. Account filters apply to charts, transactions and PDF reports.
 
- Paste a single SMS, review the direction and category, select Successful and save. The source and timestamp come from the receipt. Import order and spending filters do not change which balance wins. Removing a receipt or changing its status rolls back to the next eligible snapshot. No live account connection is used. Balances are included in unencrypted JSON backups. Older entries without snapshots cannot supply a balance.
+ Paste a single SMS, review the direction and category, select Successful and save. The source and timestamp come from the receipt. Import order and spending filters do not change which balance wins. Removing a receipt or changing its status rolls back to the next eligible snapshot. No live account connection is used. Balances are included in encrypted backups. Older entries without snapshots cannot supply a balance.
 
 Supported English formats include MoMo transfers, merchant payments, incoming deposits and remittances, Y’ello partner transactions, and completed BK mobile and USSD transfers including eKash. Unprefixed partner messages without a merchant code and BK transfers default to Transfer. Check the direction before saving, particularly for payments to a business. Each side of a wallet top-up has its own receipt and balance. Transfer charges stay on the entry and are excluded from expense-only totals.
 
