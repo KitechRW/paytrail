@@ -52,6 +52,10 @@ func paymentRoute(_ method: String, _ source: BalanceSource?) -> String {
   return method
 }
 
+func paymentMethod(for route: String) -> String {
+  route == bkEKash || route == paymentRoute("eKash", .momo) ? "eKash" : route
+}
+
 func recipientNumber(_ raw: String, method: String) -> String? {
   let text = raw.clean
   guard text.range(of: #"^\+?[0-9]+(?:[ -][0-9]+)*$"#, options: .regularExpression) != nil else {
@@ -540,7 +544,7 @@ extension Ledger {
   func motoRide(fare: String, recipient: String, method: String, templateKey: String? = nil)
     -> Entry?
   {
-    let base = method.hasPrefix("eKash · ") ? "eKash" : method
+    let base = paymentMethod(for: method)
     guard choices.contains(where: { $0.route == method && $0.key == (templateKey ?? method) }),
       let amount = Int(fare), amount > 0,
       fare.allSatisfy({ $0.isNumber }), let number = recipientNumber(recipient, method: base)
@@ -706,6 +710,10 @@ extension Ledger {
   var quickChoices: [NamedTemplate] {
     choices + [NamedTemplate(name: bkEKash, route: bkEKash, pattern: bkPattern)]
       + (extraTemplates ?? []).filter { $0.route == bkEKash }
+  }
+
+  func templatesForPayment(_ route: String) -> [NamedTemplate] {
+    quickChoices.filter { $0.route == route }
   }
 
   func bkTransfer(amount: String, recipient: String) -> Entry? {

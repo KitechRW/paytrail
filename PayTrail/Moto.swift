@@ -28,6 +28,7 @@ struct QuickPayment: View {
     let options = store.book.quickChoices
     let key = selected.isEmpty ? (seed?.templateKey ?? seed?.route ?? preferred) : selected
     return options.first { $0.key == key }
+      ?? options.first { $0.route == key }
       ?? (seed == nil && selected.isEmpty ? options.first : nil)
   }
   @State private var fare = ""
@@ -139,7 +140,7 @@ struct QuickPayment: View {
 
   private var currentAction: Entry? {
     guard let choice, let category, !purpose.clean.isEmpty else { return nil }
-    let method = choice.route.hasPrefix("eKash · ") ? "eKash" : choice.route
+    let method = paymentMethod(for: choice.route)
     var e = Entry(
       method: method, status: "Successful", purpose: purpose.clean, category: category, child: child
     )
@@ -228,26 +229,51 @@ struct QuickPayment: View {
       Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
   }
 
+  private var paymentOptions: some View {
+    let route = choice?.route ?? (paymentRoutes.contains(selected) ? selected : bkEKash)
+    let options = store.book.templatesForPayment(route)
+    return VStack(spacing: 10) {
+      PaymentRoutePicker(route: Binding(
+        get: { route },
+        set: { next in
+          guard next != route else { return }
+          if paymentMethod(for: next) != paymentMethod(for: route) { recipient = "" }
+          selected = next
+          error = ""
+          field = nil
+        }))
+      if let choice {
+        LabeledContent("Template") {
+          Picker("Template", selection: Binding(
+              get: { choice.key },
+              set: { selected = $0; field = nil; error = "" }
+          )) {
+            ForEach(options, id: \.key) { option in
+              Text(option.key == route ? (route == bkEKash
+                ? (option.pattern == bkMenu ? "BK menu" : "BK shortcut") : "Default") : option.name)
+                .tag(option.key)
+            }
+          }.labelsHidden()
+        }
+      } else {
+        Text("Save a verified template for \(route) to use this method.").font(.footnote)
+      }
+      NavigationLink(choice == nil ? "Set up template" : "Manage templates") {
+        SettingsPage(route: route)
+      }.font(.footnote)
+    }
+    .pickerStyle(.menu)
+    .tint(scheme == .dark ? Color.mint : pine)
+    .padding(14)
+    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+  }
+
   @ViewBuilder private var form: some View {
     let book = store.book
     let ride = payment(book)
-    let base = method.hasPrefix("eKash · ") ? "eKash" : method
+    let base = paymentMethod(for: method)
     let accent = scheme == .dark ? Color.mint : pine
     VStack(alignment: .leading, spacing: 14) {
-      Picker(
-        "Payment template",
-        selection: Binding(
-          get: { choice?.key ?? "" },
-          set: {
-            selected = $0
-            recipient = ""
-            field = .recipient
-          })
-      ) {
-        ForEach(book.quickChoices, id: \.key) { option in
-          Text(option.pickerTitle).tag(option.key)
-        }
-      }.pickerStyle(.menu).tint(accent)
       presetControls
       if method == bkEKash && choice?.pattern == bkShortcut {
         Text("Check the eKash ID and amount carefully. Calling the shortcut may complete the transfer immediately.")
@@ -281,9 +307,9 @@ struct QuickPayment: View {
           recipient = entry.reference
           field = nil
         }
-        Text(method == bkEKash ? "eKash ID · " + recipientHint(base) : recipientHint(base)).font(.caption).foregroundStyle(
+        Text(base == "eKash" ? "eKash ID · " + recipientHint(base) : recipientHint(base)).font(.caption).foregroundStyle(
           .secondary)
-        TextField(base == "MoMo Pay" ? "Enter code" : "Enter number", text: $recipient)
+        TextField(base == "MoMo Pay" ? "Enter code" : base == "eKash" ? "Phone or account number" : "Enter number", text: $recipient)
           .keyboardType(.numberPad).focused($field, equals: .recipient)
           .font(.title3.monospacedDigit()).frame(minHeight: 44)
       }.padding(16).background(
@@ -380,15 +406,9 @@ struct QuickPayment: View {
           } else {
             Text("This payment was removed.")
           }
-        } else if method.isEmpty {
-          ContentUnavailableView(
-            "Set up payments", systemImage: "phone",
-            description: Text(
-              "Choose a payment method and provider in Settings."
-            ))
-          NavigationLink("Open Settings") { SettingsPage() }.buttonStyle(.bordered)
         } else {
-          form
+          paymentOptions
+          if choice != nil { form }
         }
         if !error.isEmpty { Text(error).foregroundStyle(.red) }
       }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -409,9 +429,6 @@ struct QuickPayment: View {
       guard !loaded else { return }
       loaded = true
       applyPreset(seed)
-      if !method.isEmpty && method != bkEKash {
-        field = .recipient
-      }
     }
   }
 }

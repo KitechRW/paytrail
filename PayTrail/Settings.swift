@@ -13,11 +13,36 @@ struct LocalFile: FileDocument {
   }
 }
 
+struct PaymentRoutePicker: View {
+  @Binding var route: String
+
+  var body: some View {
+    let method = paymentMethod(for: route)
+    LabeledContent("Payment method") {
+      Picker("Payment method", selection: Binding(
+          get: { method },
+          set: { if $0 != method { route = paymentRoute($0, .momo) } }
+      )) {
+        ForEach(methods, id: \.self) { name in
+          Text(name == "MTN MoMo" ? "MTN MoMo Transfer" : name).tag(name)
+        }
+      }
+      .labelsHidden()
+    }
+    if method == "eKash" {
+      LabeledContent("Pay from") {
+          Picker("Pay from", selection: $route) {
+          Text("MTN MoMo").tag(paymentRoute("eKash", .momo))
+        Text("Bank of Kigali").tag(bkEKash)
+        }.labelsHidden()
+      }
+    }
+  }
+}
+
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
-  @State var method = "MTN MoMo"
-  @State private var funding = BalanceSource.momo
-  private var route: String { paymentRoute(method, funding) }
+  @State var route = "MTN MoMo"
   @State var pattern = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
@@ -36,13 +61,7 @@ struct SettingsPage: View {
   var body: some View {
     Form {
       Section("USSD templates") {
-        Picker("Method", selection: $method) { ForEach(methods, id: \.self) { Text($0) } }
-        if method == "eKash" {
-          Picker("Pay from", selection: $funding) {
-            Text("MTN MoMo").tag(BalanceSource.momo)
-            Text("Bank of Kigali").tag(BalanceSource.bk)
-          }
-        }
+        PaymentRoutePicker(route: $route)
         if route == bkEKash {
           BKTemplatePicker(pattern: $pattern)
         } else {
@@ -77,7 +96,7 @@ struct SettingsPage: View {
           }
         }
         NavigationLink {
-          TemplateForm(value: NamedTemplate())
+          TemplateForm(value: NamedTemplate(route: route, pattern: route == bkEKash ? store.book.bkPattern : ""))
         } label: {
           Label("Add template", systemImage: "plus.circle")
         }
@@ -196,9 +215,7 @@ struct TemplateForm: View {
     Form {
       Section("Payment template") {
         TextField("Name", text: $value.name)
-        Picker("Method", selection: $value.route) {
-          ForEach(paymentRoutes + [bkEKash], id: \.self) { Text($0) }
-        }
+        PaymentRoutePicker(route: $value.route)
         .onChange(of: value.route) { previous, current in
           if current == bkEKash { value.pattern = bkShortcut }
           else if previous == bkEKash { value.pattern = "" }

@@ -494,3 +494,28 @@ let dialBank = paymentToBank.launchCode(correctedBook.pattern(for: paymentToBank
 precondition(dialBank == "*182*9*100000000001*1000#" && Ledger.phoneURL(dialBank) != nil)
 precondition(correctedBook.startingQuick(paymentToBank)?.entries.first?.funding == .momo)
 print("Custom eKash account and USSD preview checks passed")
+
+var networks = providers
+networks.extraTemplates = [namedBK, correctedTemplate]
+precondition(networks.templatesForPayment(momoKey).map(\.key) == [momoKey, customBank.key])
+precondition(networks.templatesForPayment(bkKey).map(\.key) == [bkKey, namedBK.key])
+precondition(networks.templatesForPayment("MTN MoMo").isEmpty)
+for source in [BalanceSource.bk, .momo] {
+  let route = paymentRoute("eKash", source)
+  precondition(paymentMethod(for: route) == "eKash")
+  for number in ["0700000000", "+250700000000", sampleAccount, "000000000000001"] {
+    var transfer = (source == .bk ? networks.bkTransfer(amount: "1000", recipient: number)
+      : networks.motoRide(fare: "1000", recipient: number, method: route))!
+    transfer.quick = true
+    transfer.category = networks.groups.first!.id
+    transfer.purpose = "Refund"
+    transfer.status = "Successful"
+    precondition(transfer.reference == recipientNumber(number, method: "eKash"))
+    precondition(transfer.funding == source && transfer.route == route)
+    var pinsBook = networks
+    pinsBook.toggleAction(transfer)
+    let decoded = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(pinsBook))
+    precondition(decoded.favorites.first?.route == route)
+  }
+}
+print("eKash funding, template filtering and pin restore checks passed")
