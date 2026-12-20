@@ -245,8 +245,7 @@ struct QuickPayment: View {
           })
       ) {
         ForEach(book.quickChoices, id: \.key) { option in
-          Text(option.key == option.route ? option.name : option.name + " · " + option.route).tag(
-            option.key)
+          Text(option.pickerTitle).tag(option.key)
         }
       }.pickerStyle(.menu).tint(accent)
       presetControls
@@ -289,7 +288,20 @@ struct QuickPayment: View {
           .font(.title3.monospacedDigit()).frame(minHeight: 44)
       }.padding(16).background(
         Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-      if let ride, let code = ride.launchCode(book.pattern(for: ride)),
+      if let option = choice, option.canCorrectToEKash(recipient) {
+        VStack(alignment: .leading, spacing: 10) {
+          Text("This template is set to phone transfers. Check that its code sends MTN MoMo to a bank account via eKash.")
+            .font(.footnote)
+          Text(verbatim: option.pattern).font(.footnote.monospaced())
+          Button("Change template to eKash · MTN MoMo") {
+            field = nil
+            guard let updated = store.book.correctingEKashTemplate(option.id),
+              store.save(updated) else { return }
+            selected = option.key
+            error = ""
+          }.buttonStyle(.bordered)
+        }
+      } else if let ride, let code = ride.launchCode(book.pattern(for: ride)),
         let url = Ledger.phoneURL(code)
       {
         if ride.isBKQuick {

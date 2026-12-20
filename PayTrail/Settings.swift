@@ -198,14 +198,19 @@ struct TemplateForm: View {
         TextField("Name", text: $value.name)
         Picker("Method", selection: $value.route) {
           ForEach(paymentRoutes + [bkEKash], id: \.self) { Text($0) }
-        }.disabled(existing)
-        .onChange(of: value.route) {
-          value.pattern = value.route == bkEKash ? bkShortcut : ""
+        }
+        .onChange(of: value.route) { previous, current in
+          if current == bkEKash { value.pattern = bkShortcut }
+          else if previous == bkEKash { value.pattern = "" }
           issue = ""
         }
         if value.route == bkEKash {
           BKTemplatePicker(pattern: $value.pattern)
         } else {
+          if value.route == "MTN MoMo" {
+            Text("Phone numbers only. For a bank account, choose eKash · MTN MoMo.")
+              .font(.footnote)
+          }
           TextField("Verified *182* code", text: $value.pattern, axis: .vertical)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
           Text(

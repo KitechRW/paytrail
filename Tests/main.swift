@@ -474,3 +474,23 @@ presetBook = presetBook.startingQuick(bkFare)!
 precondition(presetBook.entries.first?.direction == "Expense")
 precondition(presetBook.linkingRide(bkFare.id, to: bankEntry)?.entries.first?.spending == 920)
 print("Provider templates, backup and Moto preset checks passed")
+
+// A custom name must not mask the phone-only method in Quick Pay.
+var customBook = Ledger()
+let customBank = NamedTemplate(name: "eKash", route: "MTN MoMo", pattern: "*182*9*{recipient}*{amount}#")
+customBook.extraTemplates = [customBank]
+let sampleAccount = "100000000001"
+precondition(customBank.pickerTitle != momoKey && customBank.canCorrectToEKash(sampleAccount))
+precondition(!customBank.canCorrectToEKash("0700000000"))
+precondition(!customBank.canCorrectToEKash("1234*10#"))
+precondition(customBook.motoRide(fare: "1000", recipient: sampleAccount, method: customBank.route, templateKey: customBank.key) == nil)
+let correctedBook = customBook.correctingEKashTemplate(customBank.id)!
+let correctedTemplate = correctedBook.quickChoices.first { $0.key == customBank.key }!
+precondition(correctedTemplate.route == momoKey && correctedTemplate.pattern == customBank.pattern)
+var paymentToBank = correctedBook.motoRide(fare: "1000", recipient: sampleAccount, method: correctedTemplate.route, templateKey: correctedTemplate.key)!
+paymentToBank.quick = true
+paymentToBank.category = correctedBook.groups.first!.id
+let dialBank = paymentToBank.launchCode(correctedBook.pattern(for: paymentToBank))!
+precondition(dialBank == "*182*9*100000000001*1000#" && Ledger.phoneURL(dialBank) != nil)
+precondition(correctedBook.startingQuick(paymentToBank)?.entries.first?.funding == .momo)
+print("Custom eKash account and USSD preview checks passed")

@@ -693,6 +693,14 @@ extension Ledger {
     else { return nil }
     return key
   }
+  func correctingEKashTemplate(_ id: UUID) -> Ledger? {
+    guard let index = extraTemplates?.firstIndex(where: { $0.id == id && $0.route == "MTN MoMo" })
+    else { return nil }
+    var updated = self
+    updated.extraTemplates?[index].route = paymentRoute("eKash", .momo)
+    return updated.valid ? updated : nil
+  }
+
   var bkPattern: String { templates[bkEKash] == bkMenu ? bkMenu : bkShortcut }
 
   var quickChoices: [NamedTemplate] {
@@ -788,6 +796,18 @@ extension Ledger {
 }
 
 extension NamedTemplate {
+  var pickerTitle: String {
+    guard key != route else { return route }
+    let method = route == "MTN MoMo" ? "MTN phone transfer" : route
+    return name + " — " + method
+  }
+
+  func canCorrectToEKash(_ recipient: String) -> Bool {
+    route == "MTN MoMo" && key != route &&
+      recipientNumber(recipient, method: route) == nil &&
+      recipientNumber(recipient, method: "eKash") != nil
+  }
+
   var key: String { name == route ? route : id.uuidString }
 }
 
