@@ -180,7 +180,7 @@ struct Root: View {
   }
 }
 
-private struct PayTrailHeader: View {
+struct PayTrailHeader: View {
   var body: some View {
     HStack(spacing: 7) {
       Image("HeaderLogo").renderingMode(.original).resizable()
