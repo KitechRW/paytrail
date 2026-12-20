@@ -24,11 +24,7 @@ struct QuickPayment: View {
   @State private var selected = ""
   @State private var loaded = false
   private var choice: NamedTemplate? {
-    let options = store.book.quickChoices
-    let key = selected.isEmpty ? preferred : selected
-    return options.first { $0.key == key }
-      ?? options.first { $0.route == key }
-      ?? (selected.isEmpty ? options.first : nil)
+    store.book.quickChoice(selected: selected, preferred: preferred)
   }
   @State private var fare = ""
   @State private var recipient = ""
@@ -67,7 +63,7 @@ struct QuickPayment: View {
     }
     guard store.save(next) else { return }
     savedID = ride.id
-    preferred = ride.templateKey ?? ride.route
+    preferred = ride.route
     UIApplication.shared.open(url, options: [:]) { opened in
       if !opened { error = "Phone didn’t open. The payment is pending in Transactions." }
     }
@@ -127,7 +123,7 @@ struct QuickPayment: View {
     child = action?.child
     purpose = action?.actionPurpose ?? ""
     if purpose.isEmpty { purpose = book.name(child ?? category) }
-    if let action { selected = action.templateKey ?? action.route }
+    if let action { selected = "exact:" + (action.templateKey ?? action.route) }
   }
 
   private var currentAction: Entry? {
@@ -291,7 +287,7 @@ struct QuickPayment: View {
     let title = route == bkEKash ? "eKash · BK" :
       (route == paymentRoute("eKash", .momo) ? "eKash · MoMo" : paymentLabel(route))
     return Button {
-      if !active { selected = route }
+      selected = route
       error = ""
       field = recipient.isEmpty ? .recipient : (fare.isEmpty ? .fare : nil)
     } label: {
@@ -316,26 +312,30 @@ struct QuickPayment: View {
         methodButton(paymentRoute("eKash", .momo))
         methodButton(bkEKash)
       }
-      if options.count == 1, let choice, choice.key != route {
-        Text(choice.name).font(.caption).foregroundStyle(.secondary)
+      if let choice, choice.key != route || route == bkEKash {
+        Text(choice.title).font(.caption).foregroundStyle(.secondary)
       }
-      if options.count > 1 {
+      if editingDetails && options.count > 1 {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))]) {
           ForEach(options, id: \.key) { option in
             Button {
-              selected = option.key
+              selected = "exact:" + option.key
               error = ""
             } label: {
-              Label(option.key == route ? "Default" : option.name,
+              Label(option.title,
                     systemImage: choice?.key == option.key ? "checkmark.circle.fill" : "circle")
                 .font(.subheadline).frame(minHeight: 44)
             }
           }
         }
       }
-      if choice == nil || editingDetails {
+      if let suggested = choice?.suggestedRoute {
+        Text("Check this template before calling. Its prefix matches " + paymentLabel(suggested) + ".")
+          .font(.footnote).foregroundStyle(.orange)
+      }
+      if choice == nil || editingDetails || choice?.suggestedRoute != nil {
         NavigationLink(choice == nil ? "Set up " + paymentLabel(route) : "Manage templates") {
-          SettingsPage(route: route)
+          PaymentTemplates(route: route)
         }.frame(minHeight: 44)
       }
     }.tint(brandAccent)
@@ -383,7 +383,7 @@ struct QuickPayment: View {
             field = nil
             guard let updated = store.book.correctingEKashTemplate(option.id),
               store.save(updated) else { return }
-            selected = option.key
+            selected = "exact:" + option.key
             error = ""
           }.buttonStyle(.bordered)
         }

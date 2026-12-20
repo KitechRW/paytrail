@@ -184,6 +184,7 @@ struct Ledger: Codable {
   var entries = [Entry]()
   var templates = [String: String]()
   var extraTemplates: [NamedTemplate]?
+  var defaultTemplateKeys: [String: String]?
   var pins: Set<String>?
   var savedActions: [PaymentPreset]?
   var trackedSuffixes: [String: String]?
@@ -743,7 +744,9 @@ extension Ledger {
     guard let index = extraTemplates?.firstIndex(where: { $0.id == id && $0.route == "MTN MoMo" })
     else { return nil }
     var updated = self
-    updated.extraTemplates?[index].route = paymentRoute("eKash", .momo)
+    guard var option = extraTemplates?[index] else { return nil }
+    option.route = paymentRoute("eKash", .momo)
+    updated.updateTemplate(option)
     return updated.valid ? updated : nil
   }
 
@@ -1203,5 +1206,73 @@ extension Ledger {
     let first = Array(unique.prefix(2))
     return first.contains { actionName($0).lowercased() == "pay moto" }
       ? Array(unique.prefix(3)) : Array(unique.prefix(2))
+  }
+}
+
+extension Ledger {
+  static let templateRoutes = ["MoMo Pay", "MTN MoMo", paymentRoute("eKash", .momo), bkEKash]
+
+  static func prefix(for route: String) -> String {
+    switch route {
+    case "MoMo Pay": return "*182*8*1"
+    case "MTN MoMo": return "*182*1*1"
+    case bkEKash: return "*334"
+    default: return "*182*1*2"
+    }
+  }
+
+  func defaultTemplate(_ route: String) -> NamedTemplate? {
+    let options = templatesForPayment(route)
+    return options.first { $0.key == defaultTemplateKeys?[route] } ?? options.first
+  }
+
+  mutating func prefer(_ option: NamedTemplate) {
+    guard templatesForPayment(option.route).contains(where: { $0.key == option.key }) else { return }
+    var keys = defaultTemplateKeys ?? [:]
+    keys[option.route] = option.key
+    defaultTemplateKeys = keys
+  }
+
+  func quickChoice(selected: String, preferred: String) -> NamedTemplate? {
+    let options = quickChoices
+    if selected.isEmpty {
+      let lastRoute = options.first { $0.key == preferred }?.route ?? preferred
+      return defaultTemplate(lastRoute) ?? options.first.flatMap { defaultTemplate($0.route) }
+    }
+    if Self.templateRoutes.contains(selected) { return defaultTemplate(selected) }
+    return options.first { "exact:" + $0.key == selected || $0.key == selected }
+  }
+}
+
+extension NamedTemplate {
+  var title: String {
+    if key != route { return name }
+    if route == bkEKash { return pattern == bkMenu ? "BK menu" : "BK shortcut" }
+    return paymentLabel(route)
+  }
+  var suggestedRoute: String? {
+    Ledger.templateRoutes.first { $0 != route && pattern.hasPrefix(Ledger.prefix(for: $0) + "*") }
+  }
+}
+
+extension Ledger {
+  mutating func updateTemplate(_ value: NamedTemplate) {
+    var list = extraTemplates ?? []
+    defer { extraTemplates = list }
+    guard let index = list.firstIndex(where: { $0.id == value.id }) else {
+      list.append(value)
+      return
+    }
+    let old = list[index]
+    list[index] = value
+    guard old.route != value.route else { return }
+    if defaultTemplateKeys?[old.route] == old.key { defaultTemplateKeys?[old.route] = nil }
+    savedActions = savedActions?.map { preset in
+      guard preset.templateKey == old.key else { return preset }
+      var entry = preset.entry
+      entry.method = paymentMethod(for: value.route)
+      entry.funding = entry.method == "eKash" ? (value.route == bkEKash ? .bk : .momo) : nil
+      return PaymentPreset(entry)
+    }
   }
 }

@@ -604,3 +604,31 @@ let tileBook = try JSONDecoder().decode(Ledger.self, from: presetData)
 precondition(tileBook.favorites.count == 2)
 precondition(Set(tileBook.quickTiles.map { tileBook.actionName($0).lowercased() }).count == tileBook.quickTiles.count)
 print("Quick shortcut checks passed")
+
+var defaultsBook = networks
+precondition(defaultsBook.defaultTemplate(momoKey)?.key == momoKey)
+defaultsBook.prefer(correctedTemplate)
+defaultsBook.prefer(namedBK)
+let defaultsRestore = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(defaultsBook))
+precondition(defaultsRestore.valid)
+precondition(defaultsRestore.quickChoice(selected: momoKey, preferred: bkKey)?.key == correctedTemplate.key)
+precondition(defaultsRestore.quickChoice(selected: "", preferred: bkKey)?.key == namedBK.key)
+precondition(defaultsRestore.quickChoice(selected: "exact:" + momoKey, preferred: "")?.key == momoKey)
+precondition(defaultsRestore.quickChoice(selected: "exact:" + bkKey, preferred: "")?.key == bkKey)
+defaultsBook.extraTemplates = nil
+precondition(defaultsBook.defaultTemplate(momoKey)?.key == momoKey)
+precondition(defaultsBook.defaultTemplate(bkKey)?.key == bkKey)
+var namedOnly = Ledger()
+var wrong = NamedTemplate(name: "Sample eKash", route: "MTN MoMo", pattern: "*182*1*2*{recipient}*{amount}#")
+namedOnly.updateTemplate(wrong)
+precondition(wrong.suggestedRoute == momoKey && namedOnly.defaultTemplate(wrong.route)?.key == wrong.key)
+var samplePin = lunch
+samplePin.method = wrong.route
+samplePin.templateKey = wrong.key
+namedOnly.groups = presets.groups
+namedOnly.toggleAction(samplePin)
+precondition(namedOnly.favorites.count == 1)
+wrong.route = momoKey
+namedOnly.updateTemplate(wrong)
+precondition(namedOnly.favorites.first?.route == momoKey && namedOnly.defaultTemplate(momoKey)?.key == wrong.key)
+print("Template default, legacy fallback and pin migration checks passed")

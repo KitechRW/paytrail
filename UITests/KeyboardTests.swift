@@ -38,6 +38,7 @@ final class KeyboardTests: XCTestCase {
     let settings = app.buttons["menu.4"]
     XCTAssertTrue(settings.waitForExistence(timeout: 30))
     settings.tap()
+    app.buttons["templates.MTN MoMo"].tap()
     let template = app.textFields["template"]
     XCTAssertTrue(template.waitForExistence(timeout: 10))
     template.tap()

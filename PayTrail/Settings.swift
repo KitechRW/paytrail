@@ -42,16 +42,12 @@ struct PaymentRoutePicker: View {
 
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
-  @State var route = "MTN MoMo"
-  @State var pattern = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
   @State var exporting = false
   @State var importing = false
   @State var clearing = false
   @State var preview: Ledger?
-  @FocusState private var editingTemplate: Bool
-  @State var saved = false
 
   func export(_ name: String, _ data: Data) {
     filename = name
@@ -60,47 +56,22 @@ struct SettingsPage: View {
   }
   var body: some View {
     Form {
-      Section("USSD templates") {
-        PaymentRoutePicker(route: $route)
-        if route == bkEKash {
-          BKTemplatePicker(pattern: $pattern)
-        } else {
-          TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .accessibilityIdentifier("template")
-            .focused($editingTemplate)
-            .submitLabel(.done)
-            .onSubmit { editingTemplate = false }
-          Text(
-            "Start with *182* and use numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
-          ).font(.footnote)
-        }
-        Button(saved ? "Saved" : "Save template") {
-          editingTemplate = false
-          if !pattern.clean.isEmpty && !Ledger.verifiedTemplate(pattern.clean, route: route) {
-            store.error = "Check the code for the selected provider."
-            return
-          }
-          var b = store.book
-          b.templates[route] = pattern.clean.isEmpty ? nil : pattern.clean
-          saved = store.save(b)
-        }
-        .accessibilityIdentifier("saveTemplate")
-      }
-      Section("Additional templates") {
-        ForEach(store.book.extraTemplates ?? []) { template in
+      Section("Payment templates") {
+        ForEach(Ledger.templateRoutes, id: \.self) { route in
           NavigationLink {
-            TemplateForm(value: template)
+            PaymentTemplates(route: route)
           } label: {
-            LabeledContent(template.name, value: paymentLabel(template.route))
-          }
+            VStack(alignment: .leading, spacing: 4) {
+              Text(paymentLabel(route)).font(.headline)
+              let option = store.book.defaultTemplate(route)
+              Text(verbatim: Ledger.prefix(for: route) + " · " + (option?.title ?? "Set up"))
+                .font(.subheadline).foregroundStyle(.secondary)
+              if store.book.templatesForPayment(route).contains(where: { $0.suggestedRoute != nil }) {
+                Label("Review payment method", systemImage: "exclamationmark.triangle").font(.caption)
+              }
+            }
+          }.accessibilityIdentifier("templates." + route)
         }
-        NavigationLink {
-          TemplateForm(value: NamedTemplate(route: route, pattern: route == bkEKash ? store.book.bkPattern : ""))
-        } label: {
-          Label("Add template", systemImage: "plus.circle")
-        }
-        Text("Quick Pay uses *182* for MTN and *334* for BK eKash. Never save a personal PIN.").font(.footnote)
       }
       Section("Tracked accounts") {
         ForEach(BalanceSource.allCases, id: \.self) { provider in
@@ -146,20 +117,6 @@ struct SettingsPage: View {
       }
     }.navigationTitle("Settings")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if editingTemplate {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("Done") { editingTemplate = false }.bold()
-          }
-        }
-      }
-      .onDisappear { editingTemplate = false }
-      .onChange(of: route, initial: true) {
-        editingTemplate = false
-        pattern = route == bkEKash ? store.book.bkPattern : store.book.templates[route] ?? ""
-        saved = false
-      }
-      .onChange(of: pattern) { saved = false }
       .fileExporter(
         isPresented: $exporting, document: file,
         contentType: .json,
@@ -186,7 +143,6 @@ struct SettingsPage: View {
         Button("Replace everything", role: .destructive) {
           if store.save(next) {
             store.resetID = UUID()
-            pattern = route == bkEKash ? next.bkPattern : next.templates[route] ?? ""
           }
         }
       }
@@ -197,10 +153,104 @@ struct SettingsPage: View {
         Button("Erase and reset", role: .destructive) {
           if store.save(Ledger()) {
             store.resetID = UUID()
-            pattern = route == bkEKash ? bkShortcut : ""
           }
         }
       }
+  }
+}
+
+struct PaymentTemplates: View {
+  @EnvironmentObject var store: Store
+  let route: String
+  @State private var pattern = ""
+  @FocusState private var editingTemplate: Bool
+  @State private var saved = false
+
+  var body: some View {
+    let current = store.book.defaultTemplate(route)
+    let options = store.book.templatesForPayment(route)
+    Form {
+      if !options.isEmpty {
+        Section {
+          ForEach(options, id: \.key) { option in
+            VStack(alignment: .leading, spacing: 6) {
+              if option.key != route {
+                NavigationLink(option.title) { TemplateForm(value: option) }
+              } else {
+                Text(option.title).bold()
+              }
+              Text(verbatim: option.pattern).font(.caption.monospaced())
+              if let suggested = option.suggestedRoute {
+                Text("Check this code. Its prefix matches " + paymentLabel(suggested) + ".")
+                  .font(.footnote).foregroundStyle(.orange)
+              }
+              if current?.key == option.key {
+                Label("Quick Pay default", systemImage: "checkmark.circle.fill").foregroundStyle(brandAccent)
+              } else {
+                Button("Make default") {
+                  var book = store.book
+                  book.prefer(option)
+                  _ = store.save(book)
+                }.buttonStyle(.bordered)
+              }
+            }
+          }
+        } footer: {
+          Text("Quick Pay uses the default. Pinned shortcuts keep their own template.")
+        }
+      }
+      if current == nil || options.contains(where: { $0.key == route }) || store.book.templates[route] != nil {
+        Section(current == nil ? "Set up" : "Edit " + paymentLabel(route)) {
+          Text(verbatim: "Provider prefix " + Ledger.prefix(for: route)).font(.footnote)
+          if route == bkEKash {
+            BKTemplatePicker(pattern: $pattern)
+          } else {
+            TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+              .accessibilityIdentifier("template")
+              .focused($editingTemplate)
+              .submitLabel(.done)
+              .onSubmit { editingTemplate = false }
+            Text(
+              "Start with *182* and use numeric menu steps, {amount} and {recipient} once each. Verify on your SIM first. Never include a PIN. Clear the field to disable."
+            ).font(.footnote)
+          }
+          Button(saved ? "Saved" : "Save template") {
+            editingTemplate = false
+            if !pattern.clean.isEmpty && !Ledger.verifiedTemplate(pattern.clean, route: route) {
+              store.error = "Check the code for the selected provider."
+              return
+            }
+            var b = store.book
+            b.templates[route] = pattern.clean.isEmpty ? nil : pattern.clean
+            saved = store.save(b)
+          }
+          .accessibilityIdentifier("saveTemplate")
+        }
+      }
+      Section {
+        NavigationLink {
+          TemplateForm(value: NamedTemplate(route: route, pattern: route == bkEKash ? store.book.bkPattern : ""))
+        } label: {
+          Label("Add alternative", systemImage: "plus.circle")
+        }
+      }
+    }.navigationTitle(paymentLabel(route))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if editingTemplate {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Done") { editingTemplate = false }.bold()
+          }
+        }
+      }
+      .onDisappear { editingTemplate = false }
+      .onChange(of: route, initial: true) {
+        editingTemplate = false
+        pattern = route == bkEKash ? store.book.bkPattern : store.book.templates[route] ?? ""
+        saved = false
+      }
+      .onChange(of: pattern) { saved = false }
   }
 }
 
@@ -228,6 +278,9 @@ struct TemplateForm: View {
             Text("Phone numbers only. For a bank account, choose eKash · MTN MoMo.")
               .font(.footnote)
           }
+          if let suggested = value.suggestedRoute {
+            Button("Use " + paymentLabel(suggested)) { value.route = suggested }
+          }
           TextField("Verified *182* code", text: $value.pattern, axis: .vertical)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
           Text(
@@ -239,10 +292,7 @@ struct TemplateForm: View {
           var book = store.book
           value.name = value.name.clean
           value.pattern = value.pattern.clean
-          var list = book.extraTemplates ?? []
-          list.removeAll { $0.id == value.id }
-          list.append(value)
-          book.extraTemplates = list
+          book.updateTemplate(value)
           guard book.valid else {
             issue = "Use a unique name up to 40 characters and a valid code for this provider."
             return
