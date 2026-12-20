@@ -6,6 +6,74 @@ import LocalAuthentication
   return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
 }
 
+private struct LockScreen: View {
+  let authenticating: Bool
+  let retryAvailable: Bool
+  let symbol: String
+  let retry: () -> Void
+
+  var body: some View {
+    GeometryReader { bounds in
+      ScrollView {
+        VStack(spacing: 0) {
+          Spacer(minLength: 48)
+          VStack(spacing: 20) {
+            Image("HeaderLogo")
+              .renderingMode(.original).resizable().scaledToFit()
+              .frame(width: 94, height: 94)
+              .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .stroke(paymentMint.opacity(0.35), lineWidth: 1))
+              .shadow(color: .black.opacity(0.17), radius: 16, y: 8)
+              .background {
+                ForEach([148, 218, 308, 420], id: \.self) { diameter in
+                  Circle().stroke(paymentMint.opacity(0.085), lineWidth: 1)
+                    .frame(width: CGFloat(diameter), height: CGFloat(diameter))
+                }
+              }
+              .accessibilityHidden(true)
+            Text("PayTrail")
+              .font(.system(.largeTitle, design: .rounded, weight: .bold))
+              .accessibilityAddTraits(.isHeader)
+          }
+          Spacer(minLength: 64)
+          VStack(spacing: 14) {
+            Image(systemName: authenticating || retryAvailable ? symbol : "lock.fill")
+              .font(.system(size: 38, weight: .medium))
+              .foregroundStyle(paymentMint).accessibilityHidden(true)
+            if retryAvailable {
+              Text("PayTrail is locked").font(.title3.bold())
+              Button(action: retry) {
+                Text("Try again").font(.headline).foregroundStyle(pine)
+                  .frame(maxWidth: .infinity, minHeight: 54)
+                  .background(paymentMint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+              }.buttonStyle(.plain).accessibilityIdentifier("lock.retry")
+            } else if authenticating {
+              HStack(spacing: 10) {
+                ProgressView().tint(paymentMint)
+                Text("Unlocking…").font(.headline)
+              }
+            }
+          }.frame(maxWidth: 340, minHeight: 140)
+          Spacer(minLength: 32)
+          Label("Your records stay on this device", systemImage: "lock.shield")
+            .font(.footnote).foregroundStyle(paymentMint)
+            .padding(.bottom, 24)
+        }
+        .multilineTextAlignment(.center).foregroundStyle(.white)
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+      }.scrollBounceBehavior(.basedOnSize)
+    }
+    .background {
+      LinearGradient(colors: [pine, Color(red: 0.015, green: 0.16, blue: 0.15)],
+                     startPoint: .topLeading, endPoint: .bottomTrailing)
+        .ignoresSafeArea()
+    }
+    .environment(\.colorScheme, .dark)
+  }
+}
+
 struct PrivacyGate: View {
   @Environment(\.scenePhase) private var phase
   @AppStorage("lockLedger") private var enabled = false
@@ -14,10 +82,17 @@ struct PrivacyGate: View {
   @State private var away: Date?
   @State private var attempt: LAContext?
   @State private var failed = false
+  @State private var symbol = "lock.fill"
 
   @MainActor private func unlock() {
     guard enabled, !unlocked, phase == .active, attempt == nil else { return }
     let context = LAContext()
+    _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    switch context.biometryType {
+    case .faceID: symbol = "faceid"
+    case .touchID: symbol = "touchid"
+    default: symbol = "lock.fill"
+    }
     attempt = context
     failed = false
     Task { @MainActor in
@@ -42,21 +117,12 @@ struct PrivacyGate: View {
       Root().disabled(locked).accessibilityHidden(locked || phase != .active)
         .opacity(locked || phase != .active ? 0 : 1)
       if locked || phase != .active {
-        Color(uiColor: .systemBackground).ignoresSafeArea()
-        VStack(spacing: 20) {
-          PayTrailHeader()
-          Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(brandAccent)
-          if locked && phase == .active {
-            if failed {
-              Text("PayTrail is locked.").font(.footnote)
-              Button("Try again") { unlock() }.buttonStyle(.borderedProminent)
-            } else {
-              ProgressView("Unlocking PayTrail…")
-            }
-          }
-        }
+        LockScreen(authenticating: locked && attempt != nil && phase != .background,
+                   retryAvailable: locked && failed && phase == .active,
+                   symbol: symbol) { unlock() }
       }
     }
+    .preferredColorScheme(locked || phase != .active ? .dark : nil)
     .onChange(of: enabled) {
       resetAttempt()
       // Changing this setting already required device authentication.
