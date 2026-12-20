@@ -96,7 +96,6 @@ struct Root: View {
               }.toolbar(.hidden, for: .tabBar).tag(1)
               NavigationStack {
                 Editor(initial: Entry()) { saved in
-                  filters = Filters(period: "All time")
                   newID = UUID()
                   tab = 1
                   historyEntry = saved
@@ -106,7 +105,6 @@ struct Root: View {
                       Editor(initial: existing) { _ in
                         inbox.pending = nil
                         historyEntry = nil
-                        filters = Filters(period: "All time")
                         tab = 1
                       }.id(existing.id)
                     } else if entry.repeatsConfirmation(in: store.book) {
@@ -122,14 +120,12 @@ struct Root: View {
                         inbox.pending = nil
                         historyEntry = nil
                         overviewEntry = nil
-                        filters = Filters(period: "All time")
                         tab = 1
                       }
                     } else {
                       Editor(initial: entry) { _ in
                         inbox.pending = nil
                         historyEntry = nil
-                        filters = Filters(period: "All time")
                         tab = 1
                       }.id(entry.id)
                     }
@@ -220,6 +216,9 @@ struct Controls: View {
         DatePicker("From", selection: $f.start, in: ...f.end, displayedComponents: .date)
         DatePicker("Through", selection: $f.end, in: f.start..., displayedComponents: .date)
       }
+      if !f.query.isEmpty {
+        Button("Clear search “\(f.query)”") { f.query = "" }
+      }
       DisclosureGroup(
         "Filters"
           + (f.account + f.method + f.status + f.direction + store.book.name(f.category) == ""
@@ -241,10 +240,13 @@ struct Controls: View {
           Text("All").tag("")
           ForEach(directions, id: \.self) { Text($0) }
         }
-        Picker("Category", selection: $f.category) {
+        Picker("Category", selection: Binding(get: { f.category }, set: {
+          f.category = $0
+          f.child = nil
+        })) {
           Text("All").tag(UUID?.none)
           ForEach(store.book.options()) { Text($0.name).tag(Optional($0.id)) }
-        }.onChange(of: f.category) { f.child = nil }
+        }
         if let c = f.category {
           Picker("Subcategory", selection: $f.child) {
             Text("All").tag(UUID?.none)
@@ -289,11 +291,13 @@ struct History: View {
   @Binding var filters: Filters
   @Binding var draft: Entry?
   var body: some View {
-    let days = Dictionary(grouping: filters.select(store.book.trackedEntries)) {
+    let rows = filters.select(store.book.trackedEntries)
+    let days = Dictionary(grouping: rows) {
       Calendar.current.startOfDay(for: $0.date)
     }
     List {
       Controls(f: $filters)
+      LabeledContent("Successful expenses", value: money(rows.map(\.spending).reduce(0, +))).bold()
       if days.isEmpty { Text("No matching transactions") }
       ForEach(days.keys.sorted(by: >), id: \.self) { day in
         Section(day.formatted(date: .long, time: .omitted)) {
@@ -327,9 +331,8 @@ struct Dashboard: View {
   @Binding var tab: Int
   @Binding var draft: Entry?
   @State private var showingPayment = false
-  @State private var scope = Filters()
   var body: some View {
-    let rows = scope.select(store.book.trackedEntries)
+    let rows = filters.select(store.book.trackedEntries)
     let spent = rows.map(\.spending).reduce(0, +)
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
@@ -357,16 +360,15 @@ struct Dashboard: View {
           "Copy a MoMo, BK or Equity SMS to enable Paste SMS. Copy again to retry. Balances come from saved receipts and may be out of date."
         )
       }
-      Controls(f: $scope)
+      Controls(f: $filters)
       if store.book.entries.isEmpty {
         Button("Add first transaction") { tab = 2 }
       } else if rows.isEmpty {
         Text("No records in this selection")
       }
       if spent > 0 {
-        SpendingTrend(rows: rows, filters: scope)
+        SpendingTrend(rows: rows, filters: filters)
         Breakdown(rows: rows, total: spent) { group in
-          filters = scope
           filters.category = group.parent ?? group.id
           filters.child = group.parent == nil ? nil : group.id
           filters.direction = "Expense"
@@ -390,7 +392,7 @@ struct Dashboard: View {
       .navigationTitle("Overview")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: scope) }
+        ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: filters) }
       }
       .navigationDestination(isPresented: $showingPayment) {
         QuickPayment(seed: store.book.favorites.first)

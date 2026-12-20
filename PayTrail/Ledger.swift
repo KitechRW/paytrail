@@ -63,7 +63,7 @@ func recipientNumber(_ raw: String, method: String) -> String? {
   }
   let n = text.filter { $0 != " " && $0 != "-" }
   guard n.contains(where: { $0 != "0" && $0 != "+" }) else { return nil }
-  if method == "MoMo Pay" { return !n.hasPrefix("+") && n.count == 6 ? n : nil }
+  if method == "MoMo Pay" { return !n.hasPrefix("+") && (4...8).contains(n.count) ? n : nil }
   if method == "Bank"
     || (method == "eKash" && (n.count == 15 || (n.count == 12 && !n.hasPrefix("2507"))))
   {
@@ -76,7 +76,7 @@ func recipientNumber(_ raw: String, method: String) -> String? {
 }
 
 func recipientHint(_ method: String) -> String {
-  if method == "MoMo Pay" { return "6-digit merchant code" }
+  if method == "MoMo Pay" { return "4–8 digit merchant code" }
   if method == "eKash" { return "Rwandan mobile or 12/15-digit account" }
   if method == "Bank" { return "12 or 15-digit account" }
   return "Rwandan mobile, 07… or +2507…"
@@ -336,7 +336,7 @@ enum MoneyMessage {
     let external = groups(#"\bET\s*Id\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{2,63})\b"#)
     let refs = groups(
       #"\bRef(?:erence)?(?: (?:number|no))?(?:\. *| *[:#] *| +)([A-Z0-9][A-Z0-9_-]{2,63})\b"#)
-    let codes = groups(#"\b(?:MoMo(?: Pay)?|merchant)\s+code\s*[:#-]?\s*([0-9]{6})\b"#)
+    let codes = groups(#"\b(?:MoMo(?: Pay)?|merchant)\s+code\s*[:#-]?\s*([0-9]{4,8})\b"#)
     guard external.count <= 1, refs.count <= 1, codes.count <= 1 else { return nil }
     let merchant = codes.first?.first
     if let merchant, recipientNumber(merchant, method: "MoMo Pay") == nil { return nil }
@@ -499,7 +499,7 @@ enum MoneyMessage {
     entry.payee = m[3].clean.replacingOccurrences(
       of: #" \(\*+[0-9]+\)$"#, with: "", options: .regularExpression)
     entry.purpose = "M-Money"
-    if let parts = groups(#"\b(?:to|from)\s+(.+?)\s+\(?([0-9]{5,15})\)?(?=\s|[.,;]|$)"#).first,
+    if let parts = groups(#"\b(?:to|from)\s+(.+?)\s+\(?([0-9]{4,15})\)?(?=\s|[.,;]|$)"#).first,
       entry.payee.hasSuffix(parts[1]) || entry.payee.hasSuffix(parts[1] + ")")
     {
       entry.payee = parts[0].clean

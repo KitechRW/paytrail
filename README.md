@@ -69,7 +69,7 @@ Quick Pay supports MTN MoMo, MoMo Pay and eKash from MoMo or BK. For BK, verify 
 
 Check the outgoing SIM in Phone. No sending line setup is needed.
 
-Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), six-digit merchant codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.
+Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), 4–8 digit merchant codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.
 
 ## Quick Pay and spending trends
 

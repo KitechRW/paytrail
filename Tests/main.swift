@@ -173,7 +173,7 @@ precondition(methods == ["eKash", "MoMo Pay", "MTN MoMo"])
 precondition(domestic.reference == "000000000000001" && domestic.method == "Bank")
 precondition(recipientNumber("+250 700 000 000", method: "MTN MoMo") == "0700000000")
 precondition(recipientNumber("001234", method: "MoMo Pay") == "001234")
-precondition(recipientNumber("12345", method: "MoMo Pay") == nil)
+precondition(recipientNumber("123", method: "MoMo Pay") == nil)
 for invalid in ["", "07", "07888*1234", "*********123", "001234", "2507123456789"] {
   precondition(recipientNumber(invalid, method: "MTN MoMo") == nil)
 }
@@ -548,3 +548,17 @@ candidate.funding = .momo
 candidate.date = outgoingReceipt.date.addingTimeInterval(-1900)
 precondition(!outgoingReceipt.matchesRide(candidate, categoryID: nil))
 print("MoMo eKash bank receipts and reviewed linking passed")
+
+for code in ["0012", "01234", "001234", "0123456", "00123456"] {
+  let payment = rides.motoRide(fare: "800", recipient: code, method: "MoMo Pay")!
+  precondition(payment.code(rides.templates["MoMo Pay"]!) == "*182*\(code)*800#")
+  for label in ["", "MoMo code: "] {
+    let sms = MoneyMessage.parse("Your payment of 350 RWF to Sample Shop \(label)\(code) was completed at 2025-01-05 08:00:00. Balance: 700 RWF. Fee 0 RWF.")!
+    precondition(sms.merchantCode == code && sms.payee == "Sample Shop")
+  }
+}
+precondition(recipientNumber("123456789", method: "MoMo Pay") == nil)
+let selectedExpenses = Filters(period: "All time", method: "MoMo Pay", query: "001002")
+  .select([merchant!, coded])
+precondition(selectedExpenses.map(\.spending).reduce(0, +) == 350)
+print("Filtered spending and merchant code checks passed")
