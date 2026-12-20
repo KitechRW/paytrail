@@ -633,3 +633,18 @@ wrong.route = momoKey
 namedOnly.updateTemplate(wrong)
 precondition(namedOnly.favorites.first?.route == momoKey && namedOnly.defaultTemplate(momoKey)?.key == wrong.key)
 print("Template default, legacy fallback and pin migration checks passed")
+
+var independent = tileBook
+let pinnedID = lunch.child ?? lunch.category!
+precondition(independent.pinnedCategories == [pinnedID])
+precondition(independent.categoryShortcuts.filter { $0.id == pinnedID }.count == 1)
+independent.toggleCategoryPin(pinnedID)
+let unpinned = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(independent))
+precondition(unpinned.pinnedCategories.isEmpty)
+independent.toggleCategoryPin(pinnedID)
+precondition(independent.pinnedCategories == [pinnedID])
+precondition(Ledger.visibleRoutes("0700000000") == ["MTN MoMo", momoKey, bkKey])
+precondition(Ledger.visibleRoutes("001234") == ["MoMo Pay", momoKey, bkKey])
+precondition(Ledger.visibleRoutes(sampleAccount) == [momoKey, bkKey])
+precondition(Ledger.visibleRoutes("12").isEmpty)
+print("Category pin migration and method visibility passed")

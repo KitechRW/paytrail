@@ -196,7 +196,7 @@ struct PaymentTemplates: View {
             }
           }
         } footer: {
-          Text("Quick Pay uses the default. Pinned shortcuts keep their own template.")
+          Text("Quick Pay uses the default. Category pins leave your payment method and template unchanged.")
         }
       }
       if current == nil || options.contains(where: { $0.key == route }) || store.book.templates[route] != nil {

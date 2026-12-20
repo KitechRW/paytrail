@@ -308,11 +308,11 @@ struct History: View {
               EntryRow(entry: e)
             }.buttonStyle(.plain)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                if let key = store.book.actionKey(e) {
-                  let pinned = store.book.pins?.contains(key) == true
-                  Button(pinned ? "Unpin shortcut" : "Pin shortcut") {
+                if let key = e.child ?? e.category {
+                  let pinned = store.book.pinnedCategories.contains(key)
+                  Button(pinned ? "Unpin category" : "Pin category") {
                     var next = store.book
-                    next.toggleAction(e)
+                    next.toggleCategoryPin(key)
                     _ = store.save(next)
                   }.tint(pine)
                 }

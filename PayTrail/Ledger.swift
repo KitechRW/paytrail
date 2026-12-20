@@ -186,6 +186,7 @@ struct Ledger: Codable {
   var extraTemplates: [NamedTemplate]?
   var defaultTemplateKeys: [String: String]?
   var pins: Set<String>?
+  var categoryPins: Set<UUID>?
   var savedActions: [PaymentPreset]?
   var trackedSuffixes: [String: String]?
   var motoCategoryID: UUID?
@@ -1270,5 +1271,43 @@ extension Ledger {
       entry.funding = entry.method == "eKash" ? (value.route == bkEKash ? .bk : .momo) : nil
       return PaymentPreset(entry)
     }
+  }
+}
+
+extension Ledger {
+  var pinnedCategories: Set<UUID> {
+    if let categoryPins { return categoryPins }
+    // Older backups keyed pins by template, category, child and purpose.
+    return Set((pins ?? []).compactMap { key -> UUID? in
+      let fields = key.split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
+      guard fields.count == 5, fields[0] == "action" else { return nil }
+      return UUID(uuidString: String(fields[3].isEmpty ? fields[2] : fields[3]))
+    })
+  }
+
+  mutating func toggleCategoryPin(_ id: UUID) {
+    var ids = pinnedCategories
+    if !ids.insert(id).inserted { ids.remove(id) }
+    categoryPins = ids
+  }
+
+  var categoryShortcuts: [Grouping] {
+    let pinned = pinnedCategories
+    let active = Set(groups.filter { !$0.archived && $0.parent == nil }.map(\.id))
+    var counts = [UUID: Int]()
+    for entry in trackedEntries where entry.status == "Successful" && entry.direction != "Income" {
+      if let id = entry.child ?? entry.category { counts[id, default: 0] += 1 }
+    }
+    return groups.filter { group in
+      !group.archived && active.contains(group.parent ?? group.id)
+        && (pinned.contains(group.id) || counts[group.id] != nil)
+    }.sorted { a, b in
+      let left = counts[a.id, default: 0], right = counts[b.id, default: 0]
+      return left == right ? a.name.localizedStandardCompare(b.name) == .orderedAscending : left > right
+    }
+  }
+
+  static func visibleRoutes(_ recipient: String) -> [String] {
+    recipient.clean.isEmpty ? templateRoutes : RecipientMatch(recipient)?.routes ?? []
   }
 }
