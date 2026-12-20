@@ -599,3 +599,8 @@ for code in ["0012", "00123", "001234", "0012345", "00123456"] {
   precondition(!customBank.canCorrectToEKash(code))
 }
 print("eKash code checks passed for both sources")
+
+let tileBook = try JSONDecoder().decode(Ledger.self, from: presetData)
+precondition(tileBook.favorites.count == 2)
+precondition(Set(tileBook.quickTiles.map { tileBook.actionName($0).lowercased() }).count == tileBook.quickTiles.count)
+print("Quick shortcut checks passed")

@@ -1194,3 +1194,14 @@ struct RecipientMatch {
     }
   }
 }
+
+extension Ledger {
+  // Keep a single visible shortcut per purpose. All variants remain in Customize.
+  var quickTiles: [Entry] {
+    var seen = Set<String>()
+    let unique = favorites.filter { seen.insert(actionName($0).lowercased()).inserted }
+    let first = Array(unique.prefix(2))
+    return first.contains { actionName($0).lowercased() == "pay moto" }
+      ? Array(unique.prefix(3)) : Array(unique.prefix(2))
+  }
+}

@@ -146,38 +146,63 @@ struct QuickPayment: View {
     return e
   }
 
-  private func shortcutItems(_ entries: [Entry]) -> some View {
-    ForEach(entries) { action in
-      Button {
-        applyPreset(action)
-        field = recipient.isEmpty ? .recipient : .fare
-      } label: {
-        Text(paymentBook.actionName(action))
-        Text([action.paymentTitle, action.templateKey == nil ? "" : paymentBook.templateName(action),
-              paymentBook.name(action.category), paymentBook.name(action.child)]
-          .filter { !$0.isEmpty }.joined(separator: " · "))
+  @State private var editingDetails = false
+
+  private func shortcutButton(_ action: Entry) -> some View {
+    let book = paymentBook
+    let active = currentAction?.shortcutKey == action.shortcutKey
+    let pinned = book.pins?.contains(action.shortcutKey ?? "") == true
+    return Button {
+      applyPreset(action)
+      editingDetails = false
+      field = recipient.isEmpty ? .recipient : (fare.isEmpty ? .fare : nil)
+    } label: {
+      VStack(spacing: 3) {
+        Label(book.actionName(action), systemImage: pinned ? "pin.fill" : "clock")
+          .font(.subheadline.bold())
+        Text(action.paymentTitle).font(.caption)
+        if action.templateKey != nil { Text(book.templateName(action)).font(.caption2) }
+        if editingDetails { Text(book.name(action.child ?? action.category)).font(.caption) }
       }
-    }
+      .frame(maxWidth: .infinity, minHeight: 52).padding(4)
+      .foregroundStyle(active ? Color.white : brandAccent)
+      .background(active ? pine : brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+    }.buttonStyle(.plain)
+  }
+
+  private var shortcuts: some View {
+    let book = paymentBook
+    let visible = editingDetails ? book.favorites : book.quickTiles
+    return VStack(spacing: 6) {
+      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+        if !visible.contains(where: { book.actionName($0).lowercased() == "pay moto" }) {
+          Button(action: applyMoto) {
+            Label("Pay Moto", systemImage: "road.lanes").font(.subheadline.bold())
+              .frame(maxWidth: .infinity, minHeight: 60)
+              .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+          }.buttonStyle(.plain).foregroundStyle(brandAccent)
+        }
+        ForEach(visible) { action in shortcutButton(action) }
+        Button {
+          field = nil
+          editingDetails.toggle()
+        } label: {
+          Label(editingDetails ? "Close" : "Customize", systemImage: "slider.horizontal.3")
+            .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
+        }
+      }
+      if editingDetails {
+        presetControls
+      } else {
+        Text([purpose.clean, book.name(child ?? category)].filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }.tint(brandAccent)
   }
 
   private var presetControls: some View {
     let book = paymentBook
-    let favorites = book.favorites
-    let pinned = favorites.filter { book.pins?.contains($0.shortcutKey ?? "") == true }
-    let frequent = favorites.filter { book.pins?.contains($0.shortcutKey ?? "") != true }
     return VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Button(action: applyMoto) {
-          Label("Pay Moto", systemImage: "road.lanes")
-        }
-        Spacer()
-        Menu {
-          Section("Pinned") { shortcutItems(pinned) }
-          Section("Frequently used") { shortcutItems(frequent) }
-        } label: {
-          Label("Shortcuts", systemImage: "bookmark")
-        }.disabled(favorites.isEmpty)
-      }.buttonStyle(.bordered).tint(brandAccent)
       LabeledContent("Purpose") {
         TextField("Purpose", text: $purpose).multilineTextAlignment(.trailing).focused(
           $field, equals: .purpose
@@ -248,91 +273,77 @@ struct QuickPayment: View {
           }.accessibilityLabel("Clear recipient")
         }
       }
-      if let match {
-        Text(match.label + " · " + match.number).font(.subheadline.bold())
-        if !match.routes.contains(active) {
-          Text("Choose a payment method for this recipient.").font(.caption)
-        }
-        ViewThatFits(in: .horizontal) {
-          HStack { routeButtons(match, active: active) }
-          VStack(alignment: .leading) { routeButtons(match, active: active) }
-        }
-      } else {
-        Text("Enter a 4–8 digit MoMo or eKash code, a Rwandan mobile number or a 12/15-digit account.")
-          .font(.caption).foregroundStyle(.secondary)
+      if let match, !match.routes.contains(active) {
+        Text("Choose a highlighted method below.").font(.caption)
+      } else if !recipient.isEmpty && match == nil {
+        Text("Use a 4–8 digit code, mobile or 12/15-digit account.").font(.caption)
       }
+      Divider()
+      amountControls
     }
     .tint(brandAccent).padding(14)
     .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
   }
 
-  private func routeButtons(_ match: RecipientMatch, active: String) -> some View {
-    ForEach(match.routes, id: \.self) { route in
-      let title = route == bkEKash ? "eKash · BK" :
-        (route == paymentRoute("eKash", .momo) ? "eKash · MoMo" : paymentLabel(route))
-      Button {
-        if active != route { selected = route }
-        error = ""
-        field = fare.isEmpty && choice != nil ? .fare : nil
-      } label: {
-        Text(title).font(.caption.bold()).fixedSize()
-          .padding(.horizontal, 9).frame(minHeight: 44)
-          .foregroundStyle(active == route ? Color.white : brandAccent)
-          .background(active == route ? pine : brandAccent.opacity(0.1),
-                      in: RoundedRectangle(cornerRadius: 12))
-      }.buttonStyle(.plain).accessibilityAddTraits(active == route ? .isSelected : [])
-    }
+  private func methodButton(_ route: String) -> some View {
+    let active = (choice?.route ?? selected) == route
+    let compatible = RecipientMatch(recipient)?.routes.contains(route) ?? true
+    let title = route == bkEKash ? "eKash · BK" :
+      (route == paymentRoute("eKash", .momo) ? "eKash · MoMo" : paymentLabel(route))
+    return Button {
+      if !active { selected = route }
+      error = ""
+      field = recipient.isEmpty ? .recipient : (fare.isEmpty ? .fare : nil)
+    } label: {
+      HStack(spacing: 4) {
+        if active && compatible { Image(systemName: "checkmark.circle.fill") }
+        Text(title)
+      }.font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 46)
+        .foregroundStyle(active && compatible ? Color.white : brandAccent)
+        .background(active && compatible ? pine : brandAccent.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 12))
+    }.buttonStyle(.plain).disabled(!compatible).opacity(compatible ? 1 : 0.35)
+      .accessibilityAddTraits(active && compatible ? .isSelected : [])
   }
 
   private var paymentOptions: some View {
-    let route = choice?.route ?? (paymentRoutes.contains(selected) ? selected : bkEKash)
+    let route = choice?.route ?? selected
     let options = store.book.templatesForPayment(route)
-    return VStack(spacing: 10) {
-      PaymentRoutePicker(route: Binding(
-        get: { route },
-        set: { next in
-          guard next != route else { return }
-          selected = next
-          error = ""
-          field = nil
-        }))
-      if let choice {
-        LabeledContent("Template") {
-          Picker("Template", selection: Binding(
-              get: { choice.key },
-              set: { selected = $0; field = nil; error = "" }
-          )) {
-            ForEach(options, id: \.key) { option in
-              Text(option.key == route ? (route == bkEKash
-                ? (option.pattern == bkMenu ? "BK menu" : "BK shortcut") : "Default") : option.name)
-                .tag(option.key)
-            }
-          }.labelsHidden()
-        }
-      } else {
-        Text("Save a verified template for \(paymentLabel(route)) to use this method.").font(.footnote)
+    return VStack(spacing: 6) {
+      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+        methodButton("MoMo Pay")
+        methodButton("MTN MoMo")
+        methodButton(paymentRoute("eKash", .momo))
+        methodButton(bkEKash)
       }
-      NavigationLink(choice == nil ? "Set up template" : "Manage templates") {
-        SettingsPage(route: route)
-      }.font(.footnote)
-    }
-    .pickerStyle(.menu)
-    .tint(scheme == .dark ? Color.mint : pine)
-    .padding(14)
-    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+      if options.count == 1, let choice, choice.key != route {
+        Text(choice.name).font(.caption).foregroundStyle(.secondary)
+      }
+      if options.count > 1 {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))]) {
+          ForEach(options, id: \.key) { option in
+            Button {
+              selected = option.key
+              error = ""
+            } label: {
+              Label(option.key == route ? "Default" : option.name,
+                    systemImage: choice?.key == option.key ? "checkmark.circle.fill" : "circle")
+                .font(.subheadline).frame(minHeight: 44)
+            }
+          }
+        }
+      }
+      if choice == nil || editingDetails {
+        NavigationLink(choice == nil ? "Set up " + paymentLabel(route) : "Manage templates") {
+          SettingsPage(route: route)
+        }.frame(minHeight: 44)
+      }
+    }.tint(brandAccent)
   }
 
-  @ViewBuilder private var form: some View {
-    let book = store.book
-    let ride = payment(book)
-    let base = paymentMethod(for: method)
+  private var amountControls: some View {
     let accent = scheme == .dark ? Color.mint : pine
-    VStack(alignment: .leading, spacing: 14) {
-      if method == bkEKash && choice?.pattern == bkShortcut {
-        Text("Check the eKash ID and amount carefully. Calling the shortcut may complete the transfer immediately.")
-          .font(.footnote)
-      }
-      VStack(alignment: .leading, spacing: 10) {
+    return VStack(alignment: .leading, spacing: 10) {
         HStack {
           TextField("Amount", text: $fare).keyboardType(.numberPad).focused(
             $field, equals: .fare
@@ -355,9 +366,14 @@ struct QuickPayment: View {
             }.buttonStyle(.plain)
           }
         }
-      }.padding(16).background(
-        Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-      presetControls
+    }
+  }
+
+  @ViewBuilder private var form: some View {
+    let book = paymentBook
+    let ride = payment(book)
+    let base = paymentMethod(for: method)
+    VStack(alignment: .leading, spacing: 8) {
       if let option = choice, option.canCorrectToEKash(recipient) {
         VStack(alignment: .leading, spacing: 10) {
           Text("This template is set to phone transfers. Check that its code sends MTN MoMo to a bank account via eKash.")
@@ -374,10 +390,11 @@ struct QuickPayment: View {
       } else if let ride, let code = ride.launchCode(book.pattern(for: ride)),
         let url = Ledger.phoneURL(code)
       {
-        Text(ride.paymentTitle + " · " + ride.reference).font(.headline)
         if ride.isBKQuick {
+          Text(ride.paymentTitle + " · " + ride.reference).font(.headline)
           LabeledContent("Transfer", value: money(ride.amount))
           if choice?.pattern == bkShortcut {
+            Text("Check the recipient and amount. Calling may complete this transfer immediately.").font(.footnote)
             BKPaymentControls(transfer: ride) { destination in
               start(ride, url: destination)
             }
@@ -388,12 +405,6 @@ struct QuickPayment: View {
             .frame(minHeight: 44)
         } else {
           Text(verbatim: code).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
-          Button {
-            start(ride, url: url)
-          } label: {
-            Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
-              .frame(maxWidth: .infinity, minHeight: 44)
-          }.buttonStyle(.borderedProminent).tint(pine).font(.headline)
         }
         Text(
           "Check the number before tapping Call. The payment stays pending until you confirm the result."
@@ -453,10 +464,23 @@ struct QuickPayment: View {
         } else {
           recipientCard
           paymentOptions
+          shortcuts
           if choice != nil { form }
         }
         if !error.isEmpty { Text(error).foregroundStyle(.red) }
-      }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+      }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if savedID == nil, let ride = payment(paymentBook), !ride.isBKQuick,
+         let code = ride.launchCode(paymentBook.pattern(for: ride)), let url = Ledger.phoneURL(code) {
+        VStack(spacing: 4) {
+          Text(ride.paymentTitle + " · " + ride.reference).font(.subheadline.bold())
+          Button { start(ride, url: url) } label: {
+            Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
+              .frame(maxWidth: .infinity, minHeight: 44)
+          }.buttonStyle(.borderedProminent).tint(pine)
+        }.padding(8).background(.regularMaterial)
+      }
     }
     .editorDestination($review) { message in
       RideReview(message: message, target: savedID) {
@@ -468,7 +492,15 @@ struct QuickPayment: View {
     .navigationTitle("Quick Pay")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      if field != nil { ToolbarItem(placement: .topBarTrailing) { Button("Done") { field = nil } } }
+      if field != nil {
+        ToolbarItem(placement: .topBarTrailing) {
+          if field == .recipient && fare.isEmpty {
+            Button("Next") { field = .fare }
+          } else {
+            Button("Done") { field = nil }
+          }
+        }
+      }
     }
     .onAppear {
       guard !loaded else { return }
