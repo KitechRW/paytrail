@@ -562,3 +562,20 @@ let selectedExpenses = Filters(period: "All time", method: "MoMo Pay", query: "0
   .select([merchant!, coded])
 precondition(selectedExpenses.map(\.spending).reduce(0, +) == 350)
 print("Filtered spending and merchant code checks passed")
+
+let channels = [partner, coded]
+precondition(Filters(period: "All time", method: popupMethod).select(channels).map(\.id) == [partner.id])
+precondition(Filters(period: "All time", method: "MoMo Pay").select(channels).map(\.id) == [coded.id])
+precondition(partner.shortcutKey == nil && coded.paymentTitle == "MoMo Code")
+var fromBank = Entry(method: "eKash")
+fromBank.funding = .bk
+var fromWallet = Entry(method: "eKash")
+fromWallet.funding = .momo
+var bySource = Filters(period: "All time", method: "eKash")
+for payment in [fromBank, fromWallet] {
+  bySource.selectAccount(payment.institution!.rawValue)
+  precondition(bySource.select([fromBank, fromWallet]).map(\.id) == [payment.id])
+}
+bySource.selectAccount("Equity Bank")
+precondition(bySource.method.isEmpty && bySource.availableMethods == ["Bank"])
+print("Payment channel and eKash source checks passed")

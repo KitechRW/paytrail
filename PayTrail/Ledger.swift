@@ -289,7 +289,7 @@ struct Filters {
         : (interval.start <= e.date && e.date < interval.end)
       return (account.isEmpty || account == e.institution?.rawValue || account == e.accountLabel)
         && (period == "All time" || within)
-        && (method.isEmpty || e.method == method)
+        && (method.isEmpty || e.filterMethod == method)
         && (status.isEmpty || status == e.status) && (direction.isEmpty || direction == e.direction)
         && (category == nil || category == e.category) && (child == nil || child == e.child)
         && (query.isEmpty
@@ -588,7 +588,7 @@ extension Ledger {
   func recentRecipients(_ route: String) -> [Entry] {
     var seen = Set<String>()
     return Array(
-      entries.filter { $0.route == route && $0.status == "Successful" && $0.direction != "Income" }
+      entries.filter { $0.popupPayment != true && $0.route == route && $0.status == "Successful" && $0.direction != "Income" }
         .sorted { $0.date > $1.date }.filter {
           guard let number = recipientNumber($0.reference, method: $0.method) else { return false }
           return seen.insert(number).inserted
@@ -639,6 +639,7 @@ extension Entry {
   }
 
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
+    guard popupPayment != true else { return false }
     if unnumberedEKashReceipt {
       // Candidate for explicit review only. No account was supplied by the sender.
       guard let timestamp = confirmationDate, ride.quick == true, ride.status == "Pending",
@@ -706,6 +707,7 @@ extension Entry {
     return value
   }
   var shortcutKey: String? {
+    guard popupPayment != true else { return nil }
     guard status == "Successful",
       (isBKQuick && direction != "Income") ||
         (!smsOnly && direction == "Expense" && paymentRoutes.contains(route)),
@@ -1129,5 +1131,39 @@ extension Ledger {
       changed = true
     }
     return changed ? entry : nil
+  }
+}
+
+// Keep persisted route keys stable across template, preset and backup versions.
+let popupMethod = "MoMo Pay (Popup)"
+func paymentLabel(_ key: String) -> String {
+  switch key {
+  case "MoMo Pay": return "MoMo Code"
+  case "MTN MoMo": return "MoMo Transfer"
+  case "Bank": return "Bank Transfer"
+  default: return key
+  }
+}
+
+extension Entry {
+  var filterMethod: String { popupPayment == true ? popupMethod : method }
+  var paymentTitle: String {
+    if method == "Bank" { return "Bank Transfer · " + (institution?.rawValue ?? route) }
+    return popupPayment == true ? popupMethod : paymentLabel(route)
+  }
+}
+
+extension Filters {
+  var availableMethods: [String] {
+    switch BalanceSource(rawValue: account) {
+    case .bk: return ["eKash", "Bank"]
+    case .equity: return ["Bank"]
+    case .momo: return ["MoMo Pay", "MTN MoMo", "eKash", popupMethod]
+    case nil: return ["MoMo Pay", "MTN MoMo", "eKash", popupMethod, "Bank"]
+    }
+  }
+  mutating func selectAccount(_ value: String) {
+    account = value
+    if !availableMethods.contains(method) { method = "" }
   }
 }

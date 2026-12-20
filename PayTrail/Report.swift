@@ -70,7 +70,7 @@ enum Statement {
         ? filters.start.formatted(date: .numeric, time: .omitted) + " – "
           + filters.end.formatted(date: .numeric, time: .omitted) : filters.period
       let scope = [
-        range, filters.account, filters.direction, filters.method, filters.status,
+        range, filters.account, filters.direction, paymentLabel(filters.method), filters.status,
         book.name(filters.category),
         book.name(filters.child), filters.query,
       ].filter { !$0.isEmpty }
@@ -119,7 +119,7 @@ enum Statement {
           [
             entry.date.formatted(
               date: .numeric, time: entry.balance?.dayOnly == true ? .omitted : .shortened),
-            entry.route, entry.direction,
+            entry.paymentTitle, entry.direction,
             entry.status,
           ].joined(separator: "  ·  "), 36, y + 20, 523, 11, false, gray)
         line(

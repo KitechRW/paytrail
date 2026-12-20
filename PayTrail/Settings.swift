@@ -24,7 +24,7 @@ struct PaymentRoutePicker: View {
           set: { if $0 != method { route = paymentRoute($0, .momo) } }
       )) {
         ForEach(methods, id: \.self) { name in
-          Text(name == "MTN MoMo" ? "MTN MoMo Transfer" : name).tag(name)
+          Text(paymentLabel(name)).tag(name)
         }
       }
       .labelsHidden()
@@ -92,7 +92,7 @@ struct SettingsPage: View {
           NavigationLink {
             TemplateForm(value: template)
           } label: {
-            LabeledContent(template.name, value: template.route)
+            LabeledContent(template.name, value: paymentLabel(template.route))
           }
         }
         NavigationLink {

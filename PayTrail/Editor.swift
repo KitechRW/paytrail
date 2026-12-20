@@ -193,10 +193,10 @@ struct Editor: View {
         } else {
           DatePicker("Date", selection: $item.date)
         }
-        if item.destinationInstitution != nil || (item.smsOnly && !manualEKash) {
-          LabeledContent("Method", value: item.route)
+        if item.popupPayment == true || item.destinationInstitution != nil || (item.smsOnly && !manualEKash) {
+          LabeledContent("Method", value: item.paymentTitle)
         } else if methods.contains(item.method) {
-          Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
+          Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text(paymentLabel($0)).tag($0) } }
             .onChange(of: item.method) {
               item.templateKey = nil
               item.funding = item.method == "eKash" ? .momo : nil
@@ -298,7 +298,7 @@ struct Editor: View {
       Section {
         Button("Save transaction", action: save).bold()
         if original != nil {
-          if !item.smsOnly {
+          if !item.smsOnly && item.popupPayment != true {
             Button("Duplicate as pending") {
               item.id = UUID()
               item.date = Date()

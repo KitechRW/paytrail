@@ -18,7 +18,6 @@ struct QuickPayment: View {
     }
     return book
   }
-  var seed: Entry? = nil
   @State private var purpose = ""
   @State private var category: UUID?
   @State private var child: UUID?
@@ -26,10 +25,10 @@ struct QuickPayment: View {
   @State private var loaded = false
   private var choice: NamedTemplate? {
     let options = store.book.quickChoices
-    let key = selected.isEmpty ? (seed?.templateKey ?? seed?.route ?? preferred) : selected
+    let key = selected.isEmpty ? preferred : selected
     return options.first { $0.key == key }
       ?? options.first { $0.route == key }
-      ?? (seed == nil && selected.isEmpty ? options.first : nil)
+      ?? (selected.isEmpty ? options.first : nil)
   }
   @State private var fare = ""
   @State private var recipient = ""
@@ -110,9 +109,6 @@ struct QuickPayment: View {
       error = "Restore the archived Transport or Moto category first."
       return
     }
-    let favorite = book.favorites.first { $0.child == group.id && $0.actionPurpose == "Moto" }
-    let key = favorite?.templateKey ?? favorite?.route ?? choice?.key ?? preferred
-    selected = book.quickChoices.first { $0.key == key }?.key ?? choice?.key ?? ""
     stagedGroups = book.groups.filter { g in !store.book.groups.contains { $0.id == g.id } }
     motoID = group.id
     category = group.parent
@@ -154,52 +150,38 @@ struct QuickPayment: View {
     return e
   }
 
+  private func shortcutItems(_ entries: [Entry]) -> some View {
+    ForEach(entries) { action in
+      Button {
+        applyPreset(action)
+        field = .recipient
+      } label: {
+        Text(paymentBook.actionName(action))
+        Text([action.paymentTitle, action.templateKey == nil ? "" : paymentBook.templateName(action),
+              paymentBook.name(action.category), paymentBook.name(action.child)]
+          .filter { !$0.isEmpty }.joined(separator: " · "))
+      }
+    }
+  }
+
   private var presetControls: some View {
     let book = paymentBook
     let favorites = book.favorites
-    let moto = favorites.first { $0.child != nil && $0.child == book.motoCategoryID && $0.actionPurpose == "Moto" }
-    let options = favorites.filter { $0.id != moto?.id }
-    return VStack(alignment: .leading, spacing: 8) {
+    let pinned = favorites.filter { book.pins?.contains($0.shortcutKey ?? "") == true }
+    let frequent = favorites.filter { book.pins?.contains($0.shortcutKey ?? "") != true }
+    return VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("Quick actions").font(.headline)
-        Spacer()
-        if let entry = currentAction, let key = book.actionKey(entry) {
-          let pinned = book.pins?.contains(key) == true
-          Button {
-            field = nil
-            var next = book
-            next.toggleAction(entry)
-            _ = store.save(next)
-          } label: {
-            Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
-          }
+        Button(action: applyMoto) {
+          Label("Pay Moto", systemImage: "road.lanes")
         }
-      }
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          Button(action: applyMoto) {
-            Label("Pay Moto", systemImage: "road.lanes")
-              .padding(.horizontal, 12).frame(minHeight: 54)
-              .foregroundStyle(.white)
-              .background(pine, in: RoundedRectangle(cornerRadius: 12))
-          }
-          ForEach(options) { action in
-            let pinned = book.pins?.contains(action.shortcutKey ?? "") == true
-            Button {
-              applyPreset(action)
-              field = .recipient
-            } label: {
-              VStack(alignment: .leading, spacing: 3) {
-                Label(book.actionName(action), systemImage: pinned ? "pin.fill" : "arrow.clockwise")
-                Text(book.templateName(action) + " · " + book.name(action.category)).font(.caption)
-              }
-              .padding(.horizontal, 12).frame(minHeight: 54)
-              .foregroundStyle(pine)
-              .background(paymentMint, in: RoundedRectangle(cornerRadius: 12))
-            }
-          }
-        }.font(.subheadline.bold()).buttonStyle(.plain)
-      }
+        Spacer()
+        Menu {
+          Section("Pinned") { shortcutItems(pinned) }
+          Section("Frequently used") { shortcutItems(frequent) }
+        } label: {
+          Label("Shortcuts", systemImage: "bookmark")
+        }.disabled(favorites.isEmpty)
+      }.buttonStyle(.bordered).tint(brandAccent)
       LabeledContent("Purpose") {
         TextField("Purpose", text: $purpose).multilineTextAlignment(.trailing).focused(
           $field, equals: .purpose
@@ -225,6 +207,21 @@ struct QuickPayment: View {
               + " ⌄")
         }
       }
+      Divider()
+      if let entry = currentAction, let key = book.actionKey(entry) {
+        let saved = book.pins?.contains(key) == true
+        Button {
+          field = nil
+          var next = book
+          next.toggleAction(entry)
+          _ = store.save(next)
+        } label: {
+          Label(saved ? "Unpin shortcut" : "Pin this shortcut",
+                systemImage: saved ? "pin.slash" : "pin")
+        }
+      }
+      Text("Shortcuts save the method, account, template, purpose and category. You enter the recipient and amount each time.")
+        .font(.caption).foregroundStyle(.secondary)
     }.padding(14).background(
       Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
   }
@@ -256,7 +253,7 @@ struct QuickPayment: View {
           }.labelsHidden()
         }
       } else {
-        Text("Save a verified template for \(route) to use this method.").font(.footnote)
+        Text("Save a verified template for \(paymentLabel(route)) to use this method.").font(.footnote)
       }
       NavigationLink(choice == nil ? "Set up template" : "Manage templates") {
         SettingsPage(route: route)
@@ -370,7 +367,7 @@ struct QuickPayment: View {
           if let ride = store.book.entries.first(where: { $0.id == savedID }) {
             Label("Quick Pay", systemImage: "road.lanes").bold()
             Text(money(ride.amount)).font(.largeTitle.bold())
-            Text(ride.route + " · " + ride.reference)
+            Text(ride.paymentTitle + " · " + ride.reference)
             if ride.status == "Pending" {
               Text("Did the payment go through?").font(.headline)
               Text("Paste the SMS confirmation to add the recipient’s name and fee.").font(
@@ -428,7 +425,7 @@ struct QuickPayment: View {
     .onAppear {
       guard !loaded else { return }
       loaded = true
-      applyPreset(seed)
+      applyPreset(nil)
     }
   }
 }
@@ -446,7 +443,7 @@ struct RideReview: View {
         && message.matchesRide($0, categoryID: store.book.motoCategoryID)
     }.sorted { $0.date > $1.date }
     List {
-      Section(message.route) {
+      Section(message.paymentTitle) {
         LabeledContent("SMS status", value: message.status)
         Text(message.payee).font(.title3.bold())
         if message.merchantCode == nil && !message.reference.isEmpty { Text(message.reference) }
@@ -468,7 +465,7 @@ struct RideReview: View {
         )
         ForEach(matches) { ride in
           VStack(alignment: .leading, spacing: 10) {
-            Text(ride.route + " · " + ride.reference).font(.headline)
+            Text(ride.paymentTitle + " · " + ride.reference).font(.headline)
             if message.unnumberedEKashReceipt { Text(ride.direction + " · " + ride.purpose) }
             Text(ride.date, format: .dateTime.day().month().hour().minute().second())
             Text(ride.status + " · " + money(ride.amount))

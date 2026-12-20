@@ -224,13 +224,13 @@ struct Controls: View {
           + (f.account + f.method + f.status + f.direction + store.book.name(f.category) == ""
             ? "" : " • Active")
       ) {
-        Picker("Account", selection: $f.account) {
+        Picker("Account", selection: Binding(get: { f.account }, set: { f.selectAccount($0) })) {
           Text("All").tag("")
           ForEach(store.book.accountLabels, id: \.self) { Text($0) }
         }
         Picker("Method", selection: $f.method) {
           Text("All").tag("")
-          ForEach(methods + ["Bank"], id: \.self) { Text($0) }
+          ForEach(f.availableMethods, id: \.self) { Text(paymentLabel($0)).tag($0) }
         }
         Picker("Status", selection: $f.status) {
           Text("All").tag("")
@@ -274,7 +274,7 @@ struct EntryRow: View {
           .foregroundStyle(.secondary)
       }
       Text(
-        [store.book.name(entry.category), store.book.name(entry.child), entry.route].filter {
+        [store.book.name(entry.category), store.book.name(entry.child), entry.paymentTitle].filter {
           !$0.isEmpty
         }.joined(separator: " · "))
       HStack {
@@ -310,7 +310,7 @@ struct History: View {
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
                 if let key = store.book.actionKey(e) {
                   let pinned = store.book.pins?.contains(key) == true
-                  Button(pinned ? "Unpin action" : "Pin action") {
+                  Button(pinned ? "Unpin shortcut" : "Pin shortcut") {
                     var next = store.book
                     next.toggleAction(e)
                     _ = store.save(next)
@@ -395,7 +395,7 @@ struct Dashboard: View {
         ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: filters) }
       }
       .navigationDestination(isPresented: $showingPayment) {
-        QuickPayment(seed: store.book.favorites.first)
+        QuickPayment()
       }
   }
 }
