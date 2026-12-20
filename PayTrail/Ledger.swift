@@ -1167,3 +1167,28 @@ extension Filters {
     if !availableMethods.contains(method) { method = "" }
   }
 }
+
+struct RecipientMatch {
+  let label: String
+  let number: String
+  let routes: [String]
+
+  init?(_ raw: String) {
+    let ekash = [paymentRoute("eKash", .momo), bkEKash]
+    if let phone = recipientNumber(raw, method: "MTN MoMo") {
+      label = "Phone / eKash ID"
+      number = phone
+      routes = ["MTN MoMo"] + ekash
+    } else if let code = recipientNumber(raw, method: "MoMo Pay") {
+      label = "MoMo Code"
+      number = code
+      routes = ["MoMo Pay"]
+    } else if let account = recipientNumber(raw, method: "eKash") {
+      label = "Account / eKash ID"
+      number = account
+      routes = ekash
+    } else {
+      return nil
+    }
+  }
+}

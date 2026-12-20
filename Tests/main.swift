@@ -579,3 +579,14 @@ for payment in [fromBank, fromWallet] {
 bySource.selectAccount("Equity Bank")
 precondition(bySource.method.isEmpty && bySource.availableMethods == ["Bank"])
 print("Payment channel and eKash source checks passed")
+
+precondition(RecipientMatch("0012")?.routes == ["MoMo Pay"])
+precondition(RecipientMatch("00123456")?.number == "00123456")
+precondition(RecipientMatch("+250 700 000 000")?.routes == ["MTN MoMo", momoKey, bkKey])
+precondition(RecipientMatch("250700000000")?.number == "0700000000")
+precondition(RecipientMatch(sampleAccount)?.routes == [momoKey, bkKey])
+precondition(RecipientMatch("000000000000001")?.number == "000000000000001")
+for bad in ["", "0000", "123", "*182*8*1#", "07******00", "12345678901"] {
+  precondition(RecipientMatch(bad) == nil)
+}
+print("Recipient recognition checks passed")

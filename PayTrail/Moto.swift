@@ -114,10 +114,8 @@ struct QuickPayment: View {
     category = group.parent
     child = group.id
     purpose = "Moto ride"
-    recipient = ""
-    fare = ""
     error = ""
-    field = .recipient
+    field = recipient.isEmpty ? .recipient : .fare
   }
 
   private func applyPreset(_ action: Entry?) {
@@ -130,8 +128,6 @@ struct QuickPayment: View {
     purpose = action?.actionPurpose ?? ""
     if purpose.isEmpty { purpose = book.name(child ?? category) }
     if let action { selected = action.templateKey ?? action.route }
-    recipient = ""
-    fare = ""
   }
 
   private var currentAction: Entry? {
@@ -154,7 +150,7 @@ struct QuickPayment: View {
     ForEach(entries) { action in
       Button {
         applyPreset(action)
-        field = .recipient
+        field = recipient.isEmpty ? .recipient : .fare
       } label: {
         Text(paymentBook.actionName(action))
         Text([action.paymentTitle, action.templateKey == nil ? "" : paymentBook.templateName(action),
@@ -220,10 +216,72 @@ struct QuickPayment: View {
                 systemImage: saved ? "pin.slash" : "pin")
         }
       }
-      Text("Shortcuts save the method, account, template, purpose and category. You enter the recipient and amount each time.")
+      Text("A shortcut saves the template, purpose and category. It leaves the recipient and amount unchanged.")
         .font(.caption).foregroundStyle(.secondary)
     }.padding(14).background(
       Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+  }
+
+  private var recipientCard: some View {
+    let match = RecipientMatch(recipient)
+    let active = choice?.route ?? selected
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Recipient").font(.headline)
+        Spacer()
+        RecentRecipients(route: active) { entry in
+          recipient = entry.reference
+          field = fare.isEmpty ? .fare : nil
+        }.font(.subheadline)
+      }
+      HStack {
+        TextField("Code, phone, eKash ID or account", text: $recipient)
+          .keyboardType(.phonePad).focused($field, equals: .recipient)
+          .font(.body.monospacedDigit()).frame(minHeight: 44)
+          .accessibilityLabel("Recipient")
+        if !recipient.isEmpty {
+          Button {
+            recipient = ""
+            field = .recipient
+          } label: {
+            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+          }.accessibilityLabel("Clear recipient")
+        }
+      }
+      if let match {
+        Text(match.label + " · " + match.number).font(.subheadline.bold())
+        if !match.routes.contains(active) {
+          Text("Choose a payment method for this recipient.").font(.caption)
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack { routeButtons(match, active: active) }
+          VStack(alignment: .leading) { routeButtons(match, active: active) }
+        }
+      } else {
+        Text("Enter a 4–8 digit MoMo code, a Rwandan mobile number or a 12/15-digit account.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .tint(brandAccent).padding(14)
+    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+  }
+
+  private func routeButtons(_ match: RecipientMatch, active: String) -> some View {
+    ForEach(match.routes, id: \.self) { route in
+      let title = route == bkEKash ? "eKash · BK" :
+        (route == paymentRoute("eKash", .momo) ? "eKash · MoMo" : paymentLabel(route))
+      Button {
+        if active != route { selected = route }
+        error = ""
+        field = fare.isEmpty && choice != nil ? .fare : nil
+      } label: {
+        Text(title).font(.caption.bold()).fixedSize()
+          .padding(.horizontal, 9).frame(minHeight: 44)
+          .foregroundStyle(active == route ? Color.white : brandAccent)
+          .background(active == route ? pine : brandAccent.opacity(0.1),
+                      in: RoundedRectangle(cornerRadius: 12))
+      }.buttonStyle(.plain).accessibilityAddTraits(active == route ? .isSelected : [])
+    }
   }
 
   private var paymentOptions: some View {
@@ -234,7 +292,6 @@ struct QuickPayment: View {
         get: { route },
         set: { next in
           guard next != route else { return }
-          if paymentMethod(for: next) != paymentMethod(for: route) { recipient = "" }
           selected = next
           error = ""
           field = nil
@@ -271,11 +328,10 @@ struct QuickPayment: View {
     let base = paymentMethod(for: method)
     let accent = scheme == .dark ? Color.mint : pine
     VStack(alignment: .leading, spacing: 14) {
-      presetControls
       if method == bkEKash && choice?.pattern == bkShortcut {
         Text("Check the eKash ID and amount carefully. Calling the shortcut may complete the transfer immediately.")
           .font(.footnote)
-      } else if let ride { Text(ride.payee).font(.headline) }
+      }
       VStack(alignment: .leading, spacing: 10) {
         HStack {
           TextField("Amount", text: $fare).keyboardType(.numberPad).focused(
@@ -288,7 +344,7 @@ struct QuickPayment: View {
           ForEach(fares, id: \.self) { value in
             Button {
               fare = String(value)
-              field = .recipient
+              field = recipient.isEmpty ? .recipient : nil
             } label: {
               Text(value.formatted()).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -299,18 +355,9 @@ struct QuickPayment: View {
             }.buttonStyle(.plain)
           }
         }
-        Divider()
-        RecentRecipients(route: method) { entry in
-          recipient = entry.reference
-          field = nil
-        }
-        Text(base == "eKash" ? "eKash ID · " + recipientHint(base) : recipientHint(base)).font(.caption).foregroundStyle(
-          .secondary)
-        TextField(base == "MoMo Pay" ? "Enter code" : base == "eKash" ? "Phone or account number" : "Enter number", text: $recipient)
-          .keyboardType(.numberPad).focused($field, equals: .recipient)
-          .font(.title3.monospacedDigit()).frame(minHeight: 44)
       }.padding(16).background(
         Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+      presetControls
       if let option = choice, option.canCorrectToEKash(recipient) {
         VStack(alignment: .leading, spacing: 10) {
           Text("This template is set to phone transfers. Check that its code sends MTN MoMo to a bank account via eKash.")
@@ -327,8 +374,8 @@ struct QuickPayment: View {
       } else if let ride, let code = ride.launchCode(book.pattern(for: ride)),
         let url = Ledger.phoneURL(code)
       {
+        Text(ride.paymentTitle + " · " + ride.reference).font(.headline)
         if ride.isBKQuick {
-          LabeledContent("eKash ID", value: ride.reference)
           LabeledContent("Transfer", value: money(ride.amount))
           if choice?.pattern == bkShortcut {
             BKPaymentControls(transfer: ride) { destination in
@@ -404,6 +451,7 @@ struct QuickPayment: View {
             Text("This payment was removed.")
           }
         } else {
+          recipientCard
           paymentOptions
           if choice != nil { form }
         }
