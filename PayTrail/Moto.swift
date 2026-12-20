@@ -375,45 +375,117 @@ struct QuickPayment: View {
     }
   }
 
+  private func paymentSummary(_ ride: Entry) -> some View {
+    let icon = ride.status == "Pending" ? "clock" :
+      (ride.status == "Successful" ? "checkmark.circle" : "xmark.circle")
+    return VStack(alignment: .leading, spacing: 12) {
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          statusBadge(ride.status, icon: icon)
+          Spacer()
+          Text(ride.date, format: .dateTime.day().month().hour().minute())
+        }
+        VStack(alignment: .leading) {
+          statusBadge(ride.status, icon: icon)
+          Text(ride.date, format: .dateTime.day().month().hour().minute())
+        }
+      }.font(.subheadline).foregroundStyle(paymentMint)
+      Text(money(ride.amount)).font(.largeTitle.bold()).monospacedDigit()
+        .minimumScaleFactor(0.65).accessibilityIdentifier("paymentAmount")
+      Divider().overlay(.white.opacity(0.35))
+      summaryLine("Method", ride.paymentTitle)
+      summaryLine(ride.method == "MoMo Pay" ? "Merchant code" : "Recipient", ride.reference)
+      if ride.payee != ride.reference { summaryLine("Name", ride.payee) }
+      summaryLine("Category", store.book.name(ride.child ?? ride.category))
+      if ride.status == "Successful", let fee = ride.fee {
+        Divider().overlay(.white.opacity(0.35))
+        summaryLine("Service charge", money(fee))
+        summaryLine("Total paid", money(ride.cost))
+      }
+    }
+    .foregroundStyle(.white).padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    .background(pine, in: RoundedRectangle(cornerRadius: 20))
+  }
+
+  private func statusBadge(_ status: String, icon: String) -> some View {
+    Label(status, systemImage: icon).font(.subheadline.bold())
+      .foregroundStyle(pine).padding(.horizontal, 12).padding(.vertical, 6)
+      .background(paymentMint, in: Capsule())
+  }
+
+  @ViewBuilder private func summaryLine(_ title: String, _ value: String) -> some View {
+    if !value.isEmpty {
+      LabeledContent {
+        Text(value).fontWeight(.semibold).foregroundStyle(.white).multilineTextAlignment(.trailing)
+      } label: {
+        Text(title).foregroundStyle(paymentMint)
+      }
+    }
+  }
+
+  private func manualOutcome(_ status: String, icon: String, color: Color) -> some View {
+    Button { finish(status) } label: {
+      HStack(spacing: 12) {
+        Image(systemName: icon).font(.title3).foregroundStyle(color).frame(width: 24)
+        Text(status).font(.body.weight(.medium))
+        Spacer()
+        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+      }.frame(minHeight: 50).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel("Mark payment " + status)
+  }
+
+  private func pendingActions(_ ride: Entry) -> some View {
+    VStack(spacing: 14) {
+      VStack(alignment: .leading, spacing: 10) {
+        Label("Confirm with SMS", systemImage: "message.fill").font(.headline)
+          .foregroundStyle(brandAccent)
+        Text("Copy the provider’s SMS, then paste it here to review the recipient, fees and payment status.")
+          .font(.subheadline).foregroundStyle(.secondary)
+        SMSPaste(title: "Paste SMS") { value in
+          guard let message = MoneyMessage.parse(value),
+            message.matchesRide(ride, categoryID: store.book.motoCategoryID),
+            !message.repeatsConfirmation(in: store.book)
+          else {
+            error = "No new match. Check the amount, recipient, method and time."
+            return
+          }
+          error = ""
+          review = message
+        }
+        if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
+      }.padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+
+      VStack(alignment: .leading, spacing: 0) {
+        Text("Record the result manually").font(.headline).padding(.vertical, 12)
+        Divider()
+        manualOutcome("Successful", icon: "checkmark.circle.fill", color: brandAccent)
+        Divider()
+        manualOutcome("Failed", icon: "xmark.circle", color: .red)
+        Divider()
+        manualOutcome("Cancelled", icon: "minus.circle", color: .secondary)
+      }.padding(.horizontal, 16).padding(.bottom, 4)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+
+      Button { dismiss() } label: {
+        Label("Keep pending", systemImage: "clock").font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 44)
+      }.tint(brandAccent)
+    }
+  }
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         if let savedID {
           if let ride = store.book.entries.first(where: { $0.id == savedID }) {
-            Label("Quick Pay", systemImage: "road.lanes").bold()
-            Text(money(ride.amount)).font(.largeTitle.bold())
-            Text(ride.paymentTitle + " · " + ride.reference)
+            paymentSummary(ride)
             if ride.status == "Pending" {
-              Text("Did the payment go through?").font(.headline)
-              Text("Paste the SMS confirmation to add the recipient’s name and fee.").font(
-                .footnote
-              ).foregroundStyle(.secondary)
-              SMSPaste(title: "Paste payment confirmation") { value in
-                guard let message = MoneyMessage.parse(value),
-                  message.matchesRide(ride, categoryID: store.book.motoCategoryID),
-                  !message.repeatsConfirmation(in: store.book)
-                else {
-                  error = "No new match. Check the amount, recipient, method and time."
-                  return
-                }
-                error = ""
-                review = message
-              }
-              Button("Mark successful") { finish("Successful") }.buttonStyle(.borderedProminent)
-                .tint(pine)
-              HStack {
-                Button("Failed") { finish("Failed") }
-                Button("Cancelled") { finish("Cancelled") }
-              }.buttonStyle(.bordered)
-              Button("Keep pending") { dismiss() }
+              pendingActions(ride)
             } else {
-              Text(ride.status)
-              Text(ride.payee)
-              if let fee = ride.fee {
-                LabeledContent("Service charge", value: money(fee))
-                LabeledContent("Total paid", value: money(ride.cost)).bold()
-              }
-              Button("Done") { dismiss() }
+              Button { dismiss() } label: {
+                Text("Done").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+              }.buttonStyle(.borderedProminent).tint(pine)
             }
           } else {
             Text("This payment was removed.")
@@ -424,9 +496,10 @@ struct QuickPayment: View {
           shortcuts
           if let choice, Ledger.visibleRoutes(recipient).contains(choice.route) { form }
         }
-        if !error.isEmpty { Text(error).foregroundStyle(.red) }
+        if savedID == nil && !error.isEmpty { Text(error).foregroundStyle(.red) }
       }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
+    .id(savedID)
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if savedID == nil, let ride = payment(store.book), !ride.isBKQuick,
          let code = ride.launchCode(store.book.pattern(for: ride)), let url = Ledger.phoneURL(code) {
@@ -446,7 +519,7 @@ struct QuickPayment: View {
     }
     .scrollDismissesKeyboard(.interactively)
     .background(Color(uiColor: .systemGroupedBackground))
-    .navigationTitle("Quick Pay")
+    .navigationTitle(savedID == nil ? "Quick Pay" : "Payment status")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if field != nil {
