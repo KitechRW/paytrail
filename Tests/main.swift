@@ -503,7 +503,7 @@ precondition(networks.templatesForPayment("MTN MoMo").isEmpty)
 for source in [BalanceSource.bk, .momo] {
   let route = paymentRoute("eKash", source)
   precondition(paymentMethod(for: route) == "eKash")
-  for number in ["0700000000", "+250700000000", sampleAccount, "000000000000001"] {
+  for number in ["0012", "00012345", "0700000000", "+250700000000", sampleAccount, "000000000000001"] {
     var transfer = (source == .bk ? networks.bkTransfer(amount: "1000", recipient: number)
       : networks.motoRide(fare: "1000", recipient: number, method: route))!
     transfer.quick = true
@@ -580,7 +580,7 @@ bySource.selectAccount("Equity Bank")
 precondition(bySource.method.isEmpty && bySource.availableMethods == ["Bank"])
 print("Payment channel and eKash source checks passed")
 
-precondition(RecipientMatch("0012")?.routes == ["MoMo Pay"])
+precondition(RecipientMatch("0012")?.routes == ["MoMo Pay", momoKey, bkKey])
 precondition(RecipientMatch("00123456")?.number == "00123456")
 precondition(RecipientMatch("+250 700 000 000")?.routes == ["MTN MoMo", momoKey, bkKey])
 precondition(RecipientMatch("250700000000")?.number == "0700000000")
@@ -590,3 +590,12 @@ for bad in ["", "0000", "123", "*182*8*1#", "07******00", "12345678901"] {
   precondition(RecipientMatch(bad) == nil)
 }
 print("Recipient recognition checks passed")
+
+for code in ["0012", "00123", "001234", "0012345", "00123456"] {
+  let bk = networks.bkTransfer(amount: "900", recipient: code)!
+  precondition(bk.bkPaymentURL(pin: testBKPin)?.absoluteString.contains("*4*\(code)*1*900") == true)
+  let mt = networks.motoRide(fare: "900", recipient: code, method: momoKey)!
+  precondition(mt.code(networks.pattern(for: mt)) == "*182*1*\(code)*900#")
+  precondition(!customBank.canCorrectToEKash(code))
+}
+print("eKash code checks passed for both sources")

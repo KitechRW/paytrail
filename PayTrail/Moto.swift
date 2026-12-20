@@ -258,7 +258,7 @@ struct QuickPayment: View {
           VStack(alignment: .leading) { routeButtons(match, active: active) }
         }
       } else {
-        Text("Enter a 4–8 digit MoMo code, a Rwandan mobile number or a 12/15-digit account.")
+        Text("Enter a 4–8 digit MoMo or eKash code, a Rwandan mobile number or a 12/15-digit account.")
           .font(.caption).foregroundStyle(.secondary)
       }
     }

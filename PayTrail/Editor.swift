@@ -254,7 +254,7 @@ struct Editor: View {
         }
         if item.institution != .equity {
           VStack(alignment: .leading, spacing: 4) {
-            Text(item.method == "MoMo Pay" ? "MoMo merchant code" : "Phone or account number").font(
+            Text(item.method == "MoMo Pay" ? "MoMo merchant code" : item.method == "eKash" ? "eKash ID" : "Phone or account number").font(
               .caption
             ).foregroundStyle(.secondary)
             TextField(recipientHint(item.method), text: $item.reference).keyboardType(.phonePad)

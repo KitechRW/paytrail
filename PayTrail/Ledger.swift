@@ -63,7 +63,9 @@ func recipientNumber(_ raw: String, method: String) -> String? {
   }
   let n = text.filter { $0 != " " && $0 != "-" }
   guard n.contains(where: { $0 != "0" && $0 != "+" }) else { return nil }
-  if method == "MoMo Pay" { return !n.hasPrefix("+") && (4...8).contains(n.count) ? n : nil }
+  if (method == "MoMo Pay" || method == "eKash") && (4...8).contains(n.count) {
+    return n.hasPrefix("+") ? nil : n
+  }
   if method == "Bank"
     || (method == "eKash" && (n.count == 15 || (n.count == 12 && !n.hasPrefix("2507"))))
   {
@@ -77,7 +79,7 @@ func recipientNumber(_ raw: String, method: String) -> String? {
 
 func recipientHint(_ method: String) -> String {
   if method == "MoMo Pay" { return "4–8 digit merchant code" }
-  if method == "eKash" { return "Rwandan mobile or 12/15-digit account" }
+  if method == "eKash" { return "4–8 digit code, mobile or 12/15-digit account" }
   if method == "Bank" { return "12 or 15-digit account" }
   return "Rwandan mobile, 07… or +2507…"
 }
@@ -853,7 +855,7 @@ extension NamedTemplate {
   func canCorrectToEKash(_ recipient: String) -> Bool {
     route == "MTN MoMo" && key != route &&
       recipientNumber(recipient, method: route) == nil &&
-      recipientNumber(recipient, method: "eKash") != nil
+      recipientNumber(recipient, method: "Bank") != nil
   }
 
   var key: String { name == route ? route : id.uuidString }
@@ -1180,9 +1182,9 @@ struct RecipientMatch {
       number = phone
       routes = ["MTN MoMo"] + ekash
     } else if let code = recipientNumber(raw, method: "MoMo Pay") {
-      label = "MoMo Code"
+      label = "MoMo Code / eKash ID"
       number = code
-      routes = ["MoMo Pay"]
+      routes = ["MoMo Pay"] + ekash
     } else if let account = recipientNumber(raw, method: "eKash") {
       label = "Account / eKash ID"
       number = account
