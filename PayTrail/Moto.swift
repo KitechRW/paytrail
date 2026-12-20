@@ -425,12 +425,13 @@ struct QuickPayment: View {
 
   private func manualOutcome(_ status: String, icon: String, color: Color) -> some View {
     Button { finish(status) } label: {
-      HStack(spacing: 12) {
-        Image(systemName: icon).font(.title3).foregroundStyle(color).frame(width: 24)
-        Text(status).font(.body.weight(.medium))
-        Spacer()
-        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-      }.frame(minHeight: 50).contentShape(Rectangle())
+      VStack(spacing: 6) {
+        Image(systemName: icon).font(.title2).foregroundStyle(color)
+        Text(status).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7)
+      }
+      .frame(maxWidth: .infinity, minHeight: 72)
+      .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+      .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel("Mark payment " + status)
   }
 
@@ -458,13 +459,12 @@ struct QuickPayment: View {
 
       VStack(alignment: .leading, spacing: 0) {
         Text("Record the result manually").font(.headline).padding(.vertical, 12)
-        Divider()
-        manualOutcome("Successful", icon: "checkmark.circle.fill", color: brandAccent)
-        Divider()
-        manualOutcome("Failed", icon: "xmark.circle", color: paymentAmber)
-        Divider()
-        manualOutcome("Cancelled", icon: "minus.circle", color: .secondary)
-      }.padding(.horizontal, 16).padding(.bottom, 4)
+        HStack(spacing: 8) {
+          manualOutcome("Successful", icon: "checkmark.circle.fill", color: brandAccent)
+          manualOutcome("Failed", icon: "xmark.circle", color: paymentAmber)
+          manualOutcome("Cancelled", icon: "minus.circle", color: .secondary)
+        }
+      }.padding(.horizontal, 12).padding(.bottom, 12)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
 
       Button { dismiss() } label: {
