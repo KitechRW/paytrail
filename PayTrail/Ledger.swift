@@ -93,12 +93,18 @@ struct Entry: Codable, Identifiable {
   var confirmationID: String?
   var popupPayment: Bool?
   var externalID: String?
+  var destinationInstitution: String?
+  var unnumberedEKashReceipt: Bool {
+    importedMessage == true && method == "eKash" && funding == .momo &&
+      destinationInstitution != nil && confirmationID != nil && reference.isEmpty
+  }
   var paymentReference: String?
   var merchantCode: String? {
     method == "MoMo Pay" ? recipientNumber(reference, method: method) : nil
   }
   var receiptDetails: [String] {
     [
+      destinationInstitution.map { "Destination " + $0 },
       confirmationID.map { "Transaction ID " + $0 }, externalID.map { "ET ID " + $0 },
       paymentReference.map { "Reference " + $0 }, merchantCode.map { "MoMo code " + $0 },
     ].compactMap { $0 }
@@ -372,6 +378,29 @@ enum MoneyMessage {
     func snapshot(_ date: Date) -> StatementBalance? {
       reported.map { StatementBalance(source: bank ? .bk : .momo, amount: $0, date: date) }
     }
+    // The MoMo wallet reports its own balance, regardless of the destination bank.
+    if !groups(#"^TransactionId: *[0-9]+ Your payment of .* with token and ET Id:"#).isEmpty {
+      let iso = ISO8601DateFormatter()
+      iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      guard let fields = groups(
+        #"^TransactionId: *([0-9]{5,40}) Your payment of ([0-9,]+) RWF to (.{1,120}?) at (.{1,120}?) with token and ET Id: *(?:([A-Z0-9_-]{3,64}) )?(SUCCESSFUL|FAILED|DECLINED|UNSUCCESSFUL) at ([0-9T:.+Z-]+)\. *Fee: *[0-9,]+ RWF\. *Balance:? *[0-9,]+ RWF\.?$"#
+      ).first, let amount = rwf(fields[1]), amount > 0, let fee, amount <= Int.max - fee,
+        let date = iso.date(from: fields[6]) ?? ISO8601DateFormatter().date(from: fields[6]),
+        let balance = snapshot(date)
+      else { return nil }
+      var entry = Entry(amount: amount, date: date, method: "eKash",
+        status: fields[5].uppercased() == "SUCCESSFUL" ? "Successful" : "Failed",
+        direction: "Transfer", payee: fields[2], purpose: "eKash transfer")
+      entry.funding = .momo
+      entry.destinationInstitution = fields[3]
+      entry.confirmationID = fields[0]
+      entry.externalID = fields[4].isEmpty ? nil : fields[4]
+      entry.confirmationDate = date
+      entry.importedMessage = true
+      entry.fee = fee
+      entry.balance = balance
+      return entry
+    }
     if bank {
       guard
         let b = groups(
@@ -610,6 +639,14 @@ extension Entry {
   }
 
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
+    if unnumberedEKashReceipt {
+      // Candidate for explicit review only. No account was supplied by the sender.
+      guard let timestamp = confirmationDate, ride.quick == true, ride.status == "Pending",
+        ride.importedMessage != true, ride.direction != "Income", ride.route == route,
+        ride.amount == amount, recipientNumber(ride.reference, method: "eKash") != nil
+      else { return false }
+      return (-120...1800).contains(timestamp.timeIntervalSince(ride.date))
+    }
     if smsOnly || ride.smsOnly {
       guard ride.isBKQuick, institution == .bk, route == bkEKash else { return false }
     }
@@ -634,6 +671,7 @@ extension Ledger {
       sms.matchesRide(entries[i], categoryID: motoCategoryID)
     else { return nil }
     var result = self
+    result.entries[i].destinationInstitution = sms.destinationInstitution
     result.entries[i].payee = sms.payee
     result.entries[i].balance = sms.balance
     if sms.accountSuffix != nil { result.entries[i].accountSuffix = sms.accountSuffix }

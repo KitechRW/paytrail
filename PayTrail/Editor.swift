@@ -77,7 +77,7 @@ struct Editor: View {
       return
     }
     if (!item.smsOnly || manualEKash) && methods.contains(item.method) && item.direction != "Income"
-      && (item.importedMessage != true || item.method == "eKash")
+      && (item.importedMessage != true || item.method == "eKash") && !item.unnumberedEKashReceipt
     {
       if item.method == "eKash" && item.funding == nil {
         problem = "Choose where to pay from."
@@ -136,6 +136,9 @@ struct Editor: View {
                 .foregroundStyle(.red)
             }
           }
+          if let destination = item.destinationInstitution {
+            LabeledContent("Destination", value: destination)
+          }
           if let suffix = item.counterpartySuffix {
             LabeledContent(
               item.direction == "Income" ? "Sender account" : "Recipient account",
@@ -151,13 +154,13 @@ struct Editor: View {
           }
           if item.status == "Successful", let balance = item.balance {
             LabeledContent(balance.source.rawValue + " balance", value: balance.display)
-            Text("Check the direction. Choose Transfer for money moved between your accounts.")
+            Text("Choose Expense for purchases or Transfer for money moved between accounts.")
               .font(.footnote)
           }
           if let fee = item.fee {
             LabeledContent("Service charge", value: money(fee - (item.smsFee ?? 0)))
             if let sms = item.smsFee { LabeledContent("SMS alert charge", value: money(sms)) }
-            if item.status == "Successful", item.direction == "Expense", let value = Int(amount),
+            if item.status == "Successful", item.direction == "Expense" || item.destinationInstitution != nil, let value = Int(amount),
               value > 0,
               value <= Int.max - fee
             {
@@ -190,7 +193,7 @@ struct Editor: View {
         } else {
           DatePicker("Date", selection: $item.date)
         }
-        if item.smsOnly && !manualEKash {
+        if item.destinationInstitution != nil || (item.smsOnly && !manualEKash) {
           LabeledContent("Method", value: item.route)
         } else if methods.contains(item.method) {
           Picker("Method", selection: $item.method) { ForEach(methods, id: \.self) { Text($0) } }
@@ -303,6 +306,7 @@ struct Editor: View {
               item.confirmationID = nil
               item.popupPayment = nil
               item.externalID = nil
+              item.destinationInstitution = nil
               item.paymentReference = nil
               item.confirmationDate = nil
               item.accountSuffix = nil

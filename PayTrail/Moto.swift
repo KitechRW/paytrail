@@ -449,7 +449,7 @@ struct RideReview: View {
       Section(message.route) {
         LabeledContent("SMS status", value: message.status)
         Text(message.payee).font(.title3.bold())
-        if message.merchantCode == nil { Text(message.reference) }
+        if message.merchantCode == nil && !message.reference.isEmpty { Text(message.reference) }
         ForEach(message.receiptDetails, id: \.self) { detail in
           Text(detail).font(.footnote).textSelection(.enabled)
         }
@@ -462,11 +462,14 @@ struct RideReview: View {
       }
       Section {
         Text(
-          "Check the name, amount and time. Choose the payment to update. This sets its status to \(message.status) without adding another entry."
+          message.unnumberedEKashReceipt
+          ? "The SMS omits the account number. Check the beneficiary and destination before linking. The payment keeps its original expense or transfer classification."
+          : "Check the name, amount and time. Choose the payment to update. This sets its status to \(message.status) without adding another entry."
         )
         ForEach(matches) { ride in
           VStack(alignment: .leading, spacing: 10) {
             Text(ride.route + " · " + ride.reference).font(.headline)
+            if message.unnumberedEKashReceipt { Text(ride.direction + " · " + ride.purpose) }
             Text(ride.date, format: .dateTime.day().month().hour().minute().second())
             Text(ride.status + " · " + money(ride.amount))
             Button(
@@ -484,7 +487,7 @@ struct RideReview: View {
           Text("The payment changed. Check Transactions before trying again.").foregroundStyle(.red)
         }
       } header: {
-        Text(matches.count == 1 ? "Matching payment" : "Choose a matching payment")
+        Text(message.unnumberedEKashReceipt ? "Possible matches" : (matches.count == 1 ? "Matching payment" : "Choose a matching payment"))
       }
       NavigationLink("Record as a different transaction") {
         Editor(initial: message) { _ in finished() }

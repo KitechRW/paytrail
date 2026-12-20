@@ -61,6 +61,8 @@ Tap Overview → Quick Pay → Pay Moto. The preset selects Transport → Moto a
 
 Paste a confirmation on the pending Moto screen, from New or through Shortcuts. A matching pending or successful ride can be updated after review. The payment method, outgoing amount and normalized recipient must agree, and the SMS timestamp must be within two minutes before or thirty minutes after the ride record. Check the suggested ride before confirming. The ledger keeps its original ID, receipt and classification. Choose a different transaction only for a genuinely separate payment.
 
+MoMo eKash receipts with a destination institution and no recipient number can be saved without an account. Review possible pending matches by route, amount and time. Only link after checking the beneficiary and institution. The balance belongs to MoMo.
+
 ## Payment methods and recipients
 
 Quick Pay supports MTN MoMo, MoMo Pay and eKash from MoMo or BK. For BK, verify the recipient, amount and SIM before calling. The direct shortcut uses a masked 4–6 digit PIN for this payment. Calling may transfer funds immediately. PayTrail clears the field before handing off to Phone. The dial string includes the PIN and iOS may display or retain it. Choose **Open BK menu** to enter the PIN directly in the bank menu via `*334#`. Paste the BK SMS to reconcile the pending transfer.

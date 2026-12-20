@@ -519,3 +519,32 @@ for source in [BalanceSource.bk, .momo] {
   }
 }
 print("eKash funding, template filtering and pin restore checks passed")
+
+let outgoingEKash = "TransactionId: 12345678901 Your payment of 1000 RWF to SAMPLE PERSON at BANK OF KIGALI with token and ET Id:  SUCCESSFUL at 2026-12-20T08:20:20.807+02:00.Fee: 20 RWF. Balance 12352 RWF."
+let outgoingReceipt = MoneyMessage.parse(outgoingEKash)!
+precondition(outgoingReceipt.unnumberedEKashReceipt && outgoingReceipt.externalID == nil)
+precondition(outgoingReceipt.status == "Successful" && outgoingReceipt.direction == "Transfer")
+precondition(outgoingReceipt.route == momoKey && outgoingReceipt.confirmationID == "12345678901")
+precondition(outgoingReceipt.payee == "SAMPLE PERSON" && outgoingReceipt.destinationInstitution == "BANK OF KIGALI")
+precondition(outgoingReceipt.amount == 1000 && outgoingReceipt.fee == 20 && outgoingReceipt.cost == 1020)
+precondition(outgoingReceipt.balance?.source == .momo && outgoingReceipt.balance?.amount == 12352)
+precondition(Int(outgoingReceipt.date.timeIntervalSince1970) == Int(ISO8601DateFormatter().date(from: "2026-12-20T06:20:20Z")!.timeIntervalSince1970))
+let otherBank = outgoingEKash.replacingOccurrences(of: "BANK OF KIGALI", with: "EXAMPLE BANK")
+  .replacingOccurrences(of: "  SUCCESSFUL", with: " TEST-001 SUCCESSFUL")
+let otherReceipt = MoneyMessage.parse(otherBank)!
+precondition(otherReceipt.destinationInstitution == "EXAMPLE BANK" && otherReceipt.externalID == "TEST-001")
+precondition(MoneyMessage.parse(outgoingEKash.replacingOccurrences(of: "SUCCESSFUL", with: "FAILED"))?.status == "Failed")
+precondition(MoneyMessage.parse(outgoingEKash.replacingOccurrences(of: "SUCCESSFUL", with: "PENDING")) == nil)
+var candidate = paymentToBank
+candidate.date = outgoingReceipt.date.addingTimeInterval(-40)
+let linkedBook = correctedBook.startingQuick(candidate)!.linkingRide(candidate.id, to: outgoingReceipt)!
+precondition(linkedBook.entries.count == 1 && linkedBook.entries[0].reference == sampleAccount)
+precondition(linkedBook.entries[0].destinationInstitution == "BANK OF KIGALI")
+precondition(linkedBook.latestBalance(.bk) == nil && linkedBook.latestBalance(.momo)?.amount == 12352)
+precondition(outgoingReceipt.repeatsConfirmation(in: linkedBook))
+candidate.funding = .bk
+precondition(!outgoingReceipt.matchesRide(candidate, categoryID: nil))
+candidate.funding = .momo
+candidate.date = outgoingReceipt.date.addingTimeInterval(-1900)
+precondition(!outgoingReceipt.matchesRide(candidate, categoryID: nil))
+print("MoMo eKash bank receipts and reviewed linking passed")
