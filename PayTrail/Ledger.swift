@@ -646,7 +646,7 @@ extension Entry {
   func matchesRide(_ ride: Entry, categoryID: UUID?) -> Bool {
     guard popupPayment != true else { return false }
     if unnumberedEKashReceipt {
-      // Candidate for explicit review only. No account was supplied by the sender.
+      // The wider review window is narrowed for automatic linking in SMSBatch.
       guard let timestamp = confirmationDate, ride.quick == true, ride.status == "Pending",
         ride.importedMessage != true, ride.direction != "Income", ride.route == route,
         ride.amount == amount, recipientNumber(ride.reference, method: "eKash") != nil
@@ -1385,7 +1385,9 @@ struct SMSBatch {
       if !candidates.isEmpty || !possible.isEmpty {
         if candidates.count == 1, possible.count == 1, let target = candidates.first,
            target.id == possible.first?.id, target.status == "Pending", target.quick == true,
-           !sms.reference.isEmpty, !sms.unnumberedEKashReceipt,
+           !sms.reference.isEmpty || (sms.unnumberedEKashReceipt &&
+             (0...300).contains(sms.date.timeIntervalSince(target.date)) &&
+             (target.destinationInstitution == nil || target.destinationInstitution == sms.destinationInstitution)),
            let next = ledger.linkingRide(target.id, to: sms) {
           ledger = next
           linked.append(sms)

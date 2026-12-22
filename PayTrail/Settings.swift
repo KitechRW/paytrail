@@ -195,7 +195,6 @@ struct SettingsPage: View {
           Task {
             guard await authorize("Replace local records") else { store.error = "Device authentication required."; return }
             if store.save(next) {
-              UserDefaults.standard.removeObject(forKey: "automaticSMS")
               store.resetID = UUID()
             }
           }
@@ -209,7 +208,7 @@ struct SettingsPage: View {
           Task {
             guard await authorize("Erase all records") else { store.error = "Device authentication required."; return }
             if store.save(Ledger()) {
-              UserDefaults.standard.removeObject(forKey: "automaticSMS")
+              UserDefaults.standard.removeObject(forKey: "reviewEverySMS")
               MoneyInbox.shared.resetQueue()
               store.resetID = UUID()
             }

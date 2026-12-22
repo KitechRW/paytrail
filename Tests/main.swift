@@ -688,7 +688,23 @@ precondition(jsonArchive.messages.count == 2)
 precondition((try? SMSFile(Data(repeating: 1, count: 2_000_001))) == nil)
 candidate.date = outgoingReceipt.date.addingTimeInterval(-40)
 let linkedBatch = SMSBatch(correctedBook.startingQuick(candidate)!, [outgoingReceipt])
-precondition(linkedBatch.review.count == 1 && linkedBatch.added.isEmpty)
+precondition(linkedBatch.linked.count == 1 && linkedBatch.review.isEmpty && linkedBatch.added.isEmpty)
+let smallReceipt = MoneyMessage.parse(outgoingEKash.replacingOccurrences(of: "1000 RWF", with: "500 RWF")
+  .replacingOccurrences(of: "12352 RWF", with: "232 RWF"))!
+candidate.amount = 500
+let quickBook = correctedBook.startingQuick(candidate)!
+let savedSMS = SMSBatch(quickBook, [smallReceipt, smallReceipt])
+precondition(savedSMS.ledger.valid && savedSMS.linked.count == 1 && savedSMS.duplicates == 1)
+precondition(savedSMS.ledger.entries.count == 1 && savedSMS.ledger.entries[0].status == "Successful")
+precondition(savedSMS.ledger.entries[0].fee == 20 && savedSMS.ledger.latestBalance(.momo)?.amount == 232)
+precondition(SMSBatch(Ledger(), [smallReceipt]).added.count == 1)
+candidate.date = smallReceipt.date.addingTimeInterval(-301)
+precondition(SMSBatch(correctedBook.startingQuick(candidate)!, [smallReceipt]).review.count == 1)
+candidate.date = smallReceipt.date.addingTimeInterval(-15)
+candidate.id = UUID()
+var twoQuick = quickBook
+twoQuick.entries.append(candidate)
+precondition(SMSBatch(twoQuick, [smallReceipt]).review.count == 1)
 var matching = bkPending
 matching.status = "Pending"
 let automaticMatch = SMSBatch(Ledger(groups: bkBook.groups, entries: [matching]), [bankEntry])

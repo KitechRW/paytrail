@@ -83,7 +83,7 @@ extension MoneyInbox {
     do {
       let entries = try SMSQueue.read()
       waiting = entries
-      guard !entries.isEmpty, UserDefaults.standard.bool(forKey: "automaticSMS") else { return }
+      guard !entries.isEmpty, !UserDefaults.standard.bool(forKey: "reviewEverySMS") else { return }
       let result = SMSBatch(store.book, entries)
       let count = result.added.count + result.linked.count
       if count > 0 && !store.save(result.ledger) { return }

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 struct SMSImports: View {
   @EnvironmentObject private var store: Store
   @ObservedObject private var inbox = MoneyInbox.shared
-  @AppStorage("automaticSMS") private var automatic = false
+  @AppStorage("reviewEverySMS") private var reviewEverySMS = false
   @AppStorage("maskNumbers") private var mask = true
   @State private var outstanding = [Entry]()
   @State private var importing = false
@@ -63,9 +63,9 @@ struct SMSImports: View {
   var body: some View {
     List {
       Section("Incoming messages") {
-        Toggle("Auto-save clear matches", isOn: $automatic)
-          .onChange(of: automatic) { if automatic { inbox.refresh(store) } }
-        Text("Shortcuts queues supported receipts locally. Auto-save adds new records and links unique pending matches when PayTrail is unlocked. Check your sender filters first.").font(.footnote)
+        Toggle("Review every SMS", isOn: $reviewEverySMS)
+          .onChange(of: reviewEverySMS) { if !reviewEverySMS { inbox.refresh(store) } }
+        Text("PayTrail automatically records supported receipts from Shortcuts when unlocked. Conflicting matches stay here for review. Limit your automation to trusted senders.").font(.footnote)
         DisclosureGroup("Set up in Apple Shortcuts") {
           Text("Create a personal Message automation for a trusted provider. Filter by sender and a receipt phrase. Select Run Immediately if available. Add Import payment SMS and set Message content to the incoming message’s Content. Never forward PINs or security codes.")
         }

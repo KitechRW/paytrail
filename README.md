@@ -62,11 +62,11 @@ In Messages, copy a single English RWF transfer or payment confirmation. In PayT
 
 ### Local SMS imports
 
-In **Settings → SMS imports**, start with auto-save off. In Apple Shortcuts create a personal **Message** automation. Choose a trusted provider sender and a specific receipt phrase like “RWF transferred to”. Select **Run Immediately** if available. Add PayTrail’s **Import payment SMS** action and set **Message content** to the incoming Shortcut Input’s Content. Repeat for the receipt types you use. Never forward PINs or security codes. iOS may require unlocking.
+In Apple Shortcuts create a personal **Message** automation. Choose a trusted provider sender and a specific receipt phrase like “RWF transferred to”. Select **Run Immediately** if available. Add PayTrail’s **Import payment SMS** action and set **Message content** to the incoming Shortcut Input’s Content. Repeat for the receipt types you use. Never forward PINs or security codes. iOS may require unlocking.
 
-Open PayTrail and review queued receipts. The action stores parsed fields locally, without saving the SMS body. After checking your filters, optionally enable **Auto-save clear matches** to record supported new receipts and link unique pending Quick Pay matches when PayTrail is active and unlocked. Ambiguous receipts stay in review. SMS text is not authenticated proof of payment. **Review M-Money confirmation** still opens a single unsaved receipt.
+**Import payment SMS** queues parsed fields locally without saving the SMS body. When active and unlocked, PayTrail automatically records supported receipts and links unique pending Quick Pay matches. Ambiguous receipts stay in review. To opt out, enable **Settings → SMS imports → Review every SMS**. SMS text cannot authenticate the sender. **Review M-Money confirmation** still opens a single unsaved receipt.
 
-For history, use **Choose SMS file** with UTF-8 text (one complete SMS per line) or a JSON array of SMS strings, up to 500 messages and 2 MB. Review the preview before saving. PayTrail cannot read the iPhone Messages inbox or extract an Apple backup. The original file stays where you selected it. Clearing all data clears the local queue. Restoring a backup disables auto-save.
+For history, use **Choose SMS file** with UTF-8 text (one complete SMS per line) or a JSON array of SMS strings, up to 500 messages and 2 MB. Review the preview before saving. PayTrail cannot read the iPhone Messages inbox or extract an Apple backup. The original file stays where you selected it. Clearing all data clears the local queue. Restoring a backup preserves the review preference.
 
 The parser runs locally and does not authenticate the sender. Never pass PINs, passwords, OTPs or unrelated texts. PayTrail does not save raw messages. Matching transaction IDs are blocked. For transfers without an ID the fallback checks the same reference, amount, direction and timestamp, so edits or missing fields can prevent a match.
 
@@ -77,7 +77,7 @@ Select Transport → Moto under Quick Pay → Customize if you have created that
 
 Paste a confirmation on the pending Moto screen, from New or through Shortcuts. A matching pending or successful ride can be updated after review. The payment method, outgoing amount and normalized recipient must agree, and the SMS timestamp must be within two minutes before or thirty minutes after the ride record. Check the suggested ride before confirming. The ledger keeps its original ID, receipt and classification. Choose a different transaction only for a genuinely separate payment.
 
-MoMo eKash receipts with a destination institution and no recipient number can be saved without an account. Review possible pending matches by route, amount and time. Only link after checking the beneficiary and institution. The balance belongs to MoMo.
+MoMo eKash receipts with a destination institution and no recipient number can be saved without an account. Shortcuts can link a transaction ID to one pending Quick Pay with the same route and amount within five minutes of initiation. Conflicting matches require review. The balance belongs to MoMo.
 
 ## Payment methods and recipients
 
