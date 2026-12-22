@@ -55,7 +55,7 @@ struct SMSImports: View {
   private func row(_ entry: Entry) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(privateLabel(entry.payee, masked: mask)).bold()
-      Text(entry.paymentTitle + " · " + money(entry.amount))
+      Text(entry.paymentTitle + " · " + (entry.usdDisplay ?? money(entry.amount)))
       Text(entry.date.formatted() + " · " + entry.status).font(.caption)
     }
   }

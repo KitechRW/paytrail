@@ -275,10 +275,10 @@ struct EntryRow: View {
       HStack {
         Text(privateLabel(entry.payee, masked: mask))
         Spacer()
-        Text(money(entry.direction == "Expense" ? entry.cost : entry.amount)).monospacedDigit()
+        Text(entry.usdDisplay ?? money(entry.direction == "Expense" ? entry.cost : entry.amount)).monospacedDigit()
       }.font(.headline)
       if let fee = entry.fee {
-        Text("Amount " + money(entry.amount) + " · Fee " + money(fee)).font(.caption)
+        Text("Amount " + (entry.usdDisplay ?? money(entry.amount)) + " · Fee " + money(fee)).font(.caption)
           .foregroundStyle(.secondary)
       }
       Text(

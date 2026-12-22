@@ -119,7 +119,7 @@ enum Statement {
         space(70)
         line(entry.payee, 36, y, 275, 13, true, ink)
         line(
-          money(entry.direction == "Expense" ? entry.cost : entry.amount), 325, y, 235, 13, true,
+          entry.usdDisplay ?? money(entry.direction == "Expense" ? entry.cost : entry.amount), 325, y, 235, 13, true,
           ink)
         line(
           [

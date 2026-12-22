@@ -86,7 +86,16 @@ func recipientHint(_ method: String) -> String {
 
 struct Entry: Codable, Identifiable {
   var id = UUID()
-  var amount = 0
+  var amount = 0 // RWF principal only
+  var usdCents: Int?
+  var usdDisplay: String? {
+    usdCents.map { String($0 / 100) + String(format: ".%02d USD", $0 % 100) }
+  }
+  var validPrincipal: Bool {
+    guard let usdCents else { return amount > 0 }
+    return usdCents > 0 && amount == 0 && method == "Bank" && direction == "Transfer"
+      && importedMessage == true && balance?.source == .bk && confirmationID != nil
+  }
   var date = Date()
   var method = "MTN MoMo", status = statuses[0], direction = directions[0]
   var payee = "", reference = "", purpose = "", notes = ""
@@ -253,7 +262,7 @@ struct Ledger: Codable {
         (e.smsFee ?? 0) <= (e.fee ?? 0),
         e.accountSuffix.map({ $0.range(of: #"^[0-9]{4}$"#, options: .regularExpression) != nil })
           ?? true,
-        (e.balance?.amount ?? 0) >= 0, e.amount > 0, e.amount <= Int.max - total,
+        (e.balance?.amount ?? 0) >= 0, e.validPrincipal, e.amount <= Int.max - total,
         (e.fee ?? 0) >= 0,
         (e.fee ?? 0) <= Int.max - total - e.amount, !e.payee.clean.isEmpty,
         !e.purpose.clean.isEmpty,
@@ -378,10 +387,18 @@ enum MoneyMessage {
       #"\bbalance\s*:?\s*(?:(?:RWF|FRW)\s*([0-9,]+(?:\.[0-9]+)?)|([0-9,]+(?:\.[0-9]+)?)\s*(?:RWF|FRW))\b"#
     )
     guard balances.count <= 1 else { return nil }
-    let reported = balances.first.flatMap { rwf($0.joined()) }
+    func parts(_ text: String) -> (whole: Int, cents: Int)? {
+      let fields = text.components(separatedBy: ".")
+      guard fields.count <= 2, let whole = rwf(fields[0]) else { return nil }
+      if fields.count == 1 { return (whole, 0) }
+      guard fields[1].count == 2, let cents = Int(fields[1]) else { return nil }
+      return (whole, cents)
+    }
+    let bankBalance = bank ? balances.first.flatMap { parts($0.joined()) } : nil
+    let reported = bankBalance?.whole ?? balances.first.flatMap { rwf($0.joined()) }
     if !balances.isEmpty && reported == nil { return nil }
     func snapshot(_ date: Date) -> StatementBalance? {
-      reported.map { StatementBalance(source: bank ? .bk : .momo, amount: $0, date: date) }
+      reported.map { StatementBalance(source: bank ? .bk : .momo, amount: $0, date: date, cents: bankBalance?.cents) }
     }
     // The MoMo wallet reports its own balance, regardless of the destination bank.
     if !groups(#"^TransactionId: *[0-9]+ Your payment of .* with token and ET Id:"#).isEmpty {
@@ -409,12 +426,20 @@ enum MoneyMessage {
     if bank {
       guard
         let b = groups(
-          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *RWF *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *(?:COMPLETED|FAILED|DECLINED|UNSUCCESSFUL) Date: *(.{1,32}?) Channel: *(?:MOBILE|USSD) Available Balance: *RWF "#
+          #"^TRANSFER - (EKASH|Bank of Kigali) (?:Beneficiary: (.{1,100}?) )?Credited account: *[0-9]+ Debited account: *[0-9]+ Amount: *(RWF|USD) *([0-9,.]+) Transaction Charge: *RWF *[0-9,]+ Event #: *([A-Z0-9-]+) Status: *(?:COMPLETED|FAILED|DECLINED|UNSUCCESSFUL) Date: *(.{1,32}?) Channel: *(?:MOBILE|USSD) Available Balance: *RWF "#
         ).first,
-        let amount = rwf(b[2]), amount > 0, let fee, amount <= Int.max - fee,
-        let date = timestamp(b[4]), reported != nil
+        let value = parts(b[3]), let fee,
+        let date = timestamp(b[5]), reported != nil
       else { return nil }
       let ekash = b[0].uppercased() == "EKASH"
+      let usd = b[2].uppercased() == "USD"
+      let amount = usd ? 0 : value.whole
+      if usd {
+        guard !ekash, value.whole <= (Int.max - value.cents) / 100,
+          value.whole > 0 || value.cents > 0 else { return nil }
+      } else {
+        guard value.cents == 0, amount > 0, amount <= Int.max - fee else { return nil }
+      }
       var entry = Entry(
         amount: amount, date: date, method: ekash ? "eKash" : "Bank",
         status: outcome, direction: "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
@@ -427,7 +452,8 @@ enum MoneyMessage {
         entry.accountSuffix = String(debit.suffix(4))
       }
       if ekash { entry.funding = .bk }
-      entry.confirmationID = b[3].uppercased()
+      entry.confirmationID = b[4].uppercased()
+      if usd { entry.usdCents = value.whole * 100 + value.cents }
       entry.importedMessage = true
       entry.fee = fee
       entry.balance = snapshot(date)
@@ -1366,7 +1392,7 @@ struct SMSBatch {
     ledger = book
     for var sms in messages {
       if ledger.entries.contains(where: { $0.id == sms.id }) { duplicates += 1; continue }
-      guard sms.importedMessage == true, sms.amount > 0, ledger.accepts(sms),
+      guard sms.importedMessage == true, sms.validPrincipal, ledger.accepts(sms),
             sms.confirmationDate != nil, sms.confirmationID != nil || !sms.reference.isEmpty,
             ledger.enrichedReceipt(sms) == nil else { review.append(sms); continue }
       if sms.repeatsConfirmation(in: ledger) {

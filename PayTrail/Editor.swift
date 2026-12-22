@@ -189,14 +189,19 @@ struct Editor: View {
         }
       }
       Section {
-        HStack {
-          TextField("Amount", text: $amount).keyboardType(.numberPad)
-            .font(.title.bold().monospacedDigit()).accessibilityIdentifier("amount").focused(
-              $field, equals: .amount)
-          Text("RWF").font(.headline).foregroundStyle(.secondary)
-        }.padding(.vertical, 6)
-        Picker("Direction", selection: $item.direction) {
-          ForEach(directions, id: \.self) { Text($0) }
+        if let dollars = item.usdDisplay {
+          Text(dollars).font(.title.bold().monospacedDigit())
+          Text("BK did not report the RWF equivalent. Only the RWF fee counts toward spending.").font(.footnote)
+        } else {
+          HStack {
+            TextField("Amount", text: $amount).keyboardType(.numberPad)
+              .font(.title.bold().monospacedDigit()).accessibilityIdentifier("amount").focused(
+                $field, equals: .amount)
+            Text("RWF").font(.headline).foregroundStyle(.secondary)
+          }.padding(.vertical, 6)
+          Picker("Direction", selection: $item.direction) {
+            ForEach(directions, id: \.self) { Text($0) }
+          }
         }
         if item.balance?.dayOnly == true {
           Text(item.date, style: .date)

@@ -713,3 +713,15 @@ matching.id = UUID()
 let ambiguous = SMSBatch(Ledger(groups: bkBook.groups, entries: [matching, bkPending]), [bankEntry])
 precondition(ambiguous.review.count == 1 && ambiguous.linked.isEmpty)
 print("Bulk SMS, duplicates, automatic match and ambiguity checks passed")
+
+let fxText = "TRANSFER - Bank of Kigali Credited account: 100000000001  Debited account: 100000000002  Amount: USD 13 Transaction Charge: RWF 0 Event #: FTCMTESTFX  Status: COMPLETED Date: 12/21/26, 6:50 PM  Channel:MOBILE Available Balance:  RWF 4,276.50 For enquiry call BK: 000 / 000"
+let fx = MoneyMessage.parse(fxText)!
+precondition(fx.usdDisplay == "13.00 USD" && fx.amount == 0 && fx.spending == 0)
+precondition(fx.confirmationID == "FTCMTESTFX" && fx.accountSuffix == "0002" && fx.status == "Successful")
+let fxBook = SMSBatch(Ledger(), [fx, MoneyMessage.parse(fxText)!])
+precondition(fxBook.ledger.valid && fxBook.added.count == 1 && fxBook.duplicates == 1)
+precondition(fxBook.ledger.latestBalance(.bk)?.display == "4,276.50 RWF")
+precondition(MoneyMessage.parse(fxText.replacingOccurrences(of: "USD 13", with: "USD 13.75"))?.usdCents == 1375)
+precondition(MoneyMessage.parse(fxText.replacingOccurrences(of: "USD 13", with: "USD 13.751")) == nil)
+precondition(MoneyMessage.parse(fxText.replacingOccurrences(of: "USD 13", with: "RWF 100"))?.amount == 100)
+print("BK USD transfer and fractional RWF balance passed")
