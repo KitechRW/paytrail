@@ -546,17 +546,28 @@ struct QuickPayment: View {
         }
       }
     }
-    .sheet(item: $confirmingBK) { transfer in
-      BKConfirmation(transfer: transfer) { destination in
-        confirmingBK = nil
-        guard store.book.pattern(for: transfer) == bkShortcut else {
-          error = "The BK template changed. Check it before paying."
-          return
+    .disabled(confirmingBK != nil)
+    .accessibilityHidden(confirmingBK != nil)
+    .overlay {
+      if let transfer = confirmingBK {
+        GeometryReader { bounds in
+          ZStack(alignment: .bottom) {
+            Color.black.opacity(0.32).ignoresSafeArea()
+              .onTapGesture { confirmingBK = nil }
+              .accessibilityHidden(true)
+            BKConfirmation(transfer: transfer, close: { confirmingBK = nil }) { destination in
+              confirmingBK = nil
+              guard store.book.pattern(for: transfer) == bkShortcut else {
+                error = "The BK template changed. Check it before paying."
+                return
+              }
+              start(transfer, url: destination)
+            }
+            .frame(maxWidth: 460, maxHeight: min(400, bounds.size.height * 0.9), alignment: .bottom)
+            .padding(.horizontal, 10).padding(.bottom, 6)
+          }
         }
-        start(transfer, url: destination)
       }
-      .presentationDetents([.medium, .large])
-      .presentationDragIndicator(.visible)
     }
     .editorDestination($review) { message in
       RideReview(message: message, target: savedID) {
@@ -654,8 +665,8 @@ struct RideReview: View {
 
 private struct BKConfirmation: View {
   let transfer: Entry
+  let close: () -> Void
   let launch: (URL) -> Void
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   @FocusState private var focused: Bool
   @State private var pin = ""
@@ -663,46 +674,109 @@ private struct BKConfirmation: View {
   private func cancel() {
     pin = ""
     focused = false
-    dismiss()
+    close()
+  }
+
+  @State private var contentHeight: CGFloat = 410
+  private let mint = Color(red: 0.79, green: 0.96, blue: 0.88)
+  private var ready: Bool { Entry.validBKPin(pin) && phase == .active }
+
+  private var summary: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        Image("HeaderLogo").resizable().frame(width: 25, height: 25)
+          .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+        Text("PayTrail").font(.headline)
+        Spacer()
+        Text("BK · eKash").font(.subheadline.bold()).foregroundStyle(mint)
+      }
+      Text(money(transfer.amount)).font(.title.bold().monospacedDigit())
+        .minimumScaleFactor(0.7)
+      Divider().overlay(mint.opacity(0.4))
+      LabeledContent {
+        Text(transfer.reference).font(.headline.monospacedDigit()).foregroundStyle(.white)
+          .fixedSize(horizontal: false, vertical: true)
+      } label: {
+        Text("Recipient").font(.subheadline).foregroundStyle(mint)
+      }
+    }
+    .foregroundStyle(.white).padding(12)
+    .background(pine, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+  }
+
+  private var pinField: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "lock.fill").foregroundStyle(brandAccent).accessibilityHidden(true)
+      Text("BK PIN").font(.headline)
+      SecureField("4–6 digits", text: $pin)
+        .keyboardType(.numberPad).focused($focused)
+        .multilineTextAlignment(.trailing).textFieldStyle(.plain)
+        .privacySensitive().accessibilityLabel("BK PIN, 4 to 6 digits")
+        .accessibilityIdentifier("bkConfirmationPIN")
+    }
+    .padding(.horizontal, 16).frame(minHeight: 54)
+    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+    .overlay(RoundedRectangle(cornerRadius: 15).stroke(brandAccent.opacity(focused ? 0.8 : 0.25), lineWidth: 1.5))
+    .contentShape(Rectangle()).onTapGesture { focused = true }
+  }
+
+  private var actions: some View {
+    HStack(spacing: 10) {
+      Button(action: cancel) {
+        Text("Cancel").foregroundStyle(brandAccent).padding(.horizontal, 16)
+          .frame(minHeight: 52).background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+      }
+      Button {
+        guard ready, let url = transfer.bkPaymentURL(pin: pin) else {
+          pin = ""
+          return
+        }
+        pin = ""
+        focused = false
+        launch(url)
+      } label: {
+        Label("Confirm " + money(transfer.amount), systemImage: "phone.arrow.up.right")
+          .foregroundStyle(ready ? Color.white : pine)
+          .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 52)
+          .background(ready ? pine : mint, in: RoundedRectangle(cornerRadius: 16))
+      }
+      .disabled(!ready)
+    }.buttonStyle(.plain).font(.headline)
   }
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack {
-          Text("Confirm BK eKash").font(.headline)
-          Spacer()
-          Button("Cancel", action: cancel).frame(minHeight: 44)
+      VStack(alignment: .leading, spacing: 10) {
+        summary
+        pinField
+        if !pin.isEmpty && !ready {
+          Text("Enter 4–6 digits.").font(.footnote).foregroundStyle(paymentAmber)
         }
-        Text(money(transfer.amount)).font(.title.bold().monospacedDigit())
-        LabeledContent("Recipient", value: transfer.reference).font(.headline)
-        Text("Calling may complete the transfer immediately. The iOS Call prompt and call history may show your PIN. Cancel and use the BK menu to keep it out of the dial string.")
-          .font(.footnote).foregroundStyle(.secondary)
-        SecureField("BK PIN (4–6 digits)", text: $pin)
-          .keyboardType(.numberPad).focused($focused)
-          .textFieldStyle(.roundedBorder).privacySensitive()
-          .accessibilityIdentifier("bkConfirmationPIN")
-        if !pin.isEmpty && !Entry.validBKPin(pin) {
-          Text("Enter 4–6 digits.").font(.caption)
+        HStack(alignment: .top, spacing: 8) {
+          Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(paymentAmber)
+          Text("Calling may pay immediately and show your PIN in the call prompt and history. Cancel to use the BK menu instead.")
+            .font(.footnote).fixedSize(horizontal: false, vertical: true)
         }
-        Button {
-          guard phase == .active, let url = transfer.bkPaymentURL(pin: pin) else {
-            pin = ""
-            return
-          }
-          pin = ""
-          focused = false
-          launch(url)
-        } label: {
-          Label("Confirm " + money(transfer.amount), systemImage: "phone.arrow.up.right")
-            .frame(maxWidth: .infinity, minHeight: 44)
+        actions
+      }
+      .padding(12)
+      .background(GeometryReader { proxy in
+        Color.clear.onChange(of: proxy.size.height, initial: true) {
+          contentHeight = ceil(proxy.size.height)
         }
-        .buttonStyle(.borderedProminent).font(.headline)
-        .disabled(!Entry.validBKPin(pin) || phase != .active)
-      }.padding(20)
+      })
     }
+    .scrollBounceBehavior(.basedOnSize)
+    .frame(maxHeight: contentHeight)
+    .background(Color(uiColor: .systemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+    .clipShape(RoundedRectangle(cornerRadius: 24))
+    .accessibilityAddTraits(.isModal)
+    .accessibilityAction(.escape) { cancel() }
     .tint(brandAccent)
-    .onAppear { focused = true }
+    .task {
+      try? await Task.sleep(for: .milliseconds(250))
+      if !Task.isCancelled && phase == .active { focused = true }
+    }
     .onChange(of: phase) {
       if phase != .active { pin = "" }
       if phase == .background { cancel() }
