@@ -23,6 +23,7 @@ struct RecentRecipients: View {
 struct Editor: View {
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
+  @State private var classified = false
   @State private var timeKnown = false
   @State var item: Entry
   @State var amount: String
@@ -45,6 +46,10 @@ struct Editor: View {
       && item.institution != .equity
   }
 
+  private var defaultDirection: String {
+    guard item.method == "eKash", !item.incoming else { return item.direction }
+    return store.book.eKashDirection(item.reference)
+  }
   var original: Entry? { store.book.entries.first { $0.id == item.id } }
 
   func selection(_ parent: UUID?, _ id: Binding<UUID?>) -> some View {
@@ -391,11 +396,17 @@ struct Editor: View {
       }
     }
     .onAppear {
+      if !classified && original == nil {
+        classified = true
+        item.direction = defaultDirection
+      }
       if original == nil && item.isYegoPayment && item.category == nil {
         item.category =
           store.book.options().first { !$0.archived && $0.name.lowercased() == "transport" }?.id
       }
     }
+    .onChange(of: item.reference) { if original == nil { item.direction = defaultDirection } }
+    .onChange(of: item.method) { if original == nil { item.direction = defaultDirection } }
     .onChange(of: item.category) { item.child = nil }
     .task(id: photo) {
       guard let photo else { return }

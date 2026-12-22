@@ -124,6 +124,7 @@ struct SettingsPage: View {
         NavigationLink("SMS imports") { SMSImports() }
       }
       Section("Tracked accounts") {
+        NavigationLink("My eKash recipients") { OwnEKashSettings() }
         ForEach(BalanceSource.allCases, id: \.self) { provider in
           let known = store.book.suffixes(provider)
           if known.count > 1 {
@@ -425,5 +426,44 @@ private struct ExchangeRateSettings: View {
       }
     }
     .navigationTitle("Exchange rate")
+  }
+}
+
+private struct OwnEKashSettings: View {
+  @EnvironmentObject private var store: Store
+  @State private var input = ""
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    let ids = store.book.ownEKashIDs ?? []
+    let number = recipientNumber(input, method: "eKash")
+    Form {
+      Section {
+        TextField("Phone, bank account or eKash ID", text: $input)
+          .keyboardType(.phonePad).focused($focused).privacySensitive()
+        Button("Add my number") {
+          guard let number else { return }
+          var next = store.book
+          next.ownEKashIDs = ids.union([number])
+          if store.save(next) { input = ""; focused = false }
+        }.disabled(number == nil || ids.contains(number ?? ""))
+        if !input.isEmpty && number == nil { Text(recipientHint("eKash")).font(.footnote) }
+        if let number, ids.contains(number) { Text("Already saved").font(.footnote) }
+      } footer: {
+        Text("Add only your own receiving numbers. New eKash payments to these numbers count only fees as spending. Other outgoing payments count as expenses. Saved numbers are included in backups.")
+      }
+      Section("My receiving numbers") {
+        ForEach(ids.sorted(), id: \.self) { id in
+          Text("•••• " + String(id.suffix(4))).privacySensitive()
+            .swipeActions {
+              Button("Remove", role: .destructive) {
+                var next = store.book
+                next.ownEKashIDs = ids.subtracting([id])
+                store.save(next)
+              }
+            }
+        }
+      }
+    }.navigationTitle("My eKash recipients").navigationBarTitleDisplayMode(.inline)
   }
 }

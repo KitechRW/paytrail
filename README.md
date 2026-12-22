@@ -85,6 +85,8 @@ MoMo eKash receipts with a destination institution and no recipient number can b
 
 Quick Pay supports MoMo Code, MoMo Transfer and eKash from MTN MoMo or Bank of Kigali. MoMo Pay (Popup) is available through pasted receipts only. Filter by eKash and account to isolate a funding source. For BK, verify the recipient, amount and SIM before calling. The direct shortcut uses a masked 4–6 digit PIN for this payment. Calling may transfer funds immediately. PayTrail clears the field before handing off to Phone. The dial string includes the PIN and iOS may display or retain it. Choose **Open BK menu** to enter the PIN directly in the bank menu via `*334#`. Paste the BK SMS to reconcile the pending transfer.
 
+In **Settings → Tracked accounts → My eKash recipients**, add each of your own receiving numbers. A new outgoing eKash payment counts as an expense including fees unless the normalized recipient matches a saved number exactly. Only fees count for transfers between your accounts. Receipts without a recipient retain a linked Quick Pay classification or default to Expense. Edit Direction manually for exceptions or older entries. Removing a number leaves saved entries unchanged. Full numbers are included in backups.
+
 Check the outgoing SIM in Phone. No sending line setup is needed.
 
 Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), 4–8 digit merchant or eKash codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.

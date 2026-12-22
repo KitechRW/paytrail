@@ -530,6 +530,10 @@ struct QuickPayment: View {
              let code = ride.launchCode(store.book.pattern(for: ride)), let url = Ledger.phoneURL(code) {
             VStack(spacing: 4) {
               Text(ride.paymentTitle + " · " + ride.reference).font(.subheadline.bold())
+              if ride.method == "eKash" {
+                Text(ride.direction == "Transfer" ? "Between my accounts" : "Counts as an expense")
+                  .font(.caption).foregroundStyle(.secondary)
+              }
               Button {
                 field = nil
                 if ride.isBKQuick && store.book.pattern(for: ride) == bkShortcut {

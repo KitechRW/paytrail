@@ -417,7 +417,7 @@ precondition(Ledger.phoneURL("*334*1234*2*4*0700000000*1*900#") == nil)
 bkBook = bkBook.startingQuick(bkPending)!
 bkBook = bkBook.linkingRide(bkPending.id, to: bankEntry)!
 precondition(bkBook.entries.count == 1 && bkBook.entries[0].fee == 20)
-precondition(bkBook.latestBalance(.bk)?.amount == 2500 && bkBook.entries[0].spending == 20)
+precondition(bkBook.latestBalance(.bk)?.amount == 2500 && bkBook.entries[0].spending == 920)
 bkBook.toggleAction(bkBook.entries[0])
 precondition(bkBook.savedActions?.first?.entry.route == bkKey)
 print("BK eKash menu and reconciliation checks passed")
@@ -524,7 +524,7 @@ print("eKash funding, template filtering and pin restore checks passed")
 let outgoingEKash = "TransactionId: 12345678901 Your payment of 1000 RWF to SAMPLE PERSON at BANK OF KIGALI with token and ET Id:  SUCCESSFUL at 2026-12-20T08:20:20.807+02:00.Fee: 20 RWF. Balance 12352 RWF."
 let outgoingReceipt = MoneyMessage.parse(outgoingEKash)!
 precondition(outgoingReceipt.unnumberedEKashReceipt && outgoingReceipt.externalID == nil)
-precondition(outgoingReceipt.status == "Successful" && outgoingReceipt.direction == "Transfer")
+precondition(outgoingReceipt.status == "Successful" && outgoingReceipt.direction == "Expense")
 precondition(outgoingReceipt.route == momoKey && outgoingReceipt.confirmationID == "12345678901")
 precondition(outgoingReceipt.payee == "SAMPLE PERSON" && outgoingReceipt.destinationInstitution == "BANK OF KIGALI")
 precondition(outgoingReceipt.amount == 1000 && outgoingReceipt.fee == 20 && outgoingReceipt.cost == 1020)
@@ -751,3 +751,20 @@ precondition(fxBook.ledger.paymentWarning(route: bkEKash, amount: 4277)?.shortfa
 precondition(fxBook.ledger.paymentWarning(route: "MTN MoMo", amount: 5000) == nil)
 precondition(Ledger().paymentWarning(route: "MoMo Pay", amount: 500) == nil)
 print("Funding-specific balance warnings passed")
+
+var ownBook = Ledger()
+ownBook.ownEKashIDs = ["0700000000", sampleAccount, "004321"]
+precondition(ownBook.valid && ownBook.eKashDirection("+250700000000") == "Transfer")
+precondition(ownBook.eKashDirection("0711110000") == "Expense")
+precondition(ownBook.eKashDirection("004321") == "Transfer")
+precondition(ownBook.bkTransfer(amount: "900", recipient: "0700000000")?.direction == "Transfer")
+precondition(SMSBatch(ownBook, [bankEntry]).added.first?.spending == 20)
+precondition(SMSBatch(Ledger(), [bankEntry]).added.first?.spending == 920)
+precondition(SMSBatch(ownBook, [outgoingReceipt]).added.first?.spending == 1020)
+var mine = correctedBook
+mine.ownEKashIDs = [sampleAccount]
+var selfPayment = paymentToBank
+selfPayment.date = outgoingReceipt.date.addingTimeInterval(-60)
+let selfMatch = SMSBatch(mine.startingQuick(selfPayment)!, [outgoingReceipt])
+precondition(selfMatch.linked.count == 1 && selfMatch.ledger.entries.first?.spending == 20)
+print("Own eKash recipients and external expense checks passed")

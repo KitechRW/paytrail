@@ -211,6 +211,19 @@ struct Ledger: Codable {
   var pins: Set<String>?
   var categoryPins: Set<UUID>?
   var savedActions: [PaymentPreset]?
+  var ownEKashIDs: Set<String>?
+
+  func eKashDirection(_ recipient: String) -> String {
+    guard let id = recipientNumber(recipient, method: "eKash"),
+      ownEKashIDs?.contains(id) == true else { return "Expense" }
+    return "Transfer"
+  }
+
+  func classifyEKash(_ entry: inout Entry) {
+    guard entry.method == "eKash", !entry.incoming else { return }
+    entry.direction = eKashDirection(entry.reference)
+  }
+
   var trackedSuffixes: [String: String]?
   var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
@@ -243,6 +256,7 @@ struct Ledger: Codable {
   var valid: Bool {
     let extra = extraTemplates ?? []
     guard exchangeRate > 0,
+      (ownEKashIDs ?? []).allSatisfy({ recipientNumber($0, method: "eKash") == $0 }),
       (trackedSuffixes ?? [:]).allSatisfy({
         BalanceSource(rawValue: $0.key) != nil
           && $0.value.range(of: #"^[0-9]{4}$"#, options: .regularExpression) != nil
@@ -425,7 +439,7 @@ enum MoneyMessage {
       else { return nil }
       var entry = Entry(amount: amount, date: date, method: "eKash",
         status: fields[5].uppercased() == "SUCCESSFUL" ? "Successful" : "Failed",
-        direction: "Transfer", payee: fields[2], purpose: "eKash transfer")
+        direction: "Expense", payee: fields[2], purpose: "eKash transfer")
       entry.funding = .momo
       entry.destinationInstitution = fields[3]
       entry.confirmationID = fields[0]
@@ -455,7 +469,7 @@ enum MoneyMessage {
       }
       var entry = Entry(
         amount: amount, date: date, method: ekash ? "eKash" : "Bank",
-        status: outcome, direction: "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
+        status: outcome, direction: ekash ? "Expense" : "Transfer", payee: b[1].isEmpty ? "Bank of Kigali" : b[1],
         purpose: ekash ? "BK to eKash" : "BK transfer")
       guard let credited = groups(#"\bCredited account: *([0-9]+) "#).first?.first,
         recipientNumber(credited, method: entry.method) != nil
@@ -625,7 +639,7 @@ extension Ledger {
     var ride = Entry(
       amount: amount, method: base, payee: "Moto", reference: number, purpose: "Moto ride")
     ride.templateKey = templateKey
-    if base == "eKash" { ride.funding = .momo }
+    if base == "eKash" { ride.funding = .momo; classifyEKash(&ride) }
     return ride
   }
 
@@ -806,6 +820,7 @@ extension Ledger {
     var entry = Entry(amount: value, method: "eKash", direction: "Transfer",
                       payee: number, reference: number, purpose: "BK to eKash")
     entry.funding = .bk
+    classifyEKash(&entry)
     entry.quick = true
     return entry
   }
@@ -874,6 +889,7 @@ extension Ledger {
     var next = self
     var record = entry
     if let motoCategoryID, record.child == motoCategoryID { record.direction = "Expense" }
+    classifyEKash(&record)
     if !options().contains(where: { $0.id == entry.category && !$0.archived }) {
       let fallback =
         options().first { !$0.archived && $0.name.lowercased() == "other" }
@@ -1404,6 +1420,7 @@ struct SMSBatch {
   init(_ book: Ledger, _ messages: [Entry]) {
     ledger = book
     for var sms in messages {
+      ledger.classifyEKash(&sms)
       if sms.usdCents != nil && sms.appliedRate == nil { sms.appliedRate = book.exchangeRate }
       if ledger.entries.contains(where: { $0.id == sms.id }) { duplicates += 1; continue }
       guard sms.importedMessage == true, sms.validPrincipal, ledger.accepts(sms),
