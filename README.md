@@ -58,7 +58,7 @@ Supported English formats include MoMo transfers, merchant payments, incoming de
 
 ## Review a confirmation
 
-BK domestic transfers denominated in USD retain their original USD amount and exact RWF balance. Only RWF charges enter spending totals. PayTrail does not infer an exchange rate.
+BK domestic transfers denominated in USD retain their original USD amount and exact RWF balance. Only RWF charges enter spending totals. Settings → Exchange rate defaults to 1,500 RWF per USD. Each new transfer keeps its estimated conversion at the saved rate.
 
 In Messages, copy a single English RWF transfer or payment confirmation. In PayTrail open New and use Paste under MoMo, BK or Equity SMS. Recognized confirmations default to Successful and supported failure notices default to Failed. Check the sender and details, choose a category and save. Failed imports do not contribute to spending or balances. Check for a pending manual entry first to avoid counting it twice. Incoming receipts default to Income and outgoing transfers to Expense. Choose Transfer for movement between your own accounts. Recognized fees are stored separately. Successful expense totals include the amount plus the fee once. The payment code always uses the original amount. Older fee notes are left unchanged. Dates in the supported timestamp format use Kigali time. Other messages can default to the current date.
 

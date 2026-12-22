@@ -88,6 +88,16 @@ struct Entry: Codable, Identifiable {
   var id = UUID()
   var amount = 0 // RWF principal only
   var usdCents: Int?
+  var appliedRate: Int?
+  var conversionRate: Int { appliedRate ?? Ledger.defaultRate }
+  var rwfEstimate: Decimal? {
+    guard let usdCents else { return nil }
+    return Decimal(usdCents) * Decimal(conversionRate) / 100
+  }
+  var convertedDisplay: String? {
+    guard let dollars = usdDisplay, let estimate = rwfEstimate else { return nil }
+    return dollars + " ≈ " + estimate.formatted(.number.locale(Locale(identifier: "en_US"))) + " RWF"
+  }
   var usdDisplay: String? {
     usdCents.map { String($0 / 100) + String(format: ".%02d USD", $0 % 100) }
   }
@@ -186,6 +196,9 @@ struct Entry: Codable, Identifiable {
 }
 
 struct Ledger: Codable {
+  static let defaultRate = 1500
+  var usdRate: Int?
+  var exchangeRate: Int { usdRate ?? Self.defaultRate }
   var version = 1
   var groups = [
     "Food", "Transport", "Home", "Family", "Health", "Bills", "Hosting & domains", "Software",
@@ -229,7 +242,7 @@ struct Ledger: Codable {
   }
   var valid: Bool {
     let extra = extraTemplates ?? []
-    guard
+    guard exchangeRate > 0,
       (trackedSuffixes ?? [:]).allSatisfy({
         BalanceSource(rawValue: $0.key) != nil
           && $0.value.range(of: #"^[0-9]{4}$"#, options: .regularExpression) != nil
@@ -258,7 +271,7 @@ struct Ledger: Codable {
     }
     var total = 0
     for e in entries {
-      guard (0...99).contains(e.balance?.cents ?? 0), (e.smsFee ?? 0) >= 0,
+      guard e.conversionRate > 0, (0...99).contains(e.balance?.cents ?? 0), (e.smsFee ?? 0) >= 0,
         (e.smsFee ?? 0) <= (e.fee ?? 0),
         e.accountSuffix.map({ $0.range(of: #"^[0-9]{4}$"#, options: .regularExpression) != nil })
           ?? true,
@@ -1391,6 +1404,7 @@ struct SMSBatch {
   init(_ book: Ledger, _ messages: [Entry]) {
     ledger = book
     for var sms in messages {
+      if sms.usdCents != nil && sms.appliedRate == nil { sms.appliedRate = book.exchangeRate }
       if ledger.entries.contains(where: { $0.id == sms.id }) { duplicates += 1; continue }
       guard sms.importedMessage == true, sms.validPrincipal, ledger.accepts(sms),
             sms.confirmationDate != nil, sms.confirmationID != nil || !sms.reference.isEmpty,

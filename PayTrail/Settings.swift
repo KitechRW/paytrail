@@ -96,6 +96,13 @@ struct SettingsPage: View {
   var body: some View {
     Form {
       PrivacySettings()
+      Section("Exchange rate") {
+        NavigationLink {
+          ExchangeRateSettings(rate: store.book.exchangeRate)
+        } label: {
+          LabeledContent("1 USD", value: money(store.book.exchangeRate))
+        }
+      }
       Section("Payment templates") {
         ForEach(Ledger.templateRoutes, id: \.self) { route in
           NavigationLink {
@@ -384,5 +391,39 @@ private struct BKTemplatePicker: View {
       ? "Enter the PIN, recipient and amount in the BK menu."
       : "Quick Pay asks for your PIN each time. The iOS Call prompt may show it.")
       .font(.footnote)
+  }
+}
+
+private struct ExchangeRateSettings: View {
+  @EnvironmentObject var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State private var input: String
+
+  init(rate: Int) { _input = State(initialValue: String(rate)) }
+
+  var body: some View {
+    Form {
+      Section {
+        HStack {
+          Text("1 USD =")
+          TextField("1500", text: $input)
+            .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+          Text("RWF")
+        }
+        if let rate = Int(input), rate > 0 {
+          Button("Save rate") {
+            var next = store.book
+            next.usdRate = rate
+            if store.save(next) { dismiss() }
+          }
+        } else {
+          Text("Enter a positive whole number.").font(.footnote)
+        }
+        Button("Use default (\(money(Ledger.defaultRate)))") { input = String(Ledger.defaultRate) }
+      } footer: {
+        Text("New USD transfers keep this rate. Estimates never change your bank’s reported balance or earlier transfers.")
+      }
+    }
+    .navigationTitle("Exchange rate")
   }
 }

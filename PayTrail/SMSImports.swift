@@ -38,7 +38,8 @@ struct SMSImports: View {
   private func commit() {
     guard let archive else { return }
     let batch = SMSBatch(store.book, archive.messages)
-    guard batch.added.map({ $0.id }) == preview?.added.map({ $0.id }),
+    guard batch.ledger.exchangeRate == preview?.ledger.exchangeRate,
+          batch.added.map({ $0.id }) == preview?.added.map({ $0.id }),
           batch.linked.map({ $0.id }) == preview?.linked.map({ $0.id }) else {
       preview = batch
       message = "Your ledger changed. Check the updated preview before saving."
@@ -52,10 +53,12 @@ struct SMSImports: View {
     preview = nil
   }
 
-  private func row(_ entry: Entry) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
+  private func row(_ source: Entry) -> some View {
+    var entry = source
+    if entry.appliedRate == nil { entry.appliedRate = store.book.exchangeRate }
+    return VStack(alignment: .leading, spacing: 4) {
       Text(privateLabel(entry.payee, masked: mask)).bold()
-      Text(entry.paymentTitle + " · " + (entry.usdDisplay ?? money(entry.amount)))
+      Text(entry.paymentTitle + " · " + (entry.convertedDisplay ?? money(entry.amount)))
       Text(entry.date.formatted() + " · " + entry.status).font(.caption)
     }
   }

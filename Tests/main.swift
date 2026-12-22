@@ -725,3 +725,18 @@ precondition(MoneyMessage.parse(fxText.replacingOccurrences(of: "USD 13", with: 
 precondition(MoneyMessage.parse(fxText.replacingOccurrences(of: "USD 13", with: "USD 13.751")) == nil)
 precondition(MoneyMessage.parse(fxText.replacingOccurrences(of: "USD 13", with: "RWF 100"))?.amount == 100)
 print("BK USD transfer and fractional RWF balance passed")
+precondition(fxBook.ledger.entries[0].rwfEstimate == 19500)
+var rateBook = fxBook.ledger
+rateBook.usdRate = 1550
+var anotherFX = fx
+anotherFX.id = UUID()
+anotherFX.confirmationID = "FX2"
+anotherFX.usdCents = 1375
+let converted = SMSBatch(rateBook, [anotherFX]).ledger
+let restoredFX = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(converted))
+precondition(restoredFX.valid && restoredFX.exchangeRate == 1550)
+precondition(restoredFX.entries.first?.rwfEstimate == 19500)
+precondition(restoredFX.entries.last?.convertedDisplay == "13.75 USD ≈ 21,312.5 RWF")
+rateBook.usdRate = 0
+precondition(!rateBook.valid)
+print("Exchange rate, historical conversion and backup passed")

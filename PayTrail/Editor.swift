@@ -65,8 +65,15 @@ struct Editor: View {
     }
   }
 
+  private func convertedEntry(_ rate: Int) -> String {
+    var preview = item
+    preview.appliedRate = rate
+    return preview.convertedDisplay ?? ""
+  }
+
   func save() {
     field = nil
+    if item.usdCents != nil && original == nil { item.appliedRate = store.book.exchangeRate }
     item.amount = Int(amount) ?? 0
     if !item.isReturn { item.originalPayment = nil }
     if item.direction == "Reversal" && item.originalPayment == nil {
@@ -189,9 +196,11 @@ struct Editor: View {
         }
       }
       Section {
-        if let dollars = item.usdDisplay {
-          Text(dollars).font(.title.bold().monospacedDigit())
-          Text("BK did not report the RWF equivalent. Only the RWF fee counts toward spending.").font(.footnote)
+        if item.usdCents != nil {
+          let rate = original?.conversionRate ?? store.book.exchangeRate
+          let display = convertedEntry(rate)
+          Text(display).font(.title3.bold().monospacedDigit())
+          Text("Estimated at \(money(rate)) per USD. Only the RWF fee counts toward spending.").font(.footnote)
         } else {
           HStack {
             TextField("Amount", text: $amount).keyboardType(.numberPad)
