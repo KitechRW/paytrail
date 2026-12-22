@@ -5,6 +5,7 @@ struct QuickPayment: View {
   @EnvironmentObject private var store: Store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
+  @AppStorage("hideBalances") private var hideBalances = false
   @AppStorage("motoMethod") private var preferred = ""
   @State private var purpose = ""
   @State private var category: UUID?
@@ -299,6 +300,30 @@ struct QuickPayment: View {
     }.tint(brandAccent)
   }
 
+  private func balanceNotice(_ warning: BalanceWarning) -> some View {
+    let short = warning.shortfall > 0
+    return HStack(alignment: .top, spacing: 10) {
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(paymentAmber)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(short ? "Likely insufficient balance" : "A fee could exceed your balance")
+          .font(.subheadline.bold())
+        if hideBalances {
+          Text(warning.source.rawValue + " · Check your balance before paying.")
+        } else {
+          Text(warning.source.rawValue + " · Estimated " + warning.available.formatted() + " RWF")
+          if short {
+            Text(warning.shortfall.formatted() + " RWF short before fees")
+          }
+        }
+      }.font(.caption)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(10)
+    .background(paymentAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    .padding(.horizontal, 8).padding(.vertical, 4).background(.regularMaterial)
+    .accessibilityElement(children: .combine)
+  }
+
   private var amountControls: some View {
     let accent = scheme == .dark ? Color.mint : pine
     return VStack(alignment: .leading, spacing: 10) {
@@ -501,15 +526,22 @@ struct QuickPayment: View {
     }
     .id(savedID)
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if savedID == nil, let ride = payment(store.book), !ride.isBKQuick,
-         let code = ride.launchCode(store.book.pattern(for: ride)), let url = Ledger.phoneURL(code) {
-        VStack(spacing: 4) {
-          Text(ride.paymentTitle + " · " + ride.reference).font(.subheadline.bold())
-          Button { start(ride, url: url) } label: {
-            Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
-              .frame(maxWidth: .infinity, minHeight: 44)
-          }.buttonStyle(.borderedProminent).tint(pine)
-        }.padding(8).background(.regularMaterial)
+      if savedID == nil {
+        VStack(spacing: 0) {
+          if let amount = Int(fare), let warning = store.book.paymentWarning(route: method, amount: amount) {
+            balanceNotice(warning)
+          }
+          if let ride = payment(store.book), !ride.isBKQuick,
+             let code = ride.launchCode(store.book.pattern(for: ride)), let url = Ledger.phoneURL(code) {
+            VStack(spacing: 4) {
+              Text(ride.paymentTitle + " · " + ride.reference).font(.subheadline.bold())
+              Button { start(ride, url: url) } label: {
+                Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
+                  .frame(maxWidth: .infinity, minHeight: 44)
+              }.buttonStyle(.borderedProminent).tint(pine)
+            }.padding(8).background(.regularMaterial)
+          }
+        }
       }
     }
     .editorDestination($review) { message in

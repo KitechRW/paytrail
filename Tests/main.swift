@@ -740,3 +740,14 @@ precondition(restoredFX.entries.last?.convertedDisplay == "13.75 USD ≈ 21,312.
 rateBook.usdRate = 0
 precondition(!rateBook.valid)
 print("Exchange rate, historical conversion and backup passed")
+let warningBook = savedSMS.ledger
+for route in paymentRoutes {
+  precondition(warningBook.paymentWarning(route: route, amount: 500)?.shortfall == 268)
+  precondition(warningBook.paymentWarning(route: route, amount: 232)?.shortfall == 0)
+  precondition(warningBook.paymentWarning(route: route, amount: 231) == nil)
+}
+precondition(warningBook.paymentWarning(route: bkEKash, amount: 500) == nil)
+precondition(fxBook.ledger.paymentWarning(route: bkEKash, amount: 4277)?.shortfall == Decimal(5) / 10)
+precondition(fxBook.ledger.paymentWarning(route: "MTN MoMo", amount: 5000) == nil)
+precondition(Ledger().paymentWarning(route: "MoMo Pay", amount: 500) == nil)
+print("Funding-specific balance warnings passed")

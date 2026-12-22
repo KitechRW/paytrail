@@ -1475,3 +1475,18 @@ struct SMSFile {
     skipped = lines.count - messages.count
   }
 }
+
+struct BalanceWarning {
+  let source: BalanceSource
+  let available: Decimal
+  let shortfall: Decimal
+}
+
+extension Ledger {
+  func paymentWarning(route: String, amount: Int) -> BalanceWarning? {
+    guard amount > 0, route == bkEKash || paymentRoutes.contains(route) else { return nil }
+    let source: BalanceSource = route == bkEKash ? .bk : .momo
+    guard let available = estimate(source), available <= Decimal(amount) else { return nil }
+    return BalanceWarning(source: source, available: available, shortfall: Decimal(amount) - available)
+  }
+}
