@@ -22,7 +22,7 @@ Estimates apply later successful entries without reported balances to the latest
 
 ### USSD
 
-In Settings → Payment templates, open the eKash row for the funding account. MTN MoMo uses a verified `*182*` template containing {amount} and {recipient} once each. Bank of Kigali offers the built-in `*334#` menu and the eKash shortcut. Save only placeholders in templates. Review restored templates before use.
+In Settings → Payment templates, open the eKash row for the funding account. MTN MoMo uses a verified `*182*` template containing {amount} and {recipient} once each. Bank of Kigali offers the built-in `*334#` menu and the eKash shortcut. Quick Pay keeps Pay above the keyboard. For the BK shortcut, tap Pay to review the recipient and amount and enter the PIN in a confirmation sheet. Cancel to return without recording a payment. The iOS Call prompt and history may expose a shortcut PIN. Use the BK menu instead to avoid putting it in the dial string. Save only placeholders in templates. Review restored templates before use.
 
 Use Overview → Quick Pay to initiate payments. New Transaction records manual entries or reviews a pasted receipt. It never opens Phone.
 

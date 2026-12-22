@@ -18,6 +18,7 @@ struct QuickPayment: View {
   @State private var fare = ""
   @State private var recipient = ""
   @State private var savedID: UUID?
+  @State private var confirmingBK: Entry?
   @State private var review: Entry?
   @State private var error = ""
   @FocusState private var field: Field?
@@ -373,18 +374,12 @@ struct QuickPayment: View {
         let url = Ledger.phoneURL(code)
       {
         if ride.isBKQuick {
-          Text(ride.paymentTitle + " · " + ride.reference).font(.headline)
-          LabeledContent("Transfer", value: money(ride.amount))
-          if choice?.pattern == bkShortcut {
-            Text("Check the recipient and amount. Calling may complete this transfer immediately.").font(.footnote)
-            BKPaymentControls(transfer: ride) { destination in
-              start(ride, url: destination)
-            }
+          if book.pattern(for: ride) == bkShortcut {
+            Button("Use BK menu instead (*334#)") { start(ride, url: url) }
+              .frame(minHeight: 44)
           } else {
-            Text("Enter your PIN, eKash ID and amount in the BK menu.").font(.footnote)
+            Text("Pay opens the BK menu. Enter your PIN, eKash ID and amount there.").font(.footnote)
           }
-          Button("Open BK menu (*334#)") { start(ride, url: url) }
-            .frame(minHeight: 44)
         } else {
           Text(verbatim: code).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
         }
@@ -531,11 +526,18 @@ struct QuickPayment: View {
           if let amount = Int(fare), let warning = store.book.paymentWarning(route: method, amount: amount) {
             balanceNotice(warning)
           }
-          if let ride = payment(store.book), !ride.isBKQuick,
+          if let ride = payment(store.book),
              let code = ride.launchCode(store.book.pattern(for: ride)), let url = Ledger.phoneURL(code) {
             VStack(spacing: 4) {
               Text(ride.paymentTitle + " · " + ride.reference).font(.subheadline.bold())
-              Button { start(ride, url: url) } label: {
+              Button {
+                field = nil
+                if ride.isBKQuick && store.book.pattern(for: ride) == bkShortcut {
+                  confirmingBK = ride
+                } else {
+                  start(ride, url: url)
+                }
+              } label: {
                 Label("Pay " + money(ride.amount), systemImage: "phone.arrow.up.right")
                   .frame(maxWidth: .infinity, minHeight: 44)
               }.buttonStyle(.borderedProminent).tint(pine)
@@ -543,6 +545,18 @@ struct QuickPayment: View {
           }
         }
       }
+    }
+    .sheet(item: $confirmingBK) { transfer in
+      BKConfirmation(transfer: transfer) { destination in
+        confirmingBK = nil
+        guard store.book.pattern(for: transfer) == bkShortcut else {
+          error = "The BK template changed. Check it before paying."
+          return
+        }
+        start(transfer, url: destination)
+      }
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
     }
     .editorDestination($review) { message in
       RideReview(message: message, target: savedID) {
@@ -638,41 +652,61 @@ struct RideReview: View {
   }
 }
 
-private struct BKPaymentControls: View {
+private struct BKConfirmation: View {
   let transfer: Entry
   let launch: (URL) -> Void
+  @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
+  @FocusState private var focused: Bool
   @State private var pin = ""
 
+  private func cancel() {
+    pin = ""
+    focused = false
+    dismiss()
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("The iOS Call prompt and call history may show your PIN. Use the BK menu below to keep it out of the dial string.")
-        .font(.footnote)
-      SecureField("BK PIN (4–6 digits)", text: $pin)
-        .keyboardType(.numberPad)
-        .textFieldStyle(.roundedBorder)
-        .privacySensitive()
-        .submitLabel(.done)
-      if !pin.isEmpty && !Entry.validBKPin(pin) {
-        Text("Enter 4–6 digits.").font(.caption)
-      }
-      Button {
-        guard let destination = transfer.bkPaymentURL(pin: pin) else {
-          pin = ""
-          return
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Text("Confirm BK eKash").font(.headline)
+          Spacer()
+          Button("Cancel", action: cancel).frame(minHeight: 44)
         }
-        pin = ""
-        launch(destination)
-      } label: {
-        Label("Pay " + money(transfer.amount), systemImage: "phone.arrow.up.right")
-          .frame(maxWidth: .infinity, minHeight: 44)
-      }
-      .buttonStyle(.borderedProminent).tint(pine).font(.headline)
-      .disabled(!Entry.validBKPin(pin))
+        Text(money(transfer.amount)).font(.title.bold().monospacedDigit())
+        LabeledContent("Recipient", value: transfer.reference).font(.headline)
+        Text("Calling may complete the transfer immediately. The iOS Call prompt and call history may show your PIN. Cancel and use the BK menu to keep it out of the dial string.")
+          .font(.footnote).foregroundStyle(.secondary)
+        SecureField("BK PIN (4–6 digits)", text: $pin)
+          .keyboardType(.numberPad).focused($focused)
+          .textFieldStyle(.roundedBorder).privacySensitive()
+          .accessibilityIdentifier("bkConfirmationPIN")
+        if !pin.isEmpty && !Entry.validBKPin(pin) {
+          Text("Enter 4–6 digits.").font(.caption)
+        }
+        Button {
+          guard phase == .active, let url = transfer.bkPaymentURL(pin: pin) else {
+            pin = ""
+            return
+          }
+          pin = ""
+          focused = false
+          launch(url)
+        } label: {
+          Label("Confirm " + money(transfer.amount), systemImage: "phone.arrow.up.right")
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent).font(.headline)
+        .disabled(!Entry.validBKPin(pin) || phase != .active)
+      }.padding(20)
     }
-    .onChange(of: transfer.reference) { pin = "" }
-    .onChange(of: transfer.amount) { pin = "" }
-    .onChange(of: phase) { if phase != .active { pin = "" } }
+    .tint(brandAccent)
+    .onAppear { focused = true }
+    .onChange(of: phase) {
+      if phase != .active { pin = "" }
+      if phase == .background { cancel() }
+    }
     .onDisappear { pin = "" }
   }
 }
