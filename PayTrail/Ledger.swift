@@ -1354,3 +1354,82 @@ extension Ledger {
     return true
   }
 }
+
+struct SMSBatch {
+  var ledger: Ledger
+  var added = [Entry]()
+  var linked = [Entry]()
+  var review = [Entry]()
+  var duplicates = 0
+
+  init(_ book: Ledger, _ messages: [Entry]) {
+    ledger = book
+    for var sms in messages {
+      if ledger.entries.contains(where: { $0.id == sms.id }) { duplicates += 1; continue }
+      guard sms.importedMessage == true, sms.amount > 0, ledger.accepts(sms),
+            sms.confirmationDate != nil, sms.confirmationID != nil || !sms.reference.isEmpty,
+            ledger.enrichedReceipt(sms) == nil else { review.append(sms); continue }
+      if sms.repeatsConfirmation(in: ledger) {
+        duplicates += 1
+        continue
+      }
+      let candidates = ledger.entries.filter {
+        sms.matchesRide($0, categoryID: ledger.motoCategoryID)
+      }
+      let possible = ledger.entries.filter {
+        $0.importedMessage != true && $0.institution == sms.institution
+          && $0.amount == sms.amount && $0.incoming == sms.incoming
+          && ["Pending", "Successful"].contains($0.status)
+          && abs($0.date.timeIntervalSince(sms.date)) <= 1800
+      }
+      if !candidates.isEmpty || !possible.isEmpty {
+        if candidates.count == 1, possible.count == 1, let target = candidates.first,
+           target.id == possible.first?.id, target.status == "Pending", target.quick == true,
+           !sms.reference.isEmpty, !sms.unnumberedEKashReceipt,
+           let next = ledger.linkingRide(target.id, to: sms) {
+          ledger = next
+          linked.append(sms)
+        } else { review.append(sms) }
+        continue
+      }
+      guard let root = ledger.options().first(where: { !$0.archived && $0.name.lowercased() == "other" })
+        ?? ledger.options().first(where: { !$0.archived }) else { review.append(sms); continue }
+      let past = ledger.trackedEntries.filter {
+        $0.status == "Successful" && $0.institution == sms.institution && $0.filterMethod == sms.filterMethod
+          && $0.incoming == sms.incoming && $0.payee.caseInsensitiveCompare(sms.payee) == .orderedSame
+          && $0.reference == sms.reference && !$0.payee.isEmpty
+      }.max { $0.date < $1.date }
+      sms.category = root.id
+      if let past, let id = past.category, ledger.options().contains(where: { $0.id == id && !$0.archived }) {
+        sms.category = id
+        if ledger.options(id).contains(where: { $0.id == past.child && !$0.archived }) {
+          sms.child = past.child
+        }
+      } else if sms.isYegoPayment, let transport = ledger.options().first(where: {
+        !$0.archived && $0.name.lowercased() == "transport"
+      }) { sms.category = transport.id }
+      ledger.entries.append(sms)
+      added.append(sms)
+    }
+  }
+}
+
+struct SMSFile {
+  let messages: [Entry]
+  let skipped: Int
+  init(_ data: Data) throws {
+    guard data.count <= 2_000_000, let text = String(data: data, encoding: .utf8) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    let lines: [String]
+    if text.clean.hasPrefix("[") {
+      lines = try JSONDecoder().decode([String].self, from: data)
+    } else {
+      guard !text.clean.hasPrefix("{") else { throw CocoaError(.fileReadCorruptFile) }
+      lines = text.split(whereSeparator: { $0.isNewline }).map { String($0).clean }.filter { !$0.isEmpty }
+    }
+    guard (1...500).contains(lines.count) else { throw CocoaError(.fileReadCorruptFile) }
+    messages = lines.compactMap { MoneyMessage.parse($0) }
+    skipped = lines.count - messages.count
+  }
+}

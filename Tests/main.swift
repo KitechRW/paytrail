@@ -678,3 +678,22 @@ precondition(accounting.valid && accounting.entries.map(\.netSpending).reduce(0,
 accounting.entries[2].direction = "Transfer in"
 precondition(accounting.entries[2].netSpending == 0)
 print("Refund, reversal, transfer fee and reported balance checks passed")
+
+let archive = try SMSFile(Data([transferText, transferText, bankText, eqText, "OTP 123456"].joined(separator: "\r\n").utf8))
+let batch = SMSBatch(Ledger(), archive.messages)
+precondition(batch.ledger.valid && batch.added.count == 3 && batch.duplicates == 1 && archive.skipped == 1)
+precondition(SMSBatch(batch.ledger, archive.messages).duplicates == 4)
+let jsonArchive = try SMSFile(JSONEncoder().encode([transferText, eqText]))
+precondition(jsonArchive.messages.count == 2)
+precondition((try? SMSFile(Data(repeating: 1, count: 2_000_001))) == nil)
+candidate.date = outgoingReceipt.date.addingTimeInterval(-40)
+let linkedBatch = SMSBatch(correctedBook.startingQuick(candidate)!, [outgoingReceipt])
+precondition(linkedBatch.review.count == 1 && linkedBatch.added.isEmpty)
+var matching = bkPending
+matching.status = "Pending"
+let automaticMatch = SMSBatch(Ledger(groups: bkBook.groups, entries: [matching]), [bankEntry])
+precondition(automaticMatch.linked.count == 1 && automaticMatch.ledger.entries.count == 1)
+matching.id = UUID()
+let ambiguous = SMSBatch(Ledger(groups: bkBook.groups, entries: [matching, bkPending]), [bankEntry])
+precondition(ambiguous.review.count == 1 && ambiguous.linked.isEmpty)
+print("Bulk SMS, duplicates, automatic match and ambiguity checks passed")

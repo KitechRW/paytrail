@@ -66,6 +66,7 @@ let brandAccent = Color(uiColor: UIColor { traits in
 func money(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) + " RWF" }
 
 struct Root: View {
+  let canImportSMS: Bool
   @Environment(\.modelContext) private var context
   @StateObject private var store = Store()
   @ObservedObject private var inbox = MoneyInbox.shared
@@ -159,6 +160,12 @@ struct Root: View {
       }
     }
     .task { store.load(context) }
+    .onChange(of: canImportSMS && store.ready, initial: true) {
+      if canImportSMS && store.ready { inbox.refresh(store) }
+    }
+    .onChange(of: inbox.revision) {
+      if canImportSMS && store.ready { inbox.refresh(store) }
+    }
     .onChange(of: inbox.issue, initial: true) {
       if let issue = inbox.issue {
         store.error = issue
@@ -328,6 +335,7 @@ struct History: View {
 }
 
 struct Dashboard: View {
+  @ObservedObject private var smsInbox = MoneyInbox.shared
   @AppStorage("hideBalances") private var hidden = false
   @EnvironmentObject var store: Store
   @Binding var filters: Filters
@@ -355,6 +363,9 @@ struct Dashboard: View {
         }.foregroundStyle(.white).padding(.vertical, 12).listRowBackground(pine)
       }
       Section {
+        if !smsInbox.waiting.isEmpty {
+          NavigationLink("Review SMS receipts (\(smsInbox.waiting.count))") { SMSImports() }
+        }
         AccountBalances(book: store.book)
         PaymentActions { showingPayment = true }
           .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))

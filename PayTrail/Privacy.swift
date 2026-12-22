@@ -114,7 +114,7 @@ struct PrivacyGate: View {
   var body: some View {
     let locked = enabled && !unlocked
     ZStack {
-      Root().disabled(locked).accessibilityHidden(locked || phase != .active)
+      Root(canImportSMS: !locked && phase == .active && away == nil).disabled(locked).accessibilityHidden(locked || phase != .active)
         .opacity(locked || phase != .active ? 0 : 1)
       if locked || phase != .active {
         LockScreen(authenticating: locked && attempt != nil && phase != .background,

@@ -113,6 +113,9 @@ struct SettingsPage: View {
           }.accessibilityIdentifier("templates." + route)
         }
       }
+      Section("Messages") {
+        NavigationLink("SMS imports") { SMSImports() }
+      }
       Section("Tracked accounts") {
         ForEach(BalanceSource.allCases, id: \.self) { provider in
           let known = store.book.suffixes(provider)
@@ -191,7 +194,10 @@ struct SettingsPage: View {
         Button("Replace everything", role: .destructive) {
           Task {
             guard await authorize("Replace local records") else { store.error = "Device authentication required."; return }
-            if store.save(next) { store.resetID = UUID() }
+            if store.save(next) {
+              UserDefaults.standard.removeObject(forKey: "automaticSMS")
+              store.resetID = UUID()
+            }
           }
         }
       }
@@ -202,7 +208,11 @@ struct SettingsPage: View {
         Button("Erase and reset", role: .destructive) {
           Task {
             guard await authorize("Erase all records") else { store.error = "Device authentication required."; return }
-            if store.save(Ledger()) { store.resetID = UUID() }
+            if store.save(Ledger()) {
+              UserDefaults.standard.removeObject(forKey: "automaticSMS")
+              MoneyInbox.shared.resetQueue()
+              store.resetID = UUID()
+            }
           }
         }
       }

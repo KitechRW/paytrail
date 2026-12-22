@@ -258,6 +258,7 @@ struct Editor: View {
       if original == nil && item.importedMessage != true {
         Section("MoMo, BK or Equity SMS") {
           SMSPaste()
+          NavigationLink("SMS imports") { SMSImports() }
           Text(
             "Copy one payment or receipt SMS in Messages, then paste it here to review the transaction."
           ).font(.footnote)
