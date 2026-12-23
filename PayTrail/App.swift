@@ -335,6 +335,8 @@ struct History: View {
 }
 
 struct Dashboard: View {
+  @State private var allRecent = false
+  @State private var allCategories = false
   @ObservedObject private var smsInbox = MoneyInbox.shared
   @AppStorage("hideBalances") private var hidden = false
   @EnvironmentObject var store: Store
@@ -392,7 +394,7 @@ struct Dashboard: View {
       }
       if spent > 0 {
         SpendingTrend(rows: rows, filters: filters)
-        Breakdown(rows: rows, total: spent) { group in
+        Breakdown(rows: rows, total: spent, expanded: $allCategories) { group in
           filters.category = group.parent ?? group.id
           filters.child = group.parent == nil ? nil : group.id
           filters.status = "Successful"
@@ -400,18 +402,27 @@ struct Dashboard: View {
         }
       }
       Section("Recent · \(rows.count) records") {
-        ForEach(Array(rows.prefix(5))) { e in
+        ForEach(allRecent ? rows : Array(rows.prefix(5))) { e in
           Button {
             draft = e
           } label: {
             EntryRow(entry: e)
           }.buttonStyle(.plain)
         }
+        if rows.count > 5 {
+          Button(allRecent ? "Show less" : "View all transactions (\(rows.count))") {
+            allRecent.toggle()
+          }.tint(brandAccent)
+        }
       }
       Text(
         "Charts show gross expenses and fees. Net spending subtracts successful refunds and reversals. Pending payments are separate."
       ).font(.footnote).foregroundStyle(.secondary)
     }
+      .onChange(of: filters) {
+        allRecent = false
+        allCategories = false
+      }
       .navigationTitle("Overview")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -427,12 +438,9 @@ struct Breakdown: View {
   @EnvironmentObject var store: Store
   let rows: [Entry]
   let total: Int
+  @Binding var expanded: Bool
   let open: (Grouping) -> Void
-  func amount(_ g: Grouping) -> Int {
-    rows.filter { $0.category == g.id || $0.child == g.id }.map(\.spending).reduce(0, +)
-  }
-  func line(_ g: Grouping) -> some View {
-    let value = amount(g)
+  func line(_ g: Grouping, value: Int) -> some View {
     return Button {
       open(g)
     } label: {
@@ -451,14 +459,21 @@ struct Breakdown: View {
     }.buttonStyle(.plain)
   }
   var body: some View {
-    Section("Gross spending · \(rows.filter { $0.spending > 0 }.count) records") {
-      ForEach(store.book.options().sorted { amount($0) > amount($1) }) { g in
-        if amount(g) > 0 {
-          line(g)
-          ForEach(store.book.options(g.id)) { sub in
-            if amount(sub) > 0 { line(sub) }
+    let ranking = SpendingBreakdown(book: store.book, rows: rows)
+    let categories = ranking.categories
+    Section(expanded ? "Gross spending" : "Top spending categories") {
+      ForEach(expanded ? categories : Array(categories.prefix(5))) { group in
+        line(group, value: ranking.amount(group))
+        if expanded {
+          ForEach(ranking.children[group.id] ?? []) { child in
+            line(child, value: ranking.amount(child))
           }
         }
+      }
+      if categories.count > 5 || !ranking.children.isEmpty {
+        Button(expanded ? "Show less" : "View all categories") {
+          expanded.toggle()
+        }.tint(brandAccent)
       }
     }
   }

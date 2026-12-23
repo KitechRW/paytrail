@@ -770,3 +770,18 @@ selfPayment.date = outgoingReceipt.date.addingTimeInterval(-60)
 let selfMatch = SMSBatch(mine.startingQuick(selfPayment)!, [outgoingReceipt])
 precondition(selfMatch.linked.count == 1 && selfMatch.ledger.entries.first?.spending == 20)
 print("Own eKash recipients and external expense checks passed")
+
+var overviewBook = Ledger()
+let overviewChild = Grouping(name: "Example", parent: overviewBook.groups[5].id)
+overviewBook.groups.append(overviewChild)
+for index in 0..<6 {
+  var expense = Entry(amount: (index + 1) * 100, status: "Successful", direction: "Expense")
+  expense.category = overviewBook.groups[index].id
+  if index == 5 { expense.child = overviewChild.id }
+  overviewBook.entries.append(expense)
+}
+let overviewRank = SpendingBreakdown(book: overviewBook, rows: overviewBook.entries)
+precondition(overviewRank.categories.prefix(5).map { overviewRank.amount($0) } == [600,500,400,300,200])
+precondition(overviewRank.categories.map { overviewRank.amount($0) }.reduce(0,+) == 2100)
+precondition(overviewRank.children[overviewBook.groups[5].id]?.first?.id == overviewChild.id)
+print("Overview ranking and full category totals passed")

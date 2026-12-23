@@ -315,7 +315,32 @@ struct Ledger: Codable {
 
 }
 
-struct Filters {
+struct SpendingBreakdown {
+  private var amounts: [UUID: Int] = [:]
+  let categories: [Grouping]
+  let children: [UUID: [Grouping]]
+
+  init(book: Ledger, rows: [Entry]) {
+    var sums: [UUID: Int] = [:]
+    for row in rows where row.spending > 0 {
+      if let id = row.category { sums[id, default: 0] += row.spending }
+      if let id = row.child { sums[id, default: 0] += row.spending }
+    }
+    amounts = sums
+    let ranked = book.groups.filter { sums[$0.id] != nil }
+      .sorted { sums[$0.id, default: 0] > sums[$1.id, default: 0] }
+    categories = ranked.filter { $0.parent == nil }
+    var grouped: [UUID: [Grouping]] = [:]
+    for group in ranked {
+      if let parent = group.parent { grouped[parent, default: []].append(group) }
+    }
+    children = grouped
+  }
+
+  func amount(_ group: Grouping) -> Int { amounts[group.id, default: 0] }
+}
+
+struct Filters: Equatable {
   var period = "Today", method = "", status = "", direction = "", query = ""
   var category: UUID?, child: UUID?
   var account = ""
