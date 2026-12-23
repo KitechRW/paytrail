@@ -206,9 +206,11 @@ first.date = monday
 var sunday = first
 sunday.id = UUID()
 sunday.date = monday.addingTimeInterval(-1)
-let daily = Filters(period: "Today")
+let daily = Filters()
+precondition(daily.period == "Today")
 let weekly = Filters(period: "This week")
 let sample = [first, sunday]
+precondition(Filters(period: "This month").select(sample, now: monday).count == 2)
 precondition(daily.select(sample, now: monday).count == 1)
 precondition(weekly.select(sample, now: monday).first?.id == first.id)
 precondition(Filters(period: "Last week").select(sample, now: monday).first?.id == sunday.id)

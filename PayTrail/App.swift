@@ -260,7 +260,7 @@ struct Controls: View {
             ForEach(store.book.options(c)) { Text($0.name).tag(Optional($0.id)) }
           }
         }
-        Button("Reset filters") { f = Filters(period: "All time") }
+        Button("Reset filters") { f = Filters() }
       }
     }
   }

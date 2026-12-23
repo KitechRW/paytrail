@@ -316,7 +316,7 @@ struct Ledger: Codable {
 }
 
 struct Filters {
-  var period = "This month", method = "", status = "", direction = "", query = ""
+  var period = "Today", method = "", status = "", direction = "", query = ""
   var category: UUID?, child: UUID?
   var account = ""
   var start = Date(), end = Date()
