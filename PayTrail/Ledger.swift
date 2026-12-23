@@ -138,6 +138,8 @@ struct Entry: Codable, Identifiable {
   }
   var importedMessage: Bool?
   var quick: Bool?
+  var shortcutID: UUID?
+  var shortcutTitle: String?
   var templateKey: String?
   var funding: BalanceSource?
   var route: String {
@@ -207,6 +209,7 @@ struct Ledger: Codable {
   var entries = [Entry]()
   var templates = [String: String]()
   var extraTemplates: [NamedTemplate]?
+  var paymentShortcuts: [PaymentShortcut]?
   var bkQuickEnabled: Bool?
   var bkQuickName: String?
   var defaultTemplateKeys: [String: String]?
@@ -257,7 +260,11 @@ struct Ledger: Codable {
   }
   var valid: Bool {
     let extra = extraTemplates ?? []
-    guard exchangeRate > 0,
+    let shortcuts = paymentShortcuts ?? []
+    guard shortcuts.allSatisfy({ $0.valid }),
+      Set(shortcuts.map { $0.id }).count == shortcuts.count,
+      Set(shortcuts.map { $0.name.lowercased() }).count == shortcuts.count,
+      exchangeRate > 0,
       (ownEKashIDs ?? []).allSatisfy({ recipientNumber($0, method: "eKash") == $0 }),
       (trackedSuffixes ?? [:]).allSatisfy({
         BalanceSource(rawValue: $0.key) != nil
@@ -673,9 +680,12 @@ extension Ledger {
   func recentRecipients(_ route: String) -> [Entry] {
     var seen = Set<String>()
     return Array(
-      entries.filter { $0.popupPayment != true && $0.route == route && $0.status == "Successful" && !$0.incoming }
+      entries.filter {
+        let matches = $0.shortcutID?.uuidString == route || $0.route == route
+        return matches && $0.popupPayment != true && $0.status == "Successful" && !$0.incoming
+      }
         .sorted { $0.date > $1.date }.filter {
-          guard let number = recipientNumber($0.reference, method: $0.method) else { return false }
+          guard let number = recipientNumber($0.reference, method: $0.shortcutID == nil ? $0.method : "eKash") else { return false }
           return seen.insert(number).inserted
         }.prefix(8))
   }
@@ -731,6 +741,13 @@ extension Entry {
         ride.importedMessage != true, ride.direction != "Income", ride.route == route,
         ride.amount == amount, recipientNumber(ride.reference, method: "eKash") != nil
       else { return false }
+      return (-120...1800).contains(timestamp.timeIntervalSince(ride.date))
+    }
+    if ride.shortcutID != nil && ride.method == "Bank" {
+      guard institution == ride.institution, method == "Bank", direction == "Transfer",
+        !incoming, importedMessage == true, ride.status == "Pending", ride.quick == true,
+        ["Successful", "Failed"].contains(status), usdCents == nil, amount == ride.amount,
+        !reference.isEmpty, reference == ride.reference, let timestamp = confirmationDate else { return false }
       return (-120...1800).contains(timestamp.timeIntervalSince(ride.date))
     }
     if smsOnly || ride.smsOnly {
@@ -909,9 +926,8 @@ extension Ledger {
   }
   func startingQuick(_ entry: Entry) -> Ledger? {
     guard entry.quick == true, entry.status == "Pending",
-      Self.verifiedTemplate(pattern(for: entry), route: entry.route),
-      !entries.contains(where: { $0.id == entry.id }),
-      let code = entry.launchCode(pattern(for: entry)), Self.phoneURL(code) != nil
+      quickDial(entry) != nil,
+      !entries.contains(where: { $0.id == entry.id })
     else { return nil }
     var next = self
     var record = entry
@@ -1235,6 +1251,7 @@ func paymentLabel(_ key: String) -> String {
 extension Entry {
   var filterMethod: String { popupPayment == true ? popupMethod : method }
   var paymentTitle: String {
+    if let shortcutTitle { return shortcutTitle }
     if method == "Bank" { return "Bank Transfer · " + (institution?.rawValue ?? route) }
     return popupPayment == true ? popupMethod : paymentLabel(route)
   }
@@ -1562,7 +1579,11 @@ extension Ledger {
   func paymentWarning(route: String, amount: Int) -> BalanceWarning? {
     guard amount > 0, route == bkEKash || paymentRoutes.contains(route) else { return nil }
     let source: BalanceSource = route == bkEKash ? .bk : .momo
-    guard let available = estimate(source), available <= Decimal(amount) else { return nil }
+    return paymentWarning(source: source, amount: amount)
+  }
+
+  func paymentWarning(source: BalanceSource?, amount: Int) -> BalanceWarning? {
+    guard let source, amount > 0, let available = estimate(source), available <= Decimal(amount) else { return nil }
     return BalanceWarning(source: source, available: available, shortfall: Decimal(amount) - available)
   }
 }
@@ -1572,4 +1593,64 @@ func contactMobile(_ value: String) -> String? {
   let phone = value.filter { !"() .-\u{00A0}\u{202F}\u{2011}".contains($0) }
   let normalized = phone.hasPrefix("00250") ? String(phone.dropFirst(2)) : phone
   return recipientNumber(normalized, method: "MTN MoMo")
+}
+
+struct PaymentShortcut: Codable, Identifiable {
+  var id = UUID()
+  var name = ""
+  var pattern = ""
+  var source: BalanceSource?
+  var enabled = false
+
+  var valid: Bool {
+    !name.clean.isEmpty && name == name.clean && name.count <= 40 &&
+      name.lowercased() != "momo" && Ledger.valid(pattern) &&
+      pattern.components(separatedBy: "{recipient}").count == 2 &&
+      pattern.components(separatedBy: "{amount}").count == 2 &&
+      pattern.range(of: #"^\*[0-9]{3,6}(?:\*(?:[0-9]{1,3}|\{recipient\}|\{amount\}))+#"#,
+                    options: .regularExpression) != nil &&
+      (!pattern.hasPrefix("*334*") || source == .bk) &&
+      (!pattern.hasPrefix("*182*") || source == .momo)
+  }
+
+  func payment(_ recipient: String, amount: String) -> Entry? {
+    guard enabled, valid, let number = recipientNumber(recipient, method: "eKash"),
+      let value = Int(amount), value > 0, amount.allSatisfy({ $0.isNumber }) else { return nil }
+    var method = "Other"
+    if source == .equity || source == .bk { method = "Bank" }
+    if source == .momo {
+      method = paymentRoutes.first(where: { pattern.hasPrefix(Ledger.prefix(for: $0) + "*") })
+        .map { paymentMethod(for: $0) } ?? "Other"
+      if method != "Other" && recipientNumber(recipient, method: method) == nil { return nil }
+    }
+    var entry = Entry(amount: value, method: method, direction: "Expense",
+                      payee: number, reference: number, purpose: name)
+    entry.funding = source
+    entry.shortcutID = id
+    entry.shortcutTitle = name
+    entry.quick = true
+    return entry
+  }
+}
+
+extension Ledger {
+  var enabledShortcuts: [PaymentShortcut] { (paymentShortcuts ?? []).filter { $0.enabled } }
+
+  func quickDial(_ entry: Entry) -> (code: String, url: URL)? {
+    guard let id = entry.shortcutID else {
+      let pattern = pattern(for: entry)
+      guard Self.verifiedTemplate(pattern, route: entry.route),
+            let code = entry.launchCode(pattern), let url = Self.phoneURL(code) else { return nil }
+      return (code, url)
+    }
+    guard let item = enabledShortcuts.first(where: { $0.id == id }),
+          let expected = item.payment(entry.reference, amount: String(entry.amount)),
+          expected.reference == entry.reference, expected.method == entry.method,
+          expected.funding == entry.funding, entry.quick == true, entry.status == "Pending" else { return nil }
+    let code = item.pattern.replacingOccurrences(of: "{recipient}", with: entry.reference)
+      .replacingOccurrences(of: "{amount}", with: String(entry.amount))
+    guard code.range(of: #"^\*[0-9]+(?:\*[0-9]+)+#$"#, options: .regularExpression) != nil,
+          let url = URL(string: "tel:" + code.dropLast() + "%23") else { return nil }
+    return (code, url)
+  }
 }

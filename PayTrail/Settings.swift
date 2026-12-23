@@ -103,15 +103,15 @@ struct SettingsPage: View {
           LabeledContent("1 USD", value: money(store.book.exchangeRate))
         }
       }
-      Section("Payment templates") {
-        ForEach(Ledger.templateRoutes, id: \.self) { route in
+      Section("MoMo templates") {
+        ForEach(Ledger.templateRoutes.filter { $0 != bkEKash }, id: \.self) { route in
           NavigationLink {
             PaymentTemplates(route: route)
           } label: {
             VStack(alignment: .leading, spacing: 4) {
               Text(paymentLabel(route)).font(.headline)
               let option = store.book.defaultTemplate(route)
-              Text(verbatim: Ledger.prefix(for: route) + " · " + (route == bkEKash && !store.book.showsBK ? "Off" : option.map { store.book.quickTitle($0) } ?? "Set up"))
+              Text(verbatim: Ledger.prefix(for: route) + " · " + (option?.title ?? "Set up"))
                 .font(.subheadline).foregroundStyle(.secondary)
               if store.book.templatesForPayment(route).contains(where: { $0.suggestedRoute != nil }) {
                 Label("Review payment method", systemImage: "exclamationmark.triangle").font(.caption)
@@ -119,6 +119,31 @@ struct SettingsPage: View {
             }
           }.accessibilityIdentifier("templates." + route)
         }
+      }
+      Section {
+        NavigationLink {
+          PaymentTemplates(route: bkEKash)
+        } label: {
+          let option = store.book.defaultTemplate(bkEKash)
+          LabeledContent(option.map { store.book.quickTitle($0) } ?? "Bank of Kigali",
+                         value: store.book.showsBK ? "On" : "Off")
+        }.accessibilityIdentifier("templates." + bkEKash)
+        ForEach(store.book.paymentShortcuts ?? []) { item in
+          NavigationLink {
+            ShortcutSettings(item: item)
+          } label: {
+            LabeledContent(item.name, value: item.enabled ? "On" : "Off")
+          }
+        }
+        NavigationLink {
+          ShortcutSettings(item: PaymentShortcut())
+        } label: {
+          Label("Add shortcut", systemImage: "plus.circle")
+        }
+      } header: {
+        Text("Custom payment shortcuts")
+      } footer: {
+        Text("MoMo is the default. Enabled shortcuts appear under Pay with. SMS imports and balances stay active when shortcuts are off.")
       }
       Section("Messages") {
         NavigationLink("SMS imports") { SMSImports() }
@@ -306,7 +331,14 @@ struct PaymentTemplates: View {
             }
             var b = store.book
             if route == bkEKash {
-              b.bkQuickName = String(shortcutName.clean.prefix(40))
+              let name = shortcutName.clean
+              guard name.count <= 40, name.lowercased() != "momo",
+                !(b.paymentShortcuts ?? []).contains(where: { $0.name.lowercased() == name.lowercased() })
+              else {
+                store.error = "Choose a unique shortcut name up to 40 characters."
+                return
+              }
+              b.bkQuickName = name
               b.bkQuickEnabled = store.book.showsBK
             }
             b.templates[route] = pattern.clean.isEmpty ? nil : pattern.clean
@@ -488,5 +520,78 @@ private struct OwnEKashSettings: View {
         }
       }
     }.navigationTitle("My eKash recipients").navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct ShortcutSettings: View {
+  @EnvironmentObject private var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State var item: PaymentShortcut
+  @State private var deleting = false
+
+  private var existing: Bool {
+    store.book.paymentShortcuts?.contains { $0.id == item.id } == true
+  }
+
+  private var duplicate: Bool {
+    let book = store.book
+    let name = item.name.clean.lowercased()
+    if let bk = book.defaultTemplate(bkEKash), book.quickTitle(bk).lowercased() == name { return true }
+    return book.paymentShortcuts?.contains { $0.id != item.id && $0.name.lowercased() == name } == true
+  }
+
+  private func save(remove: Bool = false) {
+    var book = store.book
+    var shortcuts = book.paymentShortcuts ?? []
+    shortcuts.removeAll { $0.id == item.id }
+    if !remove { shortcuts.append(item) }
+    book.paymentShortcuts = shortcuts
+    if store.save(book) { dismiss() }
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("Shortcut name", text: $item.name)
+        Picker("Funding account", selection: $item.source) {
+          Text("Other").tag(nil as BalanceSource?)
+          ForEach(BalanceSource.allCases, id: \.self) { source in
+            Text(source.rawValue).tag(Optional(source))
+          }
+        }
+        Toggle("Enable in Quick Pay", isOn: $item.enabled)
+      } footer: {
+        Text("Choose the account the money leaves. Other has no balance estimate or automatic SMS matching.")
+      }
+      Section {
+        TextField("Verified USSD template", text: $item.pattern, axis: .vertical)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .font(.body.monospaced())
+        HStack {
+          Button("Insert recipient") { item.pattern += "{recipient}" }
+          Spacer()
+          Button("Insert amount") { item.pattern += "{amount}" }
+        }.buttonStyle(.borderless)
+      } header: {
+        Text("USSD template")
+      } footer: {
+        Text("Start with * and a 3–6 digit provider code. Separate menu steps (1–3 digits), {recipient} and {amount} with *. Use each field once and end with #. Never enter a PIN. Verify the code with your provider before calling.")
+      }
+      Section {
+        if duplicate || item.name.clean.lowercased() == "momo" {
+          Text("Choose a different shortcut name.")
+        } else if !item.pattern.isEmpty && !item.valid {
+          Text("Check the name, funding account and template. Use MTN MoMo for *182 and Bank of Kigali for *334.")
+        }
+        Button("Save shortcut") { save() }.disabled(!item.valid || duplicate)
+        if existing {
+          Button("Remove shortcut") { deleting = true }
+        }
+      }
+    }.navigationTitle(existing ? "Edit shortcut" : "Add shortcut")
+      .navigationBarTitleDisplayMode(.inline)
+      .confirmationDialog("Remove this shortcut? Transactions will stay in your history.", isPresented: $deleting) {
+        Button("Remove shortcut", role: .destructive) { save(remove: true) }
+      }
   }
 }

@@ -814,3 +814,33 @@ precondition(!restoredRouting.showsBK && restoredRouting.bkPattern == bkShortcut
 precondition(restoredRouting.quickTitle(restoredRouting.defaultTemplate(bkKey)!) == "My BK")
 precondition(restoredRouting.payRoute(sampleAccount, selected: bkKey, preferred: "") == momoKey)
 print("Quick Pay routing and BK visibility checks passed")
+
+var shortcutBook = Ledger()
+let shortcut = PaymentShortcut(name: "Test bank", pattern: "*999*2*{recipient}*{amount}#", source: .bk, enabled: true)
+shortcutBook.paymentShortcuts = [shortcut]
+precondition(shortcutBook.valid && !shortcutBook.showsBK)
+for unsafe in ["*999*{pin}*{recipient}*{amount}#", "*999*1234*{recipient}*{amount}#",
+               "*999*{recipient}*{amount}*{amount}#", "*999*{recipient}*{amount}#;1", "*182*{recipient}*{amount}#"] {
+  var invalid = shortcut
+  invalid.pattern = unsafe
+  precondition(!invalid.valid)
+}
+var pendingShortcut = shortcut.payment(domestic.reference, amount: String(domestic.amount))!
+pendingShortcut.date = domestic.date
+precondition(shortcutBook.quickDial(pendingShortcut)?.url.absoluteString == "tel:*999*2*000000000000001*1200000%23")
+var equityShortcut = shortcut
+equityShortcut.source = .equity
+let equityPayment = equityShortcut.payment(domestic.reference, amount: String(domestic.amount))!
+precondition(equityPayment.institution == .equity && shortcutBook.quickDial(equityPayment) == nil)
+precondition(!domestic.matchesRide(equityPayment, categoryID: nil))
+shortcutBook = shortcutBook.startingQuick(pendingShortcut)!
+shortcutBook.paymentShortcuts?[0].enabled = false
+precondition(shortcutBook.enabledShortcuts.isEmpty && shortcutBook.quickDial(pendingShortcut) == nil)
+let storedShortcut = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(shortcutBook))
+precondition(storedShortcut.valid && storedShortcut.paymentShortcuts?.first?.enabled == false)
+shortcutBook.paymentShortcuts = []
+let matchedShortcut = SMSBatch(shortcutBook, [domestic])
+precondition(matchedShortcut.linked.count == 1 && matchedShortcut.ledger.entries.count == 1)
+precondition(matchedShortcut.ledger.latestBalance(.bk)?.amount == 48000)
+precondition(matchedShortcut.ledger.entries.first?.paymentTitle == "Test bank")
+print("Custom shortcut validation, account isolation, backup and receipt checks passed")
