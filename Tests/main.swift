@@ -785,3 +785,11 @@ precondition(overviewRank.categories.prefix(5).map { overviewRank.amount($0) } =
 precondition(overviewRank.categories.map { overviewRank.amount($0) }.reduce(0,+) == 2100)
 precondition(overviewRank.children[overviewBook.groups[5].id]?.first?.id == overviewChild.id)
 print("Overview ranking and full category totals passed")
+
+for phone in ["07 8000 0000", "+250 (780) 000-000", "250780000000", "00250 780 000 000", "0780\u{202F}000\u{00A0}000"] {
+  precondition(contactMobile(phone) == "0780000000")
+}
+for phone in ["", "123456", "+254780000000", "0780000000;1", "*182*1#", "0780000000 ext 9", "100000000001"] {
+  precondition(contactMobile(phone) == nil)
+}
+print("Contact mobile formatting and rejection checks passed")

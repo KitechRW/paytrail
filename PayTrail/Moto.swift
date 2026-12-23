@@ -200,10 +200,19 @@ struct QuickPayment: View {
       HStack {
         Text("Recipient").font(.headline)
         Spacer()
+        RecipientContacts(prepare: { field = nil }) { number in
+          recipient = number
+          if method == "MoMo Pay" || method.isEmpty {
+            selected = "MTN MoMo"
+            editingTemplates = false
+          }
+          error = ""
+          field = fare.isEmpty ? .fare : nil
+        }.font(.subheadline)
         RecentRecipients(route: active) { entry in
           recipient = entry.reference
           field = fare.isEmpty ? .fare : nil
-        }.font(.subheadline)
+        }.font(.subheadline).labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
       }
       HStack {
         TextField("Code, phone, eKash ID or account", text: $recipient)

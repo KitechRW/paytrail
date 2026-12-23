@@ -1532,3 +1532,10 @@ extension Ledger {
     return BalanceWarning(source: source, available: available, shortfall: Decimal(amount) - available)
   }
 }
+
+// A contact number must be a mobile, even when eKash also accepts numeric codes.
+func contactMobile(_ value: String) -> String? {
+  let phone = value.filter { !"() .-\u{00A0}\u{202F}\u{2011}".contains($0) }
+  let normalized = phone.hasPrefix("00250") ? String(phone.dropFirst(2)) : phone
+  return recipientNumber(normalized, method: "MTN MoMo")
+}

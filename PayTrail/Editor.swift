@@ -293,6 +293,13 @@ struct Editor: View {
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         VStack(alignment: .leading, spacing: 4) {
           if (!item.smsOnly || manualEKash) && item.importedMessage != true && !item.incoming {
+            if item.method == "MTN MoMo" || item.method == "eKash" {
+              RecipientContacts(prepare: { field = nil }) { number in
+                item.reference = number
+                item.payee = number
+                field = nil
+              }
+            }
             RecentRecipients(route: item.route) { entry in
               item.reference = entry.reference
               item.payee = entry.payee

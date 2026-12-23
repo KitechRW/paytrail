@@ -89,6 +89,8 @@ In **Settings → Tracked accounts → My eKash recipients**, add each of your o
 
 Check the outgoing SIM in Phone. No sending line setup is needed.
 
+Use **Contacts** beside Recipient to search the iPhone contact picker and tap a Rwandan mobile number. PayTrail uses only the selected number. Check it before paying. Quick Pay keeps a selected eKash route or switches from MoMo Code to MoMo Transfer.
+
 Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), 4–8 digit merchant or eKash codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.
 
 ## Quick Pay and spending trends
