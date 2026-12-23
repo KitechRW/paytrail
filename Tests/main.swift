@@ -793,3 +793,24 @@ for phone in ["", "123456", "+254780000000", "0780000000;1", "*182*1#", "0780000
   precondition(contactMobile(phone) == nil)
 }
 print("Contact mobile formatting and rejection checks passed")
+
+var routingBook = Ledger()
+precondition(!routingBook.payRoutes("").contains(bkKey))
+for number in ["0720000000", "+250730000000", "0770000000", sampleAccount, "100000000000001"] {
+  precondition(routingBook.payRoute(number, selected: "", preferred: bkKey) == momoKey)
+}
+for number in ["0780000000", "250790000000"] {
+  precondition(routingBook.payRoute(number, selected: "", preferred: momoKey) == "MTN MoMo")
+}
+precondition(routingBook.payRoute("001234", selected: "", preferred: bkKey) == "MoMo Pay")
+precondition(routingBook.payRoute("0720000000", selected: "MTN MoMo", preferred: "") == "MTN MoMo")
+routingBook.templates[bkKey] = bkShortcut
+precondition(routingBook.showsBK)
+precondition(routingBook.payRoute(sampleAccount, selected: bkKey, preferred: "") == bkKey)
+routingBook.bkQuickEnabled = false
+routingBook.bkQuickName = "My BK"
+let restoredRouting = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(routingBook))
+precondition(!restoredRouting.showsBK && restoredRouting.bkPattern == bkShortcut)
+precondition(restoredRouting.quickTitle(restoredRouting.defaultTemplate(bkKey)!) == "My BK")
+precondition(restoredRouting.payRoute(sampleAccount, selected: bkKey, preferred: "") == momoKey)
+print("Quick Pay routing and BK visibility checks passed")

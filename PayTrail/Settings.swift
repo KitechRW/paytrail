@@ -111,7 +111,7 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 4) {
               Text(paymentLabel(route)).font(.headline)
               let option = store.book.defaultTemplate(route)
-              Text(verbatim: Ledger.prefix(for: route) + " · " + (option?.title ?? "Set up"))
+              Text(verbatim: Ledger.prefix(for: route) + " · " + (route == bkEKash && !store.book.showsBK ? "Off" : option.map { store.book.quickTitle($0) } ?? "Set up"))
                 .font(.subheadline).foregroundStyle(.secondary)
               if store.book.templatesForPayment(route).contains(where: { $0.suggestedRoute != nil }) {
                 Label("Review payment method", systemImage: "exclamationmark.triangle").font(.caption)
@@ -229,6 +229,7 @@ struct SettingsPage: View {
 struct PaymentTemplates: View {
   @EnvironmentObject var store: Store
   let route: String
+  @State private var shortcutName = ""
   @State private var pattern = ""
   @FocusState private var editingTemplate: Bool
   @State private var saved = false
@@ -237,6 +238,19 @@ struct PaymentTemplates: View {
     let current = store.book.defaultTemplate(route)
     let options = store.book.templatesForPayment(route)
     Form {
+      if route == bkEKash {
+        Section {
+          Toggle("Show BK in Quick Pay", isOn: Binding(
+            get: { store.book.showsBK },
+            set: { enabled in
+              var book = store.book
+              book.bkQuickEnabled = enabled
+              _ = store.save(book)
+            }))
+        } footer: {
+          Text("Turning this off keeps your templates, receipts and reported balance.")
+        }
+      }
       if !options.isEmpty {
         Section {
           ForEach(options, id: \.key) { option in
@@ -244,7 +258,7 @@ struct PaymentTemplates: View {
               if option.key != route {
                 NavigationLink(option.title) { TemplateForm(value: option) }
               } else {
-                Text(option.title).bold()
+                Text(store.book.quickTitle(option)).bold()
               }
               Text(verbatim: option.pattern).font(.caption.monospaced())
               if let suggested = option.suggestedRoute {
@@ -256,6 +270,7 @@ struct PaymentTemplates: View {
               } else {
                 Button("Make default") {
                   var book = store.book
+                  if route == bkEKash { book.bkQuickEnabled = store.book.showsBK }
                   book.prefer(option)
                   _ = store.save(book)
                 }.buttonStyle(.bordered)
@@ -270,6 +285,7 @@ struct PaymentTemplates: View {
         Section(current == nil ? "Set up" : "Edit " + paymentLabel(route)) {
           Text(verbatim: "Provider prefix " + Ledger.prefix(for: route)).font(.footnote)
           if route == bkEKash {
+            TextField("Shortcut name", text: $shortcutName).focused($editingTemplate)
             BKTemplatePicker(pattern: $pattern)
           } else {
             TextField("Verified provider template", text: $pattern).textInputAutocapitalization(.never)
@@ -289,6 +305,10 @@ struct PaymentTemplates: View {
               return
             }
             var b = store.book
+            if route == bkEKash {
+              b.bkQuickName = String(shortcutName.clean.prefix(40))
+              b.bkQuickEnabled = store.book.showsBK
+            }
             b.templates[route] = pattern.clean.isEmpty ? nil : pattern.clean
             saved = store.save(b)
           }
@@ -314,10 +334,12 @@ struct PaymentTemplates: View {
       .onDisappear { editingTemplate = false }
       .onChange(of: route, initial: true) {
         editingTemplate = false
+        shortcutName = store.book.bkQuickName ?? ""
         pattern = route == bkEKash ? store.book.bkPattern : store.book.templates[route] ?? ""
         saved = false
       }
       .onChange(of: pattern) { saved = false }
+      .onChange(of: shortcutName) { saved = false }
   }
 }
 
@@ -359,6 +381,7 @@ struct TemplateForm: View {
           var book = store.book
           value.name = value.name.clean
           value.pattern = value.pattern.clean
+          if value.route == bkEKash { book.bkQuickEnabled = store.book.showsBK }
           book.updateTemplate(value)
           guard book.valid else {
             issue = "Use a unique name up to 40 characters and a valid code for this provider."

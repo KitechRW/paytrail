@@ -207,6 +207,8 @@ struct Ledger: Codable {
   var entries = [Entry]()
   var templates = [String: String]()
   var extraTemplates: [NamedTemplate]?
+  var bkQuickEnabled: Bool?
+  var bkQuickName: String?
   var defaultTemplateKeys: [String: String]?
   var pins: Set<String>?
   var categoryPins: Set<UUID>?
@@ -1309,6 +1311,38 @@ extension Ledger {
     var keys = defaultTemplateKeys ?? [:]
     keys[option.route] = option.key
     defaultTemplateKeys = keys
+  }
+
+  var showsBK: Bool {
+    bkQuickEnabled ?? (templates[bkEKash] != nil ||
+      extraTemplates?.contains { $0.route == bkEKash } == true || defaultTemplateKeys?[bkEKash] != nil)
+  }
+
+  func payRoutes(_ recipient: String) -> [String] {
+    Self.visibleRoutes(recipient).filter { $0 != bkEKash || showsBK }
+  }
+
+  func payRoute(_ recipient: String, selected: String, preferred: String) -> String {
+    let routes = payRoutes(recipient)
+    if routes.contains(selected) { return selected }
+    let ekash = paymentRoute("eKash", .momo)
+    if let match = RecipientMatch(recipient) {
+      if match.routes.contains("MoMo Pay") { return "MoMo Pay" }
+      if !match.routes.contains("MTN MoMo") { return ekash }
+      // Prefix allocation is a hint. The user can override it before dialing.
+      switch match.number.prefix(3) {
+      case "072", "073", "077": return ekash
+      case "078", "079": return "MTN MoMo"
+      default: return ""
+      }
+    }
+    if routes.contains(preferred), preferred != bkEKash { return preferred }
+    return routes.first { $0 != bkEKash && defaultTemplate($0) != nil } ?? ""
+  }
+
+  func quickTitle(_ option: NamedTemplate) -> String {
+    if option.key == bkEKash, let name = bkQuickName?.clean, !name.isEmpty { return name }
+    return option.title
   }
 
   func quickChoice(selected: String, preferred: String) -> NamedTemplate? {

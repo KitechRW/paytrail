@@ -12,8 +12,11 @@ struct QuickPayment: View {
   @State private var child: UUID?
   @State private var selected = ""
   @State private var loaded = false
+  private var activeRoute: String {
+    store.book.payRoute(recipient, selected: selected, preferred: preferred)
+  }
   private var choice: NamedTemplate? {
-    store.book.quickChoice(selected: selected, preferred: preferred)
+    store.book.defaultTemplate(activeRoute)
   }
   @State private var fare = ""
   @State private var recipient = ""
@@ -69,7 +72,7 @@ struct QuickPayment: View {
   }
 
   private func payment(_ book: Ledger) -> Entry? {
-    guard let choice,
+    guard let choice, choice.suggestedRoute == nil,
       var entry = method == bkEKash
         ? book.bkTransfer(amount: fare, recipient: recipient)
         : book.motoRide(
@@ -87,7 +90,6 @@ struct QuickPayment: View {
   }
 
   @State private var editingDetails = false
-  @State private var editingTemplates = false
 
   private func selectCategory(_ group: Grouping) {
     let previous = store.book.name(child ?? category)
@@ -195,14 +197,10 @@ struct QuickPayment: View {
 
   private var recipientCard: some View {
     let match = RecipientMatch(recipient)
-    let active = choice?.route ?? selected
+    let active = activeRoute
     let actions = HStack(spacing: 12) {
       RecipientContacts(prepare: { field = nil }) { number in
         recipient = number
-        if method == "MoMo Pay" || method.isEmpty {
-          selected = "MTN MoMo"
-          editingTemplates = false
-        }
         error = ""
         field = fare.isEmpty ? .fare : nil
       }
@@ -227,6 +225,12 @@ struct QuickPayment: View {
       HStack {
         TextField("Code, phone, eKash ID or account", text: $recipient)
           .keyboardType(.phonePad).focused($field, equals: .recipient)
+          .onChange(of: recipient) { old, new in
+            if new.isEmpty || (RecipientMatch(old) != nil && selected == "MTN MoMo") {
+              selected = ""
+            }
+            error = ""
+          }
           .font(.body.monospacedDigit()).frame(minHeight: 44)
           .accessibilityLabel("Recipient")
         if !recipient.isEmpty {
@@ -251,11 +255,10 @@ struct QuickPayment: View {
   }
 
   private func methodButton(_ route: String) -> some View {
-    let active = (choice?.route ?? selected) == route
-    let title = route == bkEKash ? "eKash · BK" :
+    let active = (activeRoute) == route
+    let title = route == bkEKash ? (store.book.defaultTemplate(route).map { store.book.quickTitle($0) } ?? "eKash · BK") :
       (route == paymentRoute("eKash", .momo) ? "eKash · MoMo" : paymentLabel(route))
     return Button {
-      editingTemplates = false
       selected = route
       error = ""
       field = recipient.isEmpty ? .recipient : (fare.isEmpty ? .fare : nil)
@@ -272,9 +275,8 @@ struct QuickPayment: View {
   }
 
   private var paymentOptions: some View {
-    let route = choice?.route ?? selected
-    let routes = Ledger.visibleRoutes(recipient)
-    let options = store.book.templatesForPayment(route)
+    let route = activeRoute
+    let routes = store.book.payRoutes(recipient)
     return VStack(spacing: 6) {
       if !routes.isEmpty {
         Text("Pay with").font(.caption.bold()).foregroundStyle(.secondary)
@@ -285,34 +287,8 @@ struct QuickPayment: View {
         }
       }
       if routes.contains(route) {
-        if let choice, choice.key != route || route == bkEKash {
-          Text(choice.title).font(.caption).foregroundStyle(.secondary)
-        }
-        if options.count > 1 {
-          Button(editingTemplates ? "Done" : "Change template") { editingTemplates.toggle() }
-            .font(.subheadline)
-        }
-        if editingTemplates && options.count > 1 {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))]) {
-            ForEach(options, id: \.key) { option in
-              Button {
-                editingTemplates = false
-                selected = "exact:" + option.key
-                error = ""
-              } label: {
-                Label(option.title,
-                      systemImage: choice?.key == option.key ? "checkmark.circle.fill" : "circle")
-                  .font(.subheadline).frame(minHeight: 44)
-              }
-            }
-          }
-        }
-        if let suggested = choice?.suggestedRoute {
-          Text("Check this template before calling. Its prefix matches " + paymentLabel(suggested) + ".")
-            .font(.footnote).foregroundStyle(paymentAmber)
-        }
-        if choice == nil || editingTemplates || choice?.suggestedRoute != nil {
-          NavigationLink(choice == nil ? "Set up " + paymentLabel(route) : "Manage templates") {
+        if choice == nil || choice?.suggestedRoute != nil {
+          NavigationLink(choice == nil ? "Set up " + paymentLabel(route) : "Review template in Settings") {
             PaymentTemplates(route: route)
           }.frame(minHeight: 44)
         }
@@ -376,20 +352,7 @@ struct QuickPayment: View {
     let ride = payment(book)
     let base = paymentMethod(for: method)
     VStack(alignment: .leading, spacing: 8) {
-      if let option = choice, option.canCorrectToEKash(recipient) {
-        VStack(alignment: .leading, spacing: 10) {
-          Text("This template is set to phone transfers. Check that its code sends MTN MoMo to a bank account via eKash.")
-            .font(.footnote)
-          Text(verbatim: option.pattern).font(.footnote.monospaced())
-          Button("Change template to eKash · MTN MoMo") {
-            field = nil
-            guard let updated = store.book.correctingEKashTemplate(option.id),
-              store.save(updated) else { return }
-            selected = "exact:" + option.key
-            error = ""
-          }.buttonStyle(.bordered)
-        }
-      } else if let ride, let code = ride.launchCode(book.pattern(for: ride)),
+      if let ride, let code = ride.launchCode(book.pattern(for: ride)),
         let url = Ledger.phoneURL(code)
       {
         if ride.isBKQuick {
@@ -533,7 +496,7 @@ struct QuickPayment: View {
           recipientCard
           paymentOptions
           shortcuts
-          if let choice, Ledger.visibleRoutes(recipient).contains(choice.route) { form }
+          if let choice, choice.suggestedRoute == nil, store.book.payRoutes(recipient).contains(choice.route) { form }
         }
         if savedID == nil && !error.isEmpty { Text(error).foregroundStyle(paymentAmber) }
       }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
