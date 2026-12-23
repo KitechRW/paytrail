@@ -5,6 +5,7 @@ struct RecentRecipients: View {
   @AppStorage("maskNumbers") private var mask = true
   @EnvironmentObject var store: Store
   let route: String
+  var title = "Recent recipients"
   let select: (Entry) -> Void
   var body: some View {
     let recent = store.book.recentRecipients(route)
@@ -14,7 +15,9 @@ struct RecentRecipients: View {
           Button(privateLabel(entry.payee, masked: mask) + " · " + privateLabel(entry.reference, masked: mask)) { select(entry) }
         }
       } label: {
-        Label("Recent recipients", systemImage: "clock")
+        Label(title, systemImage: "clock")
+          .accessibilityLabel("Recent recipients")
+          .frame(minHeight: 44)
       }
     }
   }

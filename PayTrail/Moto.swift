@@ -196,23 +196,33 @@ struct QuickPayment: View {
   private var recipientCard: some View {
     let match = RecipientMatch(recipient)
     let active = choice?.route ?? selected
+    let actions = HStack(spacing: 12) {
+      RecipientContacts(prepare: { field = nil }) { number in
+        recipient = number
+        if method == "MoMo Pay" || method.isEmpty {
+          selected = "MTN MoMo"
+          editingTemplates = false
+        }
+        error = ""
+        field = fare.isEmpty ? .fare : nil
+      }
+      RecentRecipients(route: active, title: "Recent") { entry in
+        recipient = entry.reference
+        field = fare.isEmpty ? .fare : nil
+      }
+    }.font(.subheadline).labelStyle(.titleAndIcon)
+    let heading = Text("Recipient").font(.headline)
     return VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text("Recipient").font(.headline)
-        Spacer()
-        RecipientContacts(prepare: { field = nil }) { number in
-          recipient = number
-          if method == "MoMo Pay" || method.isEmpty {
-            selected = "MTN MoMo"
-            editingTemplates = false
-          }
-          error = ""
-          field = fare.isEmpty ? .fare : nil
-        }.font(.subheadline)
-        RecentRecipients(route: active) { entry in
-          recipient = entry.reference
-          field = fare.isEmpty ? .fare : nil
-        }.font(.subheadline).labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          heading
+          Spacer(minLength: 8)
+          actions
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          heading
+          actions
+        }
       }
       HStack {
         TextField("Code, phone, eKash ID or account", text: $recipient)
