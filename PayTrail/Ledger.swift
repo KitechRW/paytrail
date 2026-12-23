@@ -1602,15 +1602,21 @@ struct PaymentShortcut: Codable, Identifiable {
   var source: BalanceSource?
   var enabled = false
 
+  var normalizedPattern: String {
+    pattern.replacingOccurrences(of: "{eKashID}", with: "{recipient}")
+  }
+
   var valid: Bool {
-    !name.clean.isEmpty && name == name.clean && name.count <= 40 &&
-      name.lowercased() != "momo" && Ledger.valid(pattern) &&
-      pattern.components(separatedBy: "{recipient}").count == 2 &&
-      pattern.components(separatedBy: "{amount}").count == 2 &&
-      pattern.range(of: #"^\*[0-9]{3,6}(?:\*(?:[0-9]{1,3}|\{recipient\}|\{amount\}))+#"#,
-                    options: .regularExpression) != nil &&
-      (!pattern.hasPrefix("*334*") || source == .bk) &&
-      (!pattern.hasPrefix("*182*") || source == .momo)
+    let code = normalizedPattern
+    return !name.clean.isEmpty && name == name.clean && name.count <= 40 &&
+      name.lowercased() != "momo" && code.count <= 100 && code == code.clean &&
+      code.components(separatedBy: "{recipient}").count == 2 &&
+      code.components(separatedBy: "{amount}").count == 2 &&
+      code.components(separatedBy: "{pin}").count <= 2 &&
+      code.range(of: #"^\*[0-9]{3,6}(?:\*(?:[0-9]{1,3}|\{recipient\}|\{amount\}|\{pin\}))+#$"#,
+                 options: .regularExpression) != nil &&
+      (!code.hasPrefix("*334*") || source == .bk) &&
+      (!code.hasPrefix("*182*") || source == .momo)
   }
 
   func payment(_ recipient: String, amount: String) -> Entry? {
@@ -1618,6 +1624,7 @@ struct PaymentShortcut: Codable, Identifiable {
       let value = Int(amount), value > 0, amount.allSatisfy({ $0.isNumber }) else { return nil }
     var method = "Other"
     if source == .equity || source == .bk { method = "Bank" }
+    if normalizedPattern == bkShortcut.replacingOccurrences(of: "{eKashID}", with: "{recipient}") { method = "eKash" }
     if source == .momo {
       method = paymentRoutes.first(where: { pattern.hasPrefix(Ledger.prefix(for: $0) + "*") })
         .map { paymentMethod(for: $0) } ?? "Other"
@@ -1636,7 +1643,7 @@ struct PaymentShortcut: Codable, Identifiable {
 extension Ledger {
   var enabledShortcuts: [PaymentShortcut] { (paymentShortcuts ?? []).filter { $0.enabled } }
 
-  func quickDial(_ entry: Entry) -> (code: String, url: URL)? {
+  func quickDial(_ entry: Entry) -> (code: String, url: URL?)? {
     guard let id = entry.shortcutID else {
       let pattern = pattern(for: entry)
       guard Self.verifiedTemplate(pattern, route: entry.route),
@@ -1647,10 +1654,30 @@ extension Ledger {
           let expected = item.payment(entry.reference, amount: String(entry.amount)),
           expected.reference == entry.reference, expected.method == entry.method,
           expected.funding == entry.funding, entry.quick == true, entry.status == "Pending" else { return nil }
-    let code = item.pattern.replacingOccurrences(of: "{recipient}", with: entry.reference)
+    let code = item.normalizedPattern.replacingOccurrences(of: "{recipient}", with: entry.reference)
       .replacingOccurrences(of: "{amount}", with: String(entry.amount))
-    guard code.range(of: #"^\*[0-9]+(?:\*[0-9]+)+#$"#, options: .regularExpression) != nil,
-          let url = URL(string: "tel:" + code.dropLast() + "%23") else { return nil }
+    if code.contains("{pin}") { return (code, nil) }
+    guard let url = Self.shortcutURL(code) else { return nil }
     return (code, url)
+  }
+
+  private static func shortcutURL(_ code: String) -> URL? {
+    guard code.range(of: #"^\*[0-9]+(?:\*[0-9]+)+#$"#, options: .regularExpression) != nil else { return nil }
+    return URL(string: "tel:" + code.dropLast() + "%23")
+  }
+
+  func pinPreview(_ entry: Entry) -> String? {
+    guard entry.status == "Pending", entry.importedMessage != true,
+          ["Expense", "Transfer"].contains(entry.direction), let dial = quickDial(entry) else { return nil }
+    if entry.shortcutID != nil { return dial.url == nil ? dial.code : nil }
+    guard entry.isBKQuick, showsBK, pattern(for: entry) == bkShortcut else { return nil }
+    return bkShortcut.replacingOccurrences(of: "{eKashID}", with: entry.reference)
+      .replacingOccurrences(of: "{amount}", with: String(entry.amount))
+  }
+
+  func confirmedURL(_ entry: Entry, preview: String, pin: String) -> URL? {
+    guard Entry.validBKPin(pin), pinPreview(entry) == preview else { return nil }
+    if entry.shortcutID == nil { return entry.bkPaymentURL(pin: pin) }
+    return Self.shortcutURL(preview.replacingOccurrences(of: "{pin}", with: pin))
   }
 }

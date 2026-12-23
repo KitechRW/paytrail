@@ -26,7 +26,7 @@ struct QuickPayment: View {
   @State private var fare = ""
   @State private var recipient = ""
   @State private var savedID: UUID?
-  @State private var confirmingBK: Entry?
+  @State private var confirmation: (entry: Entry, preview: String)?
   @State private var review: Entry?
   @State private var error = ""
   @FocusState private var field: Field?
@@ -375,7 +375,7 @@ struct QuickPayment: View {
     VStack(alignment: .leading, spacing: 8) {
       if let ride, let (code, url) = book.quickDial(ride)
       {
-        if ride.isBKQuick {
+        if ride.isBKQuick, ride.shortcutID == nil, let url {
           if book.pattern(for: ride) == bkShortcut {
             Button("Use BK menu instead (*334#)") { start(ride, url: url) }
               .frame(minHeight: 44)
@@ -539,9 +539,9 @@ struct QuickPayment: View {
               }
               Button {
                 field = nil
-                if ride.isBKQuick && store.book.pattern(for: ride) == bkShortcut {
-                  confirmingBK = ride
-                } else {
+                if let preview = store.book.pinPreview(ride) {
+                  confirmation = (ride, preview)
+                } else if let url {
                   start(ride, url: url)
                 }
               } label: {
@@ -553,22 +553,22 @@ struct QuickPayment: View {
         }
       }
     }
-    .disabled(confirmingBK != nil)
-    .accessibilityHidden(confirmingBK != nil)
+    .disabled(confirmation != nil)
+    .accessibilityHidden(confirmation != nil)
     .overlay {
-      if let transfer = confirmingBK {
+      if let request = confirmation {
         GeometryReader { bounds in
           ZStack(alignment: .bottom) {
             Color.black.opacity(0.32).ignoresSafeArea()
-              .onTapGesture { confirmingBK = nil }
+              .onTapGesture { confirmation = nil }
               .accessibilityHidden(true)
-            BKConfirmation(transfer: transfer, close: { confirmingBK = nil }) { destination in
-              confirmingBK = nil
-              guard store.book.pattern(for: transfer) == bkShortcut else {
-                error = "The BK template changed. Check it before paying."
+            PINConfirmation(transfer: request.entry, preview: request.preview, close: { confirmation = nil }) { pin in
+              confirmation = nil
+              guard let destination = store.book.confirmedURL(request.entry, preview: request.preview, pin: pin) else {
+                error = "The shortcut changed. Check it before paying."
                 return
               }
-              start(transfer, url: destination)
+              start(request.entry, url: destination)
             }
             .frame(maxWidth: 460, maxHeight: min(400, bounds.size.height * 0.9), alignment: .bottom)
             .padding(.horizontal, 10).padding(.bottom, 6)
@@ -670,10 +670,11 @@ struct RideReview: View {
   }
 }
 
-private struct BKConfirmation: View {
+private struct PINConfirmation: View {
   let transfer: Entry
+  let preview: String
   let close: () -> Void
-  let launch: (URL) -> Void
+  let launch: (String) -> Void
   @Environment(\.scenePhase) private var phase
   @FocusState private var focused: Bool
   @State private var pin = ""
@@ -695,7 +696,7 @@ private struct BKConfirmation: View {
           .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
         Text("PayTrail").font(.headline)
         Spacer()
-        Text("BK · eKash").font(.subheadline.bold()).foregroundStyle(mint)
+        Text(transfer.shortcutTitle ?? "BK · eKash").font(.subheadline.bold()).foregroundStyle(mint)
       }
       Text(money(transfer.amount)).font(.title.bold().monospacedDigit())
         .minimumScaleFactor(0.7)
@@ -714,11 +715,11 @@ private struct BKConfirmation: View {
   private var pinField: some View {
     HStack(spacing: 10) {
       Image(systemName: "lock.fill").foregroundStyle(brandAccent).accessibilityHidden(true)
-      Text("BK PIN").font(.headline)
+      Text(transfer.shortcutID == nil ? "BK PIN" : "PIN").font(.headline)
       SecureField("4–6 digits", text: $pin)
         .keyboardType(.numberPad).focused($focused)
         .multilineTextAlignment(.trailing).textFieldStyle(.plain)
-        .privacySensitive().accessibilityLabel("BK PIN, 4 to 6 digits")
+        .privacySensitive().accessibilityLabel("PIN, 4 to 6 digits")
         .accessibilityIdentifier("bkConfirmationPIN")
     }
     .padding(.horizontal, 16).frame(minHeight: 54)
@@ -734,13 +735,14 @@ private struct BKConfirmation: View {
           .frame(minHeight: 52).background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
       }
       Button {
-        guard ready, let url = transfer.bkPaymentURL(pin: pin) else {
+        guard ready else {
           pin = ""
           return
         }
+        let value = pin
         pin = ""
         focused = false
-        launch(url)
+        launch(value)
       } label: {
         Label("Confirm " + money(transfer.amount), systemImage: "phone.arrow.up.right")
           .foregroundStyle(ready ? Color.white : pine)
@@ -755,13 +757,14 @@ private struct BKConfirmation: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
         summary
+        Text(verbatim: preview).font(.footnote.monospaced()).fixedSize(horizontal: false, vertical: true)
         pinField
         if !pin.isEmpty && !ready {
           Text("Enter 4–6 digits.").font(.footnote).foregroundStyle(paymentAmber)
         }
         HStack(alignment: .top, spacing: 8) {
           Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(paymentAmber)
-          Text("Calling may pay immediately and show your PIN in the call prompt and history. Cancel to use the BK menu instead.")
+          Text("Calling may pay immediately and show your PIN in the call prompt and history. Check the provider code before confirming.")
             .font(.footnote).fixedSize(horizontal: false, vertical: true)
         }
         actions

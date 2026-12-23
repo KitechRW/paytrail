@@ -568,14 +568,16 @@ private struct ShortcutSettings: View {
           .textInputAutocapitalization(.never).autocorrectionDisabled()
           .font(.body.monospaced())
         HStack {
-          Button("Insert recipient") { item.pattern += "{recipient}" }
+          Button("Recipient") { item.pattern += "{recipient}" }
           Spacer()
-          Button("Insert amount") { item.pattern += "{amount}" }
+          Button("Amount") { item.pattern += "{amount}" }
+          Spacer()
+          Button("PIN") { item.pattern += "{pin}" }.disabled(item.pattern.contains("{pin}"))
         }.buttonStyle(.borderless)
       } header: {
         Text("USSD template")
       } footer: {
-        Text("Start with * and a 3–6 digit provider code. Separate menu steps (1–3 digits), {recipient} and {amount} with *. Use each field once and end with #. Never enter a PIN. Verify the code with your provider before calling.")
+        Text("Start with * and a 3–6 digit provider code. Separate menu steps (1–3 digits), {recipient} and {amount} with *. Use each field once and end with #. Add {pin} once if required. Quick Pay asks for it each time. Never type your actual PIN here. The iOS call prompt and history may show it. Verify the code with your provider before calling.")
       }
       Section {
         if duplicate || item.name.clean.lowercased() == "momo" {

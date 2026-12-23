@@ -819,7 +819,7 @@ var shortcutBook = Ledger()
 let shortcut = PaymentShortcut(name: "Test bank", pattern: "*999*2*{recipient}*{amount}#", source: .bk, enabled: true)
 shortcutBook.paymentShortcuts = [shortcut]
 precondition(shortcutBook.valid && !shortcutBook.showsBK)
-for unsafe in ["*999*{pin}*{recipient}*{amount}#", "*999*1234*{recipient}*{amount}#",
+for unsafe in ["*999*{pin}*{pin}*{recipient}*{amount}#", "*999*1234*{recipient}*{amount}#",
                "*999*{recipient}*{amount}*{amount}#", "*999*{recipient}*{amount}#;1", "*182*{recipient}*{amount}#"] {
   var invalid = shortcut
   invalid.pattern = unsafe
@@ -827,7 +827,7 @@ for unsafe in ["*999*{pin}*{recipient}*{amount}#", "*999*1234*{recipient}*{amoun
 }
 var pendingShortcut = shortcut.payment(domestic.reference, amount: String(domestic.amount))!
 pendingShortcut.date = domestic.date
-precondition(shortcutBook.quickDial(pendingShortcut)?.url.absoluteString == "tel:*999*2*000000000000001*1200000%23")
+precondition(shortcutBook.quickDial(pendingShortcut)?.url?.absoluteString == "tel:*999*2*000000000000001*1200000%23")
 var equityShortcut = shortcut
 equityShortcut.source = .equity
 let equityPayment = equityShortcut.payment(domestic.reference, amount: String(domestic.amount))!
@@ -844,3 +844,28 @@ precondition(matchedShortcut.linked.count == 1 && matchedShortcut.ledger.entries
 precondition(matchedShortcut.ledger.latestBalance(.bk)?.amount == 48000)
 precondition(matchedShortcut.ledger.entries.first?.paymentTitle == "Test bank")
 print("Custom shortcut validation, account isolation, backup and receipt checks passed")
+
+var pinItem = PaymentShortcut(name: "Test PIN", pattern: "*999*{pin}*2*{recipient}*{amount}#", source: .equity, enabled: true)
+var pinBook = Ledger(paymentShortcuts: [pinItem])
+let pinRide = pinItem.payment(sampleAccount, amount: "500")!
+let previewCode = pinBook.pinPreview(pinRide)!
+precondition(previewCode == "*999*{pin}*2*" + sampleAccount + "*500#")
+precondition(pinBook.quickDial(pinRide)?.url == nil)
+precondition(pinBook.confirmedURL(pinRide, preview: previewCode, pin: "012345")?.absoluteString ==
+  "tel:*999*012345*2*" + sampleAccount + "*500%23")
+for invalid in ["", "123", "1234567", "1*23", "１２３４"] {
+  precondition(pinBook.confirmedURL(pinRide, preview: previewCode, pin: invalid) == nil)
+}
+let pinData = try JSONEncoder().encode(pinBook.startingQuick(pinRide)!)
+precondition(!String(decoding: pinData, as: UTF8.self).contains("*012345*"))
+pinBook.paymentShortcuts?[0].pattern = "*999*2*{recipient}*{amount}*{pin}#"
+precondition(pinBook.confirmedURL(pinRide, preview: previewCode, pin: "1234") == nil)
+pinBook.paymentShortcuts?[0].enabled = false
+precondition(pinBook.pinPreview(pinRide) == nil)
+pinItem.source = .bk
+pinItem.pattern = bkShortcut
+pinBook.paymentShortcuts = [pinItem]
+let customBK = pinItem.payment("0700000000", amount: "900")!
+precondition(customBK.isBKQuick && pinBook.quickDial(customBK)?.url == nil)
+precondition(pinBook.confirmedURL(customBK, preview: pinBook.pinPreview(customBK)!, pin: testBKPin) == bkPending.bkPaymentURL(pin: testBKPin))
+print("PIN placeholder, confirmation, template changes and backup checks passed")
