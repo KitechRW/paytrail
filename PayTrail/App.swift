@@ -4,7 +4,8 @@ import SwiftUI
 
 @Model final class Snapshot {
   @Attribute(.externalStorage) var data: Data
-  init(data: Data) { self.data = data }
+  var workspace: String = "Personal"
+  init(data: Data, workspace: String = "Personal") { self.data = data; self.workspace = workspace }
 }
 
 @MainActor final class Store: ObservableObject {
@@ -15,10 +16,11 @@ import SwiftUI
   private var snapshot: Snapshot?
   private var context: ModelContext?
 
-  func load(_ db: ModelContext) {
+  func load(_ db: ModelContext, workspace: String = "Personal") {
     do {
       context = db
-      snapshot = try db.fetch(FetchDescriptor<Snapshot>()).first
+      let descriptor = FetchDescriptor<Snapshot>(predicate: #Predicate { $0.workspace == workspace })
+      snapshot = try db.fetch(descriptor).first
       if let snapshot {
         let value = try JSONDecoder().decode(Ledger.self, from: snapshot.data)
         guard value.valid else { throw CocoaError(.fileReadCorruptFile) }
@@ -38,6 +40,7 @@ import SwiftUI
     do {
       let data = try JSONEncoder().encode(value)
       let row = snapshot ?? Snapshot(data: data)
+      row.workspace = "Personal"
       if snapshot == nil { context.insert(row) }
       row.data = data
       try context.save()
@@ -75,13 +78,20 @@ struct Root: View {
   @State private var filters = Filters()
   @State private var overviewEntry: Entry?
   @State private var historyEntry: Entry?
+  @AppStorage("paytrailWorkspace") private var workspace = "Personal"
+  @StateObject private var businessStore = BusinessStore()
   var body: some View {
     Group {
       if store.ready {
         // Reserve menu space inside the keyboard-adjusted safe area.
         GeometryReader { viewport in
           VStack(spacing: 0) {
-            PayTrailHeader()
+            PayTrailHeader(workspace: $workspace)
+            if workspace == "Business" {
+              BusinessWorkspace(store: businessStore, tab: $tab)
+                .frame(maxHeight: .infinity)
+              BusinessMenu(tab: $tab)
+            } else {
             TabView(selection: $tab) {
               NavigationStack {
                 Dashboard(filters: $filters, tab: $tab, draft: $overviewEntry)
@@ -147,24 +157,36 @@ struct Root: View {
             .scrollDismissesKeyboard(.interactively)
             .frame(maxHeight: .infinity)
             BottomMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            }
           }
           .frame(width: viewport.size.width, height: viewport.size.height)
         }
       } else {
         VStack {
-          PayTrailHeader()
+          PayTrailHeader(workspace: $workspace)
           Spacer()
           Button("Retry opening ledger") { store.load(context) }
           Spacer()
         }
       }
     }
-    .task { store.load(context) }
-    .onChange(of: canImportSMS && store.ready, initial: true) {
-      if canImportSMS && store.ready { inbox.refresh(store) }
+    .task {
+      store.load(context)
+      businessStore.load(context)
+    }
+    .onChange(of: workspace) {
+      if workspace == "Personal" { store.load(context) }
+      else { businessStore.load(context) }
+      tab = 0
+      overviewEntry = nil
+      historyEntry = nil
+      inbox.pending = nil
+    }
+    .onChange(of: canImportSMS && store.ready && workspace == "Personal", initial: true) {
+      if canImportSMS && store.ready && workspace == "Personal" { inbox.refresh(store) }
     }
     .onChange(of: inbox.revision) {
-      if canImportSMS && store.ready { inbox.refresh(store) }
+      if canImportSMS && store.ready && workspace == "Personal" { inbox.refresh(store) }
     }
     .onChange(of: inbox.issue, initial: true) {
       if let issue = inbox.issue {
@@ -188,6 +210,7 @@ struct Root: View {
 }
 
 struct PayTrailHeader: View {
+  @Binding var workspace: String
   var body: some View {
     HStack(spacing: 7) {
       Image("HeaderLogo").renderingMode(.original).resizable()
@@ -196,6 +219,15 @@ struct PayTrailHeader: View {
         .accessibilityHidden(true)
       Text("PayTrail").font(.headline).accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("brand.title")
+      Spacer()
+      Menu {
+        Button("Personal") { workspace = "Personal" }
+        Button("Business") { workspace = "Business" }
+      } label: {
+        Label(workspace, systemImage: "chevron.down").font(.subheadline.bold())
+          .foregroundStyle(brandAccent).padding(.horizontal, 10).frame(minHeight: 36)
+          .background(brandAccent.opacity(0.09), in: Capsule())
+      }.accessibilityIdentifier("workspace.switch")
     }
     .frame(maxWidth: .infinity, minHeight: 40)
     .fixedSize(horizontal: false, vertical: true)
