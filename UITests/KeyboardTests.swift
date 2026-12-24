@@ -56,6 +56,10 @@ final class KeyboardTests: XCTestCase {
     new.tap()
     for field in ["amount", "recipient"] {
       let input = app.textFields[field]
+      if field == "recipient" {
+        // SwiftUI does not create this lower Form row until it scrolls onscreen.
+        for _ in 0..<6 where !input.exists { app.swipeUp() }
+      }
       XCTAssertTrue(input.waitForExistence(timeout: 10))
       input.tap()
       input.typeText(field == "amount" ? "1000" : "Shop")
