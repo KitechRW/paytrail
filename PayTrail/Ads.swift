@@ -89,10 +89,17 @@ struct AdBanner: View {
   var body: some View {
     Group {
       if service.current.id == SponsorAd.house.id {
-        Image("BusinessAd")
-          .resizable().scaledToFill()
-          .overlay(alignment: .topLeading) { marker }
-          .accessibilityLabel("Advertisement: domain names, business email and Suite Pro hosting")
+        HStack(spacing: 0) {
+          houseOffer("Domain names", price: "RWF 15,000", icon: "globe")
+          Rectangle().fill(.white.opacity(0.18)).frame(width: 1).padding(.vertical, 11)
+          houseOffer("Business email", price: "From RWF 0", icon: "envelope")
+          Rectangle().fill(.white.opacity(0.18)).frame(width: 1).padding(.vertical, 11)
+          houseOffer("Suite Pro", price: "12,000 / month", icon: "server.rack")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(red: 0.025, green: 0.10, blue: 0.20))
+        .overlay(alignment: .topLeading) { marker.padding(5) }
+        .accessibilityLabel("Advertisement: domains 15,000 RWF, business email from zero, Suite Pro 12,000 RWF per month")
       } else {
         Button {
           if let url = URL(string: service.current.url) { openURL(url) }
@@ -115,7 +122,7 @@ struct AdBanner: View {
         }.buttonStyle(.plain)
       }
     }
-    .frame(height: 92).frame(maxWidth: .infinity)
+    .frame(height: 68).frame(maxWidth: .infinity)
     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(.primary.opacity(0.08), lineWidth: 0.5))
     .padding(.horizontal, 12).padding(.vertical, 4)
@@ -137,10 +144,23 @@ struct AdBanner: View {
   }
 
   private var marker: some View {
-    Text("ADVERTISEMENT").font(.system(size: 9, weight: .bold))
+    Text("AD").font(.system(size: 8, weight: .bold))
       .tracking(0.4).foregroundStyle(.white)
-      .padding(.horizontal, 7).padding(.vertical, 4)
+      .padding(.horizontal, 5).padding(.vertical, 2)
       .background(.black.opacity(0.62), in: Capsule())
-      .padding(7)
+  }
+
+  private func houseOffer(_ name: String, price: String, icon: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Image(systemName: icon).font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Color(red: 0.20, green: 0.60, blue: 1.0))
+      Text(name).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+      Text(price).font(.system(size: 9, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+        .lineLimit(1).minimumScaleFactor(0.8)
+    }
+    .foregroundStyle(.white)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.leading, 10)
+    .padding(.top, 12)
   }
 }

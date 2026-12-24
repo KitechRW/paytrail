@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct ShopProduct: Codable, Identifiable, Equatable {
   var id = UUID()
@@ -136,6 +137,9 @@ struct BusinessWorkspace: View {
             tab = 0
           }
         }
+        .alert("Business", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+          Button("OK") { store.error = nil }
+        } message: { Text(store.error ?? "") }
       }
     }
   }
@@ -143,41 +147,34 @@ struct BusinessWorkspace: View {
   private var overview: some View {
         List {
           Section {
-            VStack(alignment: .leading, spacing: 9) {
-              Text(store.book.shopName).font(.headline)
-              Text("Sales today").font(.subheadline)
-              Text(money(store.book.salesToday)).font(.largeTitle.bold()).minimumScaleFactor(0.6)
-              Text("Sales are entered locally on this iPhone.")
-                .font(.footnote).foregroundStyle(.white.opacity(0.8))
-            }.foregroundStyle(.white).padding(.vertical, 12)
+            VStack(alignment: .leading, spacing: 14) {
+              Text(store.book.shopName).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+              HStack(alignment: .firstTextBaseline) {
+                Text("Sales today").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Text(money(store.book.salesToday)).font(.title2.bold()).minimumScaleFactor(0.7)
+              }
+              Divider().overlay(.white.opacity(0.3))
+              HStack(spacing: 12) {
+                Button { showingSale = true } label: {
+                  Label("New sale", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
+                }
+                Button { showingProduct = true } label: {
+                  Label("Add stock", systemImage: "shippingbox").frame(maxWidth: .infinity)
+                }
+              }.font(.subheadline.weight(.semibold)).buttonStyle(.plain)
+            }.foregroundStyle(.white).padding(.vertical, 8)
               .listRowBackground(pine)
           }
           Section {
-            HStack(spacing: 10) {
-              Button { showingSale = true } label: {
-                Label("New sale", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 42)
-              }.buttonStyle(.borderedProminent).tint(pine)
-              Button { showingProduct = true } label: {
-                Label("Add stock", systemImage: "shippingbox").frame(maxWidth: .infinity, minHeight: 42)
-              }.buttonStyle(.bordered).tint(pine)
-            }.listRowBackground(Color.clear)
-          }
-          Section("Capture a sale") {
-            Text("Paste a staff report copied from SMS or WhatsApp, then check its details before saving.")
-              .font(.footnote).foregroundStyle(.secondary)
-            DisclosureGroup("Staff report format") {
-              Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Cement x 2; Nails x 1\nTotal: RWF 20,000\nPayment: MTN MoMo")
-                .font(.footnote.monospaced()).textSelection(.enabled)
-              Text("To share directly from WhatsApp, use a Share Sheet Shortcut that passes the selected text to “Capture shop sale report.”")
-                .font(.footnote).foregroundStyle(.secondary)
+            Button { tab = 1 } label: {
+              Label("Capture a message", systemImage: "square.and.arrow.down")
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            SMSPaste(title: "Paste staff sale report") { capture.receiveReport($0) }
-            SMSPaste(title: "Paste MTN payment SMS") { capture.receivePayment($0) }
           }
           Section("Stock overview") {
             if store.book.products.isEmpty {
-              ContentUnavailableView("No products yet", systemImage: "shippingbox",
-                description: Text("Add products to start recording shop stock."))
+              Text("No products yet. Add stock to get started.").foregroundStyle(.secondary)
             }
             ForEach(store.book.products) { product in
               VStack(alignment: .leading, spacing: 4) {
@@ -197,7 +194,7 @@ struct BusinessWorkspace: View {
           }
           Section("Recent sales") {
             if store.book.sales.isEmpty {
-              Text("Sales you record will appear here.").foregroundStyle(.secondary)
+              Text("No sales yet. Record a sale or capture a staff report.").foregroundStyle(.secondary)
             }
             ForEach(store.book.sales.sorted { $0.date > $1.date }.prefix(5)) { sale in
               VStack(alignment: .leading, spacing: 4) {
@@ -219,19 +216,17 @@ struct BusinessWorkspace: View {
         }
       }
       Section("Capture from a message") {
-        Text("Paste a staff report from SMS or WhatsApp, or match an MTN payment confirmation to a sale.")
-          .font(.footnote).foregroundStyle(.secondary)
+        SMSPaste(title: "Paste staff report", compact: true) { capture.receiveReport($0) }
+        SMSPaste(title: "Paste MTN receipt", compact: true) { capture.receivePayment($0) }
         DisclosureGroup("Staff report format") {
           Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Cement x 2; Nails x 1\nTotal: RWF 20,000\nPayment: MTN MoMo")
             .font(.footnote.monospaced()).textSelection(.enabled)
-          Text("For the WhatsApp Share Sheet, create a Shortcut that receives text and sends it to “Capture shop sale report.”")
+          Text("Copy an SMS or WhatsApp report to enable Paste. A Share Sheet Shortcut can pass text to Capture shop sale report.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-        SMSPaste(title: "Paste staff sale report") { capture.receiveReport($0) }
-        SMSPaste(title: "Paste MTN payment SMS") { capture.receivePayment($0) }
       }
       Section("Sales") {
-        if store.book.sales.isEmpty { ContentUnavailableView("No sales yet", systemImage: "list.bullet.rectangle") }
+        if store.book.sales.isEmpty { Text("No sales yet. Record one to see it here.").foregroundStyle(.secondary) }
         ForEach(store.book.sales.sorted { $0.date > $1.date }) { sale in
           VStack(alignment: .leading, spacing: 5) {
             HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
@@ -259,7 +254,7 @@ struct BusinessWorkspace: View {
         Button { showingProduct = true } label: { Label("Add product", systemImage: "plus.circle.fill").font(.headline) }
       }
       Section("Inventory") {
-        if store.book.products.isEmpty { ContentUnavailableView("No products yet", systemImage: "shippingbox") }
+        if store.book.products.isEmpty { Text("No products yet. Add the first item above.").foregroundStyle(.secondary) }
         ForEach(store.book.products) { product in
           VStack(alignment: .leading, spacing: 4) {
             HStack { Text(product.name).font(.headline); Spacer(); Text(product.quantity.formatted() + " " + product.unit).bold() }
@@ -279,15 +274,16 @@ struct BusinessWorkspace: View {
   private var businessSettings: some View {
     Form {
       Section("Shop profile") {
-        TextField("Shop name", text: Binding(get: { store.book.shopName }, set: { value in
+        LabeledContent("Shop name") { TextField("Shop name", text: Binding(get: { store.book.shopName }, set: { value in
           var next = store.book
           next.shopName = value
           store.save(next)
-        }))
+        })).multilineTextAlignment(.trailing) }
       }
       Section("Data") {
         Text("Business records are stored separately on this iPhone.")
-        Text("Use PayTrail encrypted backup from Personal Settings to protect the full app data.")
+        Text("Business records are not yet included in the Personal encrypted backup.")
+          .foregroundStyle(.secondary)
       }
     }
   }
@@ -295,24 +291,41 @@ struct BusinessWorkspace: View {
 
 struct BusinessMenu: View {
   @Binding var tab: Int
+  @Environment(\.colorScheme) private var scheme
   private let items = [("Overview", "chart.pie.fill"), ("Sales", "list.bullet"),
                        ("New sale", "plus"), ("Stock", "shippingbox.fill"), ("Settings", "gearshape.fill")]
   var body: some View {
-    HStack(spacing: 0) {
+    let accent = scheme == .dark ? Color.mint : pine
+    HStack(alignment: .bottom, spacing: 0) {
       ForEach(items.indices, id: \.self) { i in
-        Button { tab = i } label: {
+        let selected = tab == i
+        Button {
+          UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          tab = i
+        } label: {
           VStack(spacing: 2) {
             Image(systemName: items[i].1)
-              .foregroundStyle(i == 2 ? .white : (tab == i ? pine : .secondary))
+              .font(.system(size: i == 2 ? 18 : 19, weight: .semibold))
+              .foregroundStyle(i == 2 ? Color.white : selected ? accent : Color.secondary)
               .frame(width: 44, height: 30)
-              .background(i == 2 ? pine : (tab == i ? pine.opacity(0.1) : .clear),
-                          in: i == 2 ? AnyShape(Capsule()) : AnyShape(Circle()))
-            Text(items[i].0).font(.caption2).foregroundStyle(tab == i ? pine : .secondary)
-              .lineLimit(1).minimumScaleFactor(0.7)
-          }.frame(maxWidth: .infinity, minHeight: 48)
-        }.buttonStyle(.plain).accessibilityIdentifier("business.menu.\(i)")
+              .background {
+                if i == 2 { Capsule().fill(pine) }
+                else if selected { Capsule().fill(accent.opacity(0.13)) }
+              }
+            Text(items[i].0).font(.caption2.weight(selected ? .bold : .medium))
+              .foregroundStyle(selected ? accent : Color.secondary)
+              .lineLimit(1).minimumScaleFactor(0.72)
+          }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(items[i].0)
+        .accessibilityIdentifier("business.menu.\(i)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
       }
-    }.padding(.vertical, 5).background(.regularMaterial).overlay(alignment: .top) { Divider() }
+    }
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    .padding(.vertical, 5).background(.regularMaterial).overlay(alignment: .top) { Divider() }
   }
 }
 
@@ -323,21 +336,50 @@ private struct ProductForm: View {
   var body: some View {
     NavigationStack {
       Form {
-        TextField("Product name", text: $product.name)
-        TextField("Unit (bag, kg, metre)", text: $product.unit)
-        TextField("Quantity in stock", value: $product.quantity, format: .number).keyboardType(.decimalPad)
-        TextField("Purchase cost (RWF)", value: $product.cost, format: .number).keyboardType(.numberPad)
-        TextField("Selling price (RWF)", value: $product.price, format: .number).keyboardType(.numberPad)
-        TextField("Low stock at", value: $product.lowStock, format: .number).keyboardType(.decimalPad)
-        Button("Save product") {
-          guard !product.name.clean.isEmpty, product.quantity >= 0, product.cost >= 0, product.price >= 0 else { return }
-          var next = store.book
-          next.products.append(product)
-          store.save(next)
-          dismiss()
-        }.disabled(product.name.clean.isEmpty)
-      }.navigationTitle("Add product").toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+        Section("Product") {
+          LabeledContent("Name") {
+            TextField("e.g. Cement", text: $product.name).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Unit") {
+            TextField("piece, bag or kg", text: $product.unit).multilineTextAlignment(.trailing)
+          }
+        }
+        Section("Stock") {
+          LabeledContent("Quantity") {
+            TextField("0", value: $product.quantity, format: .number)
+              .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Low stock alert") {
+            TextField("0", value: $product.lowStock, format: .number)
+              .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+          }
+        }
+        Section("Prices · RWF") {
+          LabeledContent("Cost") {
+            TextField("0", value: $product.cost, format: .number)
+              .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Selling price") {
+            TextField("0", value: $product.price, format: .number)
+              .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+          }
+        }
+      }
+      .navigationTitle("Add product").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Save") { save() }.fontWeight(.semibold)
+            .disabled(product.name.clean.isEmpty || product.unit.clean.isEmpty || product.quantity < 0 || product.lowStock < 0 || product.cost < 0 || product.price < 0)
+        }
+      }
     }.presentationDetents([.medium, .large])
+  }
+
+  private func save() {
+    var next = store.book
+    next.products.append(product)
+    if store.save(next) { dismiss() }
   }
 }
 
@@ -345,29 +387,50 @@ private struct SaleForm: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
   @State private var customer = ""
-  @State private var seller = ""
+  @State private var seller = "Owner"
   @State private var amount = ""
   @State private var payment = "Cash"
   var body: some View {
     NavigationStack {
       Form {
-        TextField("Customer (optional)", text: $customer)
-        TextField("Seller", text: $seller)
-        TextField("Sale total (RWF)", text: $amount).keyboardType(.numberPad)
-        Picker("Paid by", selection: $payment) {
-          ForEach(["Cash", "MTN MoMo", "Credit"], id: \.self) { Text($0) }
+        Section("Sale details") {
+          LabeledContent("Customer") {
+            TextField("Walk-in", text: $customer).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Seller") {
+            TextField("Name", text: $seller).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Total · RWF") {
+            TextField("Amount", text: $amount).keyboardType(.numberPad)
+              .multilineTextAlignment(.trailing)
+          }
         }
-        Button("Save sale") {
-          guard let total = Int(amount), total > 0 else { return }
-          var next = store.book
-          let isOutstanding = payment == "Credit" || payment == "MTN MoMo"
-          next.sales.append(ShopSale(customer: customer.clean.isEmpty ? "Walk-in" : customer.clean,
-                                    seller: seller.clean, payment: payment, total: total,
-                                    paid: isOutstanding ? 0 : total))
-          store.save(next)
-          dismiss()
-        }.disabled(Int(amount) == nil || Int(amount) == 0)
-      }.navigationTitle("New sale").toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+        Section("Payment") {
+          Picker("Paid by", selection: $payment) {
+            ForEach(["Cash", "MTN MoMo", "Credit"], id: \.self) { Text($0) }
+          }
+        } footer: {
+          Text(payment == "MTN MoMo" ? "Paste the incoming MTN receipt in Sales to mark this payment confirmed." : "This sale will be saved on this iPhone.")
+        }
+      }
+      .navigationTitle("New sale").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Save") { save() }.fontWeight(.semibold)
+            .disabled(Int(amount) == nil || (Int(amount) ?? 0) <= 0 || seller.clean.isEmpty)
+        }
+      }
     }.presentationDetents([.medium, .large])
+  }
+
+  private func save() {
+    guard let total = Int(amount), total > 0, !seller.clean.isEmpty else { return }
+    var next = store.book
+    let isOutstanding = payment == "Credit" || payment == "MTN MoMo"
+    next.sales.append(ShopSale(customer: customer.clean.isEmpty ? "Walk-in" : customer.clean,
+                              seller: seller.clean, payment: payment, total: total,
+                              paid: isOutstanding ? 0 : total))
+    if store.save(next) { dismiss() }
   }
 }

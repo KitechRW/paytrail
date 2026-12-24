@@ -140,26 +140,34 @@ struct SaleReportReview: View {
     NavigationStack {
       Form {
         Section("Check the sale") {
-          TextField("Customer", text: $report.customer)
-          TextField("Seller", text: $report.seller)
-          TextField("Total (RWF)", value: $report.total, format: .number)
-            .keyboardType(.numberPad)
-          TextField("Payment method", text: $report.payment)
+          LabeledContent("Customer") {
+            TextField("Walk-in", text: $report.customer).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Seller") {
+            TextField("Name", text: $report.seller).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Total · RWF") {
+            TextField("Amount", value: $report.total, format: .number)
+              .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+          }
+          LabeledContent("Payment") {
+            TextField("Method", text: $report.payment).multilineTextAlignment(.trailing)
+          }
           LabeledContent("Reported", value: report.date.formatted(date: .abbreviated, time: .shortened))
         }
         Section("Products and stock") {
           ForEach(report.items.indices, id: \.self) { index in
             VStack(alignment: .leading, spacing: 8) {
-              TextField("Product", text: $report.items[index].productName)
-              HStack {
-                TextField("Quantity", value: $report.items[index].quantity, format: .number)
-                  .keyboardType(.decimalPad)
-                Picker("Stock item", selection: $report.items[index].productID) {
-                  Text("Not tracked").tag(UUID?.none)
-                  ForEach(store.book.products) { product in
-                    Text(product.name).tag(Optional(product.id))
-                  }
-                }.labelsHidden()
+              TextField("Product name", text: $report.items[index].productName).font(.headline)
+              LabeledContent("Quantity") {
+                TextField("0", value: $report.items[index].quantity, format: .number)
+                  .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+              }
+              Picker("Stock item", selection: $report.items[index].productID) {
+                Text("Not tracked").tag(UUID?.none)
+                ForEach(store.book.products) { product in
+                  Text(product.name).tag(Optional(product.id))
+                }
               }
             }
           }
@@ -167,16 +175,20 @@ struct SaleReportReview: View {
             .font(.footnote).foregroundStyle(.secondary)
         }
         Section {
-          Button("Save reviewed sale") { save() }
-            .disabled(report.total <= 0 || report.seller.clean.isEmpty || report.items.isEmpty
-              || !report.items.allSatisfy({ $0.quantity.isFinite && $0.quantity > 0 }))
-        } footer: {
           Text("The original message is not stored. Check customer, seller, quantities and total before saving.")
+            .font(.footnote).foregroundStyle(.secondary)
         }
       }
       .navigationTitle("Review sale report")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Save") { save() }.fontWeight(.semibold)
+            .disabled(report.total <= 0 || report.seller.clean.isEmpty || report.items.isEmpty
+              || !report.items.allSatisfy({ $0.quantity.isFinite && $0.quantity > 0 }))
+        }
+      }
     }.presentationDetents([.large])
   }
 

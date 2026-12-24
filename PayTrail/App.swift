@@ -252,6 +252,7 @@ struct PayTrailHeader: View {
           .background(brandAccent.opacity(0.09), in: Capsule())
       }.accessibilityIdentifier("workspace.switch")
     }
+    .padding(.horizontal, 16)
     .frame(maxWidth: .infinity, minHeight: 40)
     .fixedSize(horizontal: false, vertical: true)
     .background(.bar)

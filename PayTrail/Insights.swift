@@ -108,6 +108,7 @@ private struct PaymentLabel: View {
 
 struct SMSPaste: View {
   var title = "Paste SMS"
+  var compact = false
   var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
 
   @Environment(\.scenePhase) private var scenePhase
@@ -122,11 +123,23 @@ struct SMSPaste: View {
       }
       receive(message)
     } label: {
-      PaymentLabel(title: title, icon: "doc.on.clipboard")
+      if compact {
+        HStack(spacing: 12) {
+          Image(systemName: "doc.on.clipboard").frame(width: 22)
+          Text(title).font(.subheadline.weight(.medium))
+          Spacer()
+          Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(clipboard.available ? pine : Color.secondary)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+      } else {
+        PaymentLabel(title: title, icon: "doc.on.clipboard")
+      }
     }
     .buttonStyle(.plain)
     .disabled(!clipboard.available)
-    .opacity(clipboard.available ? 1 : 0.42)
+    .opacity(compact ? 1 : (clipboard.available ? 1 : 0.42))
     .onAppear { clipboard.refresh() }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { clipboard.refresh() }
