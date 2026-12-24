@@ -64,7 +64,7 @@ struct BusinessBook: Codable {
         let decoded = try JSONDecoder().decode(BusinessBook.self, from: snapshot.data)
         book = decoded
       }
-    } catch { error = "Could not open the saved Business workspace." }
+    } catch { self.error = "Could not open the saved Business workspace." }
   }
 
   @discardableResult func save(_ value: BusinessBook) -> Bool {
@@ -81,7 +81,7 @@ struct BusinessBook: Codable {
       return true
     } catch {
       context.rollback()
-      error = "Could not save Business data. Your last saved records are still available."
+      self.error = "Could not save Business data. Your last saved records are still available."
       return false
     }
   }
