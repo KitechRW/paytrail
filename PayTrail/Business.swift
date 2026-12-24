@@ -519,7 +519,7 @@ private struct SaleForm: View {
     NavigationStack {
       Form {
         if !store.book.products.isEmpty {
-          Section("What was sold") {
+          Section {
             Picker("Product", selection: $productID) {
               Text("Unlisted item").tag(UUID?.none)
               ForEach(store.book.products) { item in
@@ -533,6 +533,8 @@ private struct SaleForm: View {
               }
               LabeledContent("Available", value: "\(product.quantity.formatted()) \(product.unit)")
             }
+          } header: {
+            Text("What was sold")
           } footer: {
             Text("Selecting a product updates stock when you save the sale.")
           }
@@ -549,10 +551,12 @@ private struct SaleForm: View {
             TextField("Name", text: $seller).multilineTextAlignment(.trailing)
           }
         }
-        Section("Payment") {
+        Section {
           Picker("Paid by", selection: $payment) {
             ForEach(["Cash", "MTN MoMo", "Credit"], id: \.self) { Text($0) }
           }.pickerStyle(.segmented)
+        } header: {
+          Text("Payment")
         } footer: {
           if payment == "MTN MoMo" {
             Text("Paste the incoming MTN receipt in Sales to confirm this payment.")
