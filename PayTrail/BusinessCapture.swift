@@ -134,6 +134,28 @@ struct SaleReportReview: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
   @State private var report: StaffSaleReport
+  @State private var sellerID: UUID?
+
+  private var selectedSeller: ShopTeamMember? {
+    store.book.teamMembers.first { $0.id == sellerID }
+  }
+
+  private var stockIssue: String? {
+    var quantities = [UUID: Double]()
+    for item in report.items {
+      guard item.quantity.isFinite, item.quantity > 0 else { return "Check the item quantities." }
+      if let id = item.productID { quantities[id, default: 0] += item.quantity }
+    }
+    for (id, count) in quantities {
+      guard let product = store.book.products.first(where: { $0.id == id }) else {
+        return "A matched product is no longer in stock. Choose another stock item."
+      }
+      if !count.isFinite || count > product.quantity {
+        return "Not enough \(product.name) on hand for this sale."
+      }
+    }
+    return nil
+  }
 
   init(store: BusinessStore, report: StaffSaleReport) {
     self.store = store
@@ -144,6 +166,9 @@ struct SaleReportReview: View {
       }?.id
     }
     _report = State(initialValue: suggested)
+    _sellerID = State(initialValue: store.book.teamMembers.first {
+      $0.name.localizedCaseInsensitiveCompare(report.seller.clean) == .orderedSame
+    }?.id)
   }
 
   var body: some View {
@@ -153,8 +178,17 @@ struct SaleReportReview: View {
           LabeledContent("Customer") {
             TextField("Walk-in", text: $report.customer).multilineTextAlignment(.trailing)
           }
-          LabeledContent("Seller") {
-            TextField("Name", text: $report.seller).multilineTextAlignment(.trailing)
+          Picker("Sold by", selection: $sellerID) {
+            Text("Choose team member").tag(UUID?.none)
+            ForEach(store.book.teamMembers) { member in
+              Text(member.name).tag(Optional(member.id))
+            }
+          }
+          if selectedSeller == nil {
+            Label("“\(report.seller)” is not in your team. Choose a person before saving.",
+                  systemImage: "person.crop.circle.badge.exclamationmark")
+              .font(.footnote).foregroundStyle(.orange)
+            NavigationLink("Manage team") { BusinessTeamSettings(store: store) }
           }
           LabeledContent("Total · RWF") {
             TextField("Amount", value: $report.total, format: .number)
@@ -183,6 +217,10 @@ struct SaleReportReview: View {
           }
           Text("Matched products reduce stock only after you save this reviewed sale.")
             .font(.footnote).foregroundStyle(.secondary)
+          if let stockIssue {
+            Label(stockIssue, systemImage: "exclamationmark.circle")
+              .font(.footnote).foregroundStyle(.orange)
+          }
         }
         Section {
           Text("The original message is not stored. Check customer, seller, quantities and total before saving.")
@@ -195,14 +233,16 @@ struct SaleReportReview: View {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Save") { save() }.fontWeight(.semibold)
-            .disabled(report.total <= 0 || report.seller.clean.isEmpty || report.items.isEmpty
-              || !report.items.allSatisfy({ $0.quantity.isFinite && $0.quantity > 0 }))
+            .disabled(report.total <= 0 || selectedSeller == nil || report.items.isEmpty
+              || stockIssue != nil)
         }
       }
     }.presentationDetents([.large])
   }
 
   private func save() {
+    guard let seller = selectedSeller, stockIssue == nil, report.total > 0,
+      !report.items.isEmpty else { return }
     var next = store.book
     for index in report.items.indices {
       guard let productID = report.items[index].productID,
@@ -217,7 +257,7 @@ struct SaleReportReview: View {
     let sale = ShopSale(
       date: report.date,
       customer: report.customer.clean.isEmpty ? "Walk-in" : report.customer.clean,
-      seller: report.seller.clean,
+      seller: seller.name,
       payment: report.payment.clean.isEmpty ? "Cash" : report.payment.clean,
       total: report.total,
       paid: isCredit || isMomo ? 0 : report.total,

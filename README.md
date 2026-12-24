@@ -106,6 +106,8 @@ Business has a separate local sales and stock book. Staff can text this format b
 
 In Business → Sales, paste the copied report or run **Capture shop sale report** from a Shortcut that receives shared text. PayTrail parses it locally and opens a review. Saving the reviewed sale deducts quantities from inventory items you matched. Unmatched items remain in the sale without changing stock. The original report text is not stored. For a WhatsApp Share Sheet, create a Shortcut that receives text and passes it to PayTrail’s **Capture shop sale report** action; iOS does not let PayTrail read WhatsApp directly.
 
+Business Settings → Team holds the names used to attribute sales. Choose a default seller for sales entered on this phone. A staff report whose seller does not match a team member must be assigned during review. Team names are labels, not sender authentication. In Products, create catalog items first; Receive stock adds quantities to an existing item. New sale supports amount-only sales or multiple catalog items, with stock deducted when the sale is saved.
+
 Paste an incoming successful MTN MoMo receipt in the same Sales screen to review it against open sale balances. Select the matching sale to record the parsed transaction reference and payment amount. A receipt never changes a sale until you confirm the match. Existing personal SMS import and reconciliation continue using the same local `MoneyMessage` parser.
 
 ## Advertisement feed
