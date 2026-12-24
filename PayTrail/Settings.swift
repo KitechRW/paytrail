@@ -42,6 +42,7 @@ struct PaymentRoutePicker: View {
 
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
+  @AppStorage("paytrailWorkspace") private var workspace = "Personal"
   @AppStorage("paytrailAdFeedURL") private var adFeedURL = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
@@ -96,6 +97,12 @@ struct SettingsPage: View {
   }
   var body: some View {
     Form {
+      Section("Workspace") {
+        Picker("Using PayTrail for", selection: $workspace) {
+          Text("Personal").tag("Personal")
+          Text("Business").tag("Business")
+        }.accessibilityIdentifier("workspace.switch")
+      }
       PrivacySettings()
       Section("Exchange rate") {
         NavigationLink {

@@ -91,7 +91,9 @@ struct BusinessBook: Codable {
 struct BusinessWorkspace: View {
   @ObservedObject var store: BusinessStore
   @Binding var tab: Int
+  @AppStorage("paytrailWorkspace") private var workspace = "Personal"
   @State private var showingProduct = false
+  @State private var showingStock = false
   @State private var showingSale = false
   @ObservedObject private var capture = BusinessCaptureInbox.shared
 
@@ -124,6 +126,7 @@ struct BusinessWorkspace: View {
         .navigationTitle(tab == 0 ? "Business" : ["", "Sales", "", "Stock", "Settings"][tab])
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingProduct) { ProductForm(store: store) }
+        .sheet(isPresented: $showingStock) { StockForm(store: store) }
         .sheet(isPresented: $showingSale) { SaleForm(store: store) }
         .sheet(item: $capture.pendingReport) { report in
           SaleReportReview(store: store, report: report)
@@ -147,28 +150,27 @@ struct BusinessWorkspace: View {
   private var overview: some View {
         List {
           Section {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
               Text(store.book.shopName).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
               HStack(alignment: .firstTextBaseline) {
                 Text("Sales today").font(.subheadline).foregroundStyle(.white.opacity(0.85))
                 Spacer()
                 Text(money(store.book.salesToday)).font(.title2.bold()).minimumScaleFactor(0.7)
               }
-              Divider().overlay(.white.opacity(0.3))
-              HStack(spacing: 12) {
-                Button { showingSale = true } label: {
-                  Label("New sale", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
-                }
-                Button { showingProduct = true } label: {
-                  Label("Add stock", systemImage: "shippingbox").frame(maxWidth: .infinity)
-                }
-              }.font(.subheadline.weight(.semibold)).buttonStyle(.plain)
             }.foregroundStyle(.white).padding(.vertical, 8)
               .listRowBackground(pine)
           }
-          Section {
-            Button { tab = 1 } label: {
-              Label("Capture a message", systemImage: "square.and.arrow.down")
+          Section("Quick actions") {
+            Button { showingSale = true } label: {
+              Label("New sale", systemImage: "plus.circle.fill")
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            Button { openStock() } label: {
+              Label("Add stock", systemImage: "shippingbox")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button { showingProduct = true } label: {
+              Label("New product", systemImage: "tag")
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
           }
@@ -216,14 +218,7 @@ struct BusinessWorkspace: View {
         }
       }
       Section("Capture from a message") {
-        SMSPaste(title: "Paste staff report", compact: true) { capture.receiveReport($0) }
-        SMSPaste(title: "Paste MTN receipt", compact: true) { capture.receivePayment($0) }
-        DisclosureGroup("Staff report format") {
-          Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Cement x 2; Nails x 1\nTotal: RWF 20,000\nPayment: MTN MoMo")
-            .font(.footnote.monospaced()).textSelection(.enabled)
-          Text("Copy an SMS or WhatsApp report to enable Paste. A Share Sheet Shortcut can pass text to Capture shop sale report.")
-            .font(.footnote).foregroundStyle(.secondary)
-        }
+        SMSPaste(title: "Paste report or MTN SMS", compact: true) { capture.receive($0) }
       }
       Section("Sales") {
         if store.book.sales.isEmpty { Text("No sales yet. Record one to see it here.").foregroundStyle(.secondary) }
@@ -251,7 +246,8 @@ struct BusinessWorkspace: View {
   private var stockList: some View {
     List {
       Section {
-        Button { showingProduct = true } label: { Label("Add product", systemImage: "plus.circle.fill").font(.headline) }
+        Button { openStock() } label: { Label("Add stock", systemImage: "plus.circle.fill").font(.headline) }
+        Button { showingProduct = true } label: { Label("New product", systemImage: "tag") }
       }
       Section("Inventory") {
         if store.book.products.isEmpty { Text("No products yet. Add the first item above.").foregroundStyle(.secondary) }
@@ -271,8 +267,19 @@ struct BusinessWorkspace: View {
     }
   }
 
+  private func openStock() {
+    if store.book.products.isEmpty { showingProduct = true }
+    else { showingStock = true }
+  }
+
   private var businessSettings: some View {
     Form {
+      Section("Workspace") {
+        Picker("Using PayTrail for", selection: $workspace) {
+          Text("Personal").tag("Personal")
+          Text("Business").tag("Business")
+        }.accessibilityIdentifier("workspace.switch")
+      }
       Section("Shop profile") {
         LabeledContent("Shop name") { TextField("Shop name", text: Binding(get: { store.book.shopName }, set: { value in
           var next = store.book
@@ -280,12 +287,31 @@ struct BusinessWorkspace: View {
           store.save(next)
         })).multilineTextAlignment(.trailing) }
       }
+      Section("Message capture") {
+        NavigationLink("Staff report format") { StaffReportFormat() }
+      }
       Section("Data") {
         Text("Business records are stored separately on this iPhone.")
         Text("Business records are not yet included in the Personal encrypted backup.")
           .foregroundStyle(.secondary)
       }
     }
+  }
+}
+
+private struct StaffReportFormat: View {
+  var body: some View {
+    Form {
+      Section("Send a sale report") {
+        Text("A staff member sends this as SMS or WhatsApp. Copy the message, then use Paste report or MTN SMS in Sales.")
+        Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Cement x 2; Nails x 1\nTotal: RWF 20,000\nPayment: MTN MoMo")
+          .font(.footnote.monospaced()).textSelection(.enabled)
+      }
+      Section("Payment confirmation") {
+        Text("Copy an incoming MTN MoMo payment SMS into the same Paste action. PayTrail will offer to match it to an unpaid sale.")
+      }
+    }
+    .navigationTitle("Message format")
   }
 }
 
@@ -337,15 +363,14 @@ private struct ProductForm: View {
     NavigationStack {
       Form {
         Section("Product") {
-          LabeledContent("Name") {
-            TextField("e.g. Cement", text: $product.name).multilineTextAlignment(.trailing)
-          }
+          TextField("Product name, e.g. Cement", text: $product.name)
+            .textInputAutocapitalization(.words)
           LabeledContent("Unit") {
             TextField("piece, bag or kg", text: $product.unit).multilineTextAlignment(.trailing)
           }
         }
-        Section("Stock") {
-          LabeledContent("Quantity") {
+        Section("Starting stock") {
+          LabeledContent("On hand") {
             TextField("0", value: $product.quantity, format: .number)
               .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
           }
@@ -354,7 +379,7 @@ private struct ProductForm: View {
               .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
           }
         }
-        Section("Prices · RWF") {
+        Section("Prices in RWF") {
           LabeledContent("Cost") {
             TextField("0", value: $product.cost, format: .number)
               .keyboardType(.numberPad).multilineTextAlignment(.trailing)
@@ -365,15 +390,17 @@ private struct ProductForm: View {
           }
         }
       }
-      .navigationTitle("Add product").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("New product").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Save") { save() }.fontWeight(.semibold)
-            .disabled(product.name.clean.isEmpty || product.unit.clean.isEmpty || product.quantity < 0 || product.lowStock < 0 || product.cost < 0 || product.price < 0)
-        }
       }
-    }.presentationDetents([.medium, .large])
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton("Create product", enabled: product.name.clean.isEmpty == false
+          && product.unit.clean.isEmpty == false && product.quantity.isFinite
+          && product.quantity >= 0 && product.lowStock.isFinite && product.lowStock >= 0
+          && product.cost >= 0 && product.price >= 0, action: save)
+      }
+    }.presentationDetents([.large])
   }
 
   private func save() {
@@ -383,54 +410,184 @@ private struct ProductForm: View {
   }
 }
 
+private struct StockForm: View {
+  @ObservedObject var store: BusinessStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var productID: UUID?
+  @State private var quantity = ""
+
+  private var product: ShopProduct? {
+    store.book.products.first { $0.id == productID }
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Product") {
+          Picker("Add stock to", selection: $productID) {
+            Text("Choose a product").tag(UUID?.none)
+            ForEach(store.book.products) { item in
+              Text(item.name).tag(Optional(item.id))
+            }
+          }
+          if let product {
+            LabeledContent("Currently on hand", value: "\(product.quantity.formatted()) \(product.unit)")
+          }
+        }
+        Section("New stock") {
+          LabeledContent("Quantity to add") {
+            TextField("0", text: $quantity).keyboardType(.decimalPad)
+              .multilineTextAlignment(.trailing)
+          }
+        }
+      }
+      .navigationTitle("Add stock").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton("Save stock", enabled: product != nil && validQuantity != nil, action: save)
+      }
+    }.presentationDetents([.medium, .large])
+  }
+
+  private var validQuantity: Double? {
+    guard let value = Double(quantity.replacingOccurrences(of: ",", with: ".")),
+      value.isFinite, value > 0 else { return nil }
+    return value
+  }
+
+  private func save() {
+    guard let productID, let amount = validQuantity else { return }
+    var next = store.book
+    guard let index = next.products.firstIndex(where: { $0.id == productID }) else { return }
+    next.products[index].quantity += amount
+    if store.save(next) { dismiss() }
+  }
+}
+
+private struct BusinessFormButton: View {
+  let title: String
+  let enabled: Bool
+  let action: () -> Void
+
+  init(_ title: String, enabled: Bool, action: @escaping () -> Void) {
+    self.title = title
+    self.enabled = enabled
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+    }
+    .buttonStyle(.borderedProminent).tint(pine).disabled(!enabled)
+    .padding(.horizontal, 20).padding(.vertical, 10)
+    .background(.regularMaterial)
+  }
+}
+
 private struct SaleForm: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
+  @State private var productID: UUID?
+  @State private var quantity = "1"
   @State private var customer = ""
   @State private var seller = "Owner"
   @State private var amount = ""
   @State private var payment = "Cash"
+
+  private var product: ShopProduct? {
+    store.book.products.first { $0.id == productID }
+  }
+
+  private var quantityValue: Double? {
+    guard let value = Double(quantity.replacingOccurrences(of: ",", with: ".")),
+      value.isFinite, value > 0 else { return nil }
+    return value
+  }
+
+  private var canSave: Bool {
+    guard let total = Int(amount), total > 0, !seller.clean.isEmpty else { return false }
+    if let product {
+      guard let quantityValue, quantityValue <= product.quantity else { return false }
+    }
+    return true
+  }
+
   var body: some View {
     NavigationStack {
       Form {
+        if !store.book.products.isEmpty {
+          Section("What was sold") {
+            Picker("Product", selection: $productID) {
+              Text("Unlisted item").tag(UUID?.none)
+              ForEach(store.book.products) { item in
+                Text(item.name).tag(Optional(item.id))
+              }
+            }
+            if let product {
+              LabeledContent("Quantity") {
+                TextField("1", text: $quantity).keyboardType(.decimalPad)
+                  .multilineTextAlignment(.trailing)
+              }
+              LabeledContent("Available", value: "\(product.quantity.formatted()) \(product.unit)")
+            }
+          } footer: {
+            Text("Selecting a product updates stock when you save the sale.")
+          }
+        }
         Section("Sale details") {
+          LabeledContent("Total · RWF") {
+            TextField("Amount", text: $amount).keyboardType(.numberPad)
+              .multilineTextAlignment(.trailing)
+          }
           LabeledContent("Customer") {
             TextField("Walk-in", text: $customer).multilineTextAlignment(.trailing)
           }
           LabeledContent("Seller") {
             TextField("Name", text: $seller).multilineTextAlignment(.trailing)
           }
-          LabeledContent("Total · RWF") {
-            TextField("Amount", text: $amount).keyboardType(.numberPad)
-              .multilineTextAlignment(.trailing)
-          }
         }
         Section("Payment") {
           Picker("Paid by", selection: $payment) {
             ForEach(["Cash", "MTN MoMo", "Credit"], id: \.self) { Text($0) }
-          }
+          }.pickerStyle(.segmented)
         } footer: {
-          Text(payment == "MTN MoMo" ? "Paste the incoming MTN receipt in Sales to mark this payment confirmed." : "This sale will be saved on this iPhone.")
+          if payment == "MTN MoMo" {
+            Text("Paste the incoming MTN receipt in Sales to confirm this payment.")
+          }
         }
       }
       .navigationTitle("New sale").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Save") { save() }.fontWeight(.semibold)
-            .disabled(Int(amount) == nil || (Int(amount) ?? 0) <= 0 || seller.clean.isEmpty)
-        }
+      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton("Save sale", enabled: canSave, action: save)
       }
-    }.presentationDetents([.medium, .large])
+      .onChange(of: productID) { _, _ in suggestAmount() }
+      .onChange(of: quantity) { _, _ in suggestAmount() }
+    }.presentationDetents([.large])
+  }
+
+  private func suggestAmount() {
+    guard let product else { return }
+    guard let quantityValue else { amount = ""; return }
+    amount = String(Int((Double(product.price) * quantityValue).rounded()))
   }
 
   private func save() {
-    guard let total = Int(amount), total > 0, !seller.clean.isEmpty else { return }
+    guard canSave, let total = Int(amount) else { return }
     var next = store.book
+    var saleItems: [ShopSaleItem]?
+    if let productID, let quantityValue,
+      let index = next.products.firstIndex(where: { $0.id == productID }) {
+      next.products[index].quantity -= quantityValue
+      let selected = next.products[index]
+      saleItems = [ShopSaleItem(productID: productID, productName: selected.name,
+                                quantity: quantityValue, unitPrice: selected.price)]
+    }
     let isOutstanding = payment == "Credit" || payment == "MTN MoMo"
     next.sales.append(ShopSale(customer: customer.clean.isEmpty ? "Walk-in" : customer.clean,
                               seller: seller.clean, payment: payment, total: total,
-                              paid: isOutstanding ? 0 : total))
+                              paid: isOutstanding ? 0 : total, items: saleItems))
     if store.save(next) { dismiss() }
   }
 }

@@ -71,6 +71,16 @@ struct StaffSaleReport: Identifiable, Equatable {
   @Published var pendingPayment: Entry?
   @Published var issue: String?
 
+  func receive(_ message: String) {
+    if StaffSaleReport.parse(message) != nil {
+      receiveReport(message)
+    } else if MoneyMessage.parse(message) != nil {
+      receivePayment(message)
+    } else {
+      issue = "This is not a supported staff sale report or incoming MTN payment SMS. Nothing was saved."
+    }
+  }
+
   func receiveReport(_ message: String) {
     guard pendingReport == nil, pendingPayment == nil else {
       issue = "Finish reviewing the current capture before importing another."
