@@ -1,3 +1,4 @@
+import Charts
 import SwiftData
 import SwiftUI
 import UIKit
@@ -174,6 +175,9 @@ struct BusinessWorkspace: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
           }
+          Section {
+            BusinessSalesTrend(sales: store.book.sales)
+          }
           Section("Stock overview") {
             if store.book.products.isEmpty {
               Text("No products yet. Add stock to get started.").foregroundStyle(.secondary)
@@ -296,6 +300,81 @@ struct BusinessWorkspace: View {
           .foregroundStyle(.secondary)
       }
     }
+  }
+}
+
+private struct BusinessSalesPoint: Identifiable {
+  let id: Date
+  let amount: Int
+}
+
+private struct BusinessSalesTrend: View {
+  let sales: [ShopSale]
+  @State private var period = "Today"
+  @State private var selection: Date?
+  @Environment(\.colorScheme) private var scheme
+
+  private var calendar: Calendar { .current }
+  private var bucket: Calendar.Component { period == "Today" ? .hour : .day }
+  private var interval: DateInterval {
+    let component: Calendar.Component = period == "Today" ? .day : period == "This week" ? .weekOfYear : .month
+    return calendar.dateInterval(of: component, for: Date())
+      ?? DateInterval(start: calendar.startOfDay(for: Date()), duration: 86_400)
+  }
+  private var points: [BusinessSalesPoint] {
+    var result: [BusinessSalesPoint] = []
+    var cursor = interval.start
+    while cursor < interval.end && result.count < 32 {
+      let next = calendar.date(byAdding: bucket, value: 1, to: cursor) ?? interval.end
+      let amount = sales.filter { $0.date >= cursor && $0.date < next }
+        .reduce(0) { $0 + $1.total }
+      result.append(BusinessSalesPoint(id: cursor, amount: amount))
+      cursor = next
+    }
+    return result
+  }
+
+  var body: some View {
+    let values = points
+    let total = values.reduce(0) { $0 + $1.amount }
+    let accent = scheme == .dark ? Color.mint : pine
+    let selected = selection.flatMap { date in
+      values.min { abs($0.id.timeIntervalSince(date)) < abs($1.id.timeIntervalSince(date)) }
+    }
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Label("Sales over time", systemImage: "chart.bar.fill").font(.headline)
+        Spacer()
+        Menu {
+          ForEach(["Today", "This week", "This month"], id: \.self) { option in
+            Button(option) { period = option; selection = nil }
+          }
+        } label: {
+          Label(period, systemImage: "chevron.down").font(.subheadline)
+        }
+      }
+      HStack {
+        Text(selected == nil ? "Total sales" : "Selected")
+          .font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        Text(money(selected?.amount ?? total)).font(.subheadline.bold()).monospacedDigit()
+      }
+      if total == 0 {
+        Text("Sales recorded in this period will appear here.")
+          .font(.subheadline).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, minHeight: 90)
+      } else {
+        Chart(values) { point in
+          BarMark(x: .value("Time", point.id), y: .value("Sales", point.amount))
+            .foregroundStyle(accent)
+            .cornerRadius(3)
+        }
+        .chartXSelection(value: $selection)
+        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
+        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
+        .frame(height: 145)
+      }
+    }.padding(.vertical, 7)
   }
 }
 
