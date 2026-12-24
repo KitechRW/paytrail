@@ -444,7 +444,9 @@ private struct StockForm: View {
       .navigationTitle("Add stock").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
       .safeAreaInset(edge: .bottom) {
-        BusinessFormButton("Save stock", enabled: product != nil && validQuantity != nil, action: save)
+        BusinessFormButton("Save stock", enabled: product.map { item in
+          validQuantity.map { (item.quantity + $0).isFinite } ?? false
+        } ?? false, action: save)
       }
     }.presentationDetents([.medium, .large])
   }
@@ -568,9 +570,15 @@ private struct SaleForm: View {
   }
 
   private func suggestAmount() {
-    guard let product else { return }
+    guard let product else { amount = ""; return }
     guard let quantityValue else { amount = ""; return }
-    amount = String(Int((Double(product.price) * quantityValue).rounded()))
+    let suggested = Double(product.price) * quantityValue
+    let rounded = suggested.rounded()
+    guard rounded.isFinite, rounded >= 0, rounded < Double(Int.max) else {
+      amount = ""
+      return
+    }
+    amount = String(Int(rounded))
   }
 
   private func save() {
