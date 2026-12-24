@@ -254,7 +254,7 @@ struct QuickPayment: View {
       if match != nil && custom == nil && active.isEmpty {
         Text("Choose the MoMo method for this number.").font(.caption)
       } else if !recipient.isEmpty && match == nil {
-        Text("Use a 4–8 digit code, mobile or 12/15-digit account.").font(.caption)
+        Text("Use a 4–8 digit code, mobile or 12–15 digit account.").font(.caption)
       }
       Divider()
       amountControls

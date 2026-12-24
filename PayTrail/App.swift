@@ -78,6 +78,7 @@ struct Root: View {
   @State private var filters = Filters()
   @State private var overviewEntry: Entry?
   @State private var historyEntry: Entry?
+  @ObservedObject private var businessCapture = BusinessCaptureInbox.shared
   @AppStorage("paytrailWorkspace") private var workspace = "Personal"
   @StateObject private var businessStore = BusinessStore()
   var body: some View {
@@ -90,7 +91,6 @@ struct Root: View {
             if workspace == "Business" {
               BusinessWorkspace(store: businessStore, tab: $tab)
                 .frame(maxHeight: .infinity)
-              BusinessMenu(tab: $tab)
             } else {
             TabView(selection: $tab) {
               NavigationStack {
@@ -156,7 +156,12 @@ struct Root: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .frame(maxHeight: .infinity)
-            BottomMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            }
+            AdBanner().fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            if workspace == "Business" {
+              BusinessMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            } else {
+              BottomMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             }
           }
           .frame(width: viewport.size.width, height: viewport.size.height)
@@ -177,7 +182,7 @@ struct Root: View {
     .onChange(of: workspace) {
       if workspace == "Personal" { store.load(context) }
       else { businessStore.load(context) }
-      tab = 0
+      tab = businessCapture.pendingReport != nil || businessCapture.pendingPayment != nil ? 1 : 0
       overviewEntry = nil
       historyEntry = nil
       inbox.pending = nil
@@ -192,6 +197,24 @@ struct Root: View {
       if let issue = inbox.issue {
         store.error = issue
         inbox.issue = nil
+      }
+    }
+    .onChange(of: businessCapture.issue, initial: true) {
+      if let issue = businessCapture.issue {
+        store.error = issue
+        businessCapture.issue = nil
+      }
+    }
+    .onChange(of: businessCapture.pendingReport?.id, initial: true) {
+      if businessCapture.pendingReport != nil {
+        workspace = "Business"
+        tab = 1
+      }
+    }
+    .onChange(of: businessCapture.pendingPayment?.id, initial: true) {
+      if businessCapture.pendingPayment != nil {
+        workspace = "Business"
+        tab = 1
       }
     }
     .onChange(of: inbox.pending?.id, initial: true) {

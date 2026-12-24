@@ -19,6 +19,25 @@ struct ShopSale: Codable, Identifiable, Equatable {
   var payment = "Cash"
   var total = 0
   var paid = 0
+  // Optional for older Business snapshots.
+  var items: [ShopSaleItem]? = nil
+  var paymentReceipts: [SalePaymentReceipt]? = nil
+}
+
+struct ShopSaleItem: Codable, Identifiable, Equatable {
+  var id = UUID()
+  var productID: UUID?
+  var productName = ""
+  var quantity = 1.0
+  var unitPrice: Int?
+}
+
+struct SalePaymentReceipt: Codable, Identifiable, Equatable {
+  var id = UUID()
+  var amount = 0
+  var date = Date()
+  var transactionID: String?
+  var reference: String?
 }
 
 struct BusinessBook: Codable {
@@ -48,8 +67,8 @@ struct BusinessBook: Codable {
     } catch { error = "Could not open the saved Business workspace." }
   }
 
-  func save(_ value: BusinessBook) {
-    guard let context else { error = "Business storage is not ready."; return }
+  @discardableResult func save(_ value: BusinessBook) -> Bool {
+    guard let context else { error = "Business storage is not ready."; return false }
     do {
       let data = try JSONEncoder().encode(value)
       let row = snapshot ?? Snapshot(data: data, workspace: "Business")
@@ -59,9 +78,11 @@ struct BusinessBook: Codable {
       try context.save()
       snapshot = row
       book = value
+      return true
     } catch {
       context.rollback()
       error = "Could not save Business data. Your last saved records are still available."
+      return false
     }
   }
 }
@@ -71,6 +92,7 @@ struct BusinessWorkspace: View {
   @Binding var tab: Int
   @State private var showingProduct = false
   @State private var showingSale = false
+  @ObservedObject private var capture = BusinessCaptureInbox.shared
 
   var body: some View {
     if !store.book.ready {
@@ -102,6 +124,18 @@ struct BusinessWorkspace: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingProduct) { ProductForm(store: store) }
         .sheet(isPresented: $showingSale) { SaleForm(store: store) }
+        .sheet(item: $capture.pendingReport) { report in
+          SaleReportReview(store: store, report: report)
+        }
+        .sheet(item: $capture.pendingPayment) { receipt in
+          SalePaymentReview(store: store, receipt: receipt)
+        }
+        .onChange(of: tab) { _, selected in
+          if selected == 2 {
+            showingSale = true
+            tab = 0
+          }
+        }
       }
     }
   }
@@ -127,6 +161,18 @@ struct BusinessWorkspace: View {
                 Label("Add stock", systemImage: "shippingbox").frame(maxWidth: .infinity, minHeight: 42)
               }.buttonStyle(.bordered).tint(pine)
             }.listRowBackground(Color.clear)
+          }
+          Section("Capture a sale") {
+            Text("Paste a staff report copied from SMS or WhatsApp, then check its details before saving.")
+              .font(.footnote).foregroundStyle(.secondary)
+            DisclosureGroup("Staff report format") {
+              Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Cement x 2; Nails x 1\nTotal: RWF 20,000\nPayment: MTN MoMo")
+                .font(.footnote.monospaced()).textSelection(.enabled)
+              Text("To share directly from WhatsApp, use a Share Sheet Shortcut that passes the selected text to “Capture shop sale report.”")
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+            SMSPaste(title: "Paste staff sale report") { capture.receiveReport($0) }
+            SMSPaste(title: "Paste MTN payment SMS") { capture.receivePayment($0) }
           }
           Section("Stock overview") {
             if store.book.products.isEmpty {
@@ -158,6 +204,7 @@ struct BusinessWorkspace: View {
                 HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
                 Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
                   .font(.subheadline).foregroundStyle(.secondary)
+                Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
               }
             }
           }
@@ -171,6 +218,18 @@ struct BusinessWorkspace: View {
           Label("Record sale", systemImage: "plus.circle.fill").font(.headline)
         }
       }
+      Section("Capture from a message") {
+        Text("Paste a staff report from SMS or WhatsApp, or match an MTN payment confirmation to a sale.")
+          .font(.footnote).foregroundStyle(.secondary)
+        DisclosureGroup("Staff report format") {
+          Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Cement x 2; Nails x 1\nTotal: RWF 20,000\nPayment: MTN MoMo")
+            .font(.footnote.monospaced()).textSelection(.enabled)
+          Text("For the WhatsApp Share Sheet, create a Shortcut that receives text and sends it to “Capture shop sale report.”")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+        SMSPaste(title: "Paste staff sale report") { capture.receiveReport($0) }
+        SMSPaste(title: "Paste MTN payment SMS") { capture.receivePayment($0) }
+      }
       Section("Sales") {
         if store.book.sales.isEmpty { ContentUnavailableView("No sales yet", systemImage: "list.bullet.rectangle") }
         ForEach(store.book.sales.sorted { $0.date > $1.date }) { sale in
@@ -178,12 +237,20 @@ struct BusinessWorkspace: View {
             HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
             Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
               .font(.subheadline).foregroundStyle(.secondary)
+            Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
             Text(sale.date.formatted(date: .abbreviated, time: .shortened))
               .font(.caption).foregroundStyle(.secondary)
           }
         }
       }
     }
+  }
+
+  private func paymentLine(_ sale: ShopSale) -> String {
+    let left = max(0, sale.total - sale.paid)
+    let confirmed = sale.paymentReceipts?.isEmpty == false
+    return (left == 0 ? "Paid" : "Paid \(money(sale.paid)) · Due \(money(left))")
+      + (confirmed ? " · MTN SMS matched" : "")
   }
 
   private var stockList: some View {
@@ -293,9 +360,10 @@ private struct SaleForm: View {
         Button("Save sale") {
           guard let total = Int(amount), total > 0 else { return }
           var next = store.book
+          let isOutstanding = payment == "Credit" || payment == "MTN MoMo"
           next.sales.append(ShopSale(customer: customer.clean.isEmpty ? "Walk-in" : customer.clean,
                                     seller: seller.clean, payment: payment, total: total,
-                                    paid: payment == "Credit" ? 0 : total))
+                                    paid: isOutstanding ? 0 : total))
           store.save(next)
           dismiss()
         }.disabled(Int(amount) == nil || Int(amount) == 0)

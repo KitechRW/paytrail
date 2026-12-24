@@ -42,6 +42,7 @@ struct PaymentRoutePicker: View {
 
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
+  @AppStorage("paytrailAdFeedURL") private var adFeedURL = ""
   @State var file = LocalFile(Data())
   @State var filename = ""
   @State var exporting = false
@@ -147,6 +148,15 @@ struct SettingsPage: View {
       }
       Section("Messages") {
         NavigationLink("SMS imports") { SMSImports() }
+      }
+      Section("Advertisements") {
+        TextField("Sponsor feed URL (HTTPS)", text: $adFeedURL)
+          .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+        Button("Refresh sponsor ads") {
+          Task { await AdService.shared.refresh(feedURL: adFeedURL) }
+        }.disabled(adFeedURL.clean.isEmpty)
+        Text("The local KITECH advert and the last valid sponsor feed stay available offline. Feed ads rotate above the bottom menu.")
+          .font(.footnote)
       }
       Section("Tracked accounts") {
         NavigationLink("My eKash recipients") { OwnEKashSettings() }

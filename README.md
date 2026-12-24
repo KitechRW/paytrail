@@ -91,7 +91,30 @@ Check the outgoing SIM in Phone. No sending line setup is needed.
 
 Use **Contacts** beside Recipient to search the iPhone contact picker and tap a Rwandan mobile number. PayTrail uses only the selected number. Check it before paying. Quick Pay keeps a selected eKash route or switches from MoMo Code to MoMo Transfer.
 
-Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), 4–8 digit merchant or eKash codes and 12- or 15-digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.
+Recent recipients fills a selected successful outgoing payment from the same route. Check the recipient before calling. Local format checks accept Rwandan mobile numbers (including +250), 4–8 digit merchant or eKash codes and 12–15 digit eKash accounts. They cannot verify ownership. SMS imports use visible numbers, including the credited account on BK receipts. Masked numbers are never reconstructed. Recipient details are included in JSON backups.
+
+## Business capture
+
+Business has a separate local sales and stock book. Staff can text this format by SMS or WhatsApp:
+
+    SALE REPORT
+    Customer: Aline
+    Seller: Jean
+    Items: Cement x 2; Nails x 1
+    Total: RWF 20,000
+    Payment: MTN MoMo
+
+In Business → Sales, paste the copied report or run **Capture shop sale report** from a Shortcut that receives shared text. PayTrail parses it locally and opens a review. Saving the reviewed sale deducts quantities from inventory items you matched. Unmatched items remain in the sale without changing stock. The original report text is not stored. For a WhatsApp Share Sheet, create a Shortcut that receives text and passes it to PayTrail’s **Capture shop sale report** action; iOS does not let PayTrail read WhatsApp directly.
+
+Paste an incoming successful MTN MoMo receipt in the same Sales screen to review it against open sale balances. Select the matching sale to record the parsed transaction reference and payment amount. A receipt never changes a sale until you confirm the match. Existing personal SMS import and reconciliation continue using the same local `MoneyMessage` parser.
+
+## Advertisement feed
+
+A marked banner appears above the bottom menu in both workspaces. The bundled KITECH campaign works offline. To rotate sponsor ads, set **Settings → Advertisements → Sponsor feed URL** to an HTTPS JSON feed with this shape:
+
+    {"ads":[{"id":"shop-1","sponsor":"Local shop","headline":"Shop headline","detail":"Short offer","action":"Visit","url":"https://example.rw"}]}
+
+The last valid sponsor feed is cached on the device and remains available offline. Sponsor destinations must use HTTPS. The optional feed URL must be hosted and maintained separately.
 
 ## Quick Pay and spending trends
 

@@ -67,9 +67,9 @@ func recipientNumber(_ raw: String, method: String) -> String? {
     return n.hasPrefix("+") ? nil : n
   }
   if method == "Bank"
-    || (method == "eKash" && (n.count == 15 || (n.count == 12 && !n.hasPrefix("2507"))))
+    || (method == "eKash" && !n.hasPrefix("+") && (12...15).contains(n.count))
   {
-    return !n.hasPrefix("+") && [12, 15].contains(n.count) ? n : nil
+    return !n.hasPrefix("+") && (12...15).contains(n.count) ? n : nil
   }
   guard method == "MTN MoMo" || method == "eKash",
     n.range(of: #"^(?:\+?250|0)?7[0-9]{8}$"#, options: .regularExpression) != nil
@@ -79,8 +79,8 @@ func recipientNumber(_ raw: String, method: String) -> String? {
 
 func recipientHint(_ method: String) -> String {
   if method == "MoMo Pay" { return "4–8 digit merchant code" }
-  if method == "eKash" { return "4–8 digit code, mobile or 12/15-digit account" }
-  if method == "Bank" { return "12 or 15-digit account" }
+  if method == "eKash" { return "4–8 digit code, mobile or 12–15 digit account" }
+  if method == "Bank" { return "12–15 digit account" }
   return "Rwandan mobile, 07… or +2507…"
 }
 
