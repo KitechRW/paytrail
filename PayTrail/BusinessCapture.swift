@@ -135,37 +135,82 @@ struct SaleReportReview: View {
   @Environment(\.dismiss) private var dismiss
   @State private var report: StaffSaleReport
   @State private var sellerID: UUID?
+  @State private var stagedProducts = [ShopProduct]()
+  @State private var prices = [UUID: String]()
+  @State private var stockCorrections = [UUID: String]()
+  @State private var expandedStock = Set<UUID>()
+  @State private var addingIndex: Int?
+  @State private var newName = ""
+  @State private var newUnit = "piece"
+  @State private var newCost = ""
+  @State private var newPrice = ""
+  @State private var newLowStock = "0"
+  @State private var customerPhone = ""
+  @State private var customerID: UUID?
 
+  private var products: [ShopProduct] { store.book.products + stagedProducts }
   private var selectedSeller: ShopTeamMember? {
     store.book.teamMembers.first { $0.id == sellerID }
   }
-
-  private var stockIssue: String? {
-    var quantities = [UUID: Double]()
+  private func product(_ id: UUID?) -> ShopProduct? {
+    products.first { $0.id == id }
+  }
+  private func quantity(_ id: UUID) -> Double {
+    report.items.filter { $0.productID == id }.reduce(0) { $0 + $1.quantity }
+  }
+  private var calculatedTotal: Int? {
+    let items = report.items.map { item -> ShopSaleItem in
+      var priced = item
+      priced.unitPrice = Int(prices[item.id] ?? "")
+      return priced
+    }
+    return BusinessSaleMath.total(items)
+  }
+  private var canAddProduct: Bool {
+    guard !newName.clean.isEmpty, !newUnit.clean.isEmpty,
+      Int(newCost).map({ $0 >= 0 }) == true,
+      Int(newPrice).map({ $0 > 0 }) == true,
+      Double(newLowStock.replacingOccurrences(of: ",", with: "."))
+        .map({ $0.isFinite && $0 >= 0 }) == true else { return false }
+    return !products.contains {
+      $0.name.localizedCaseInsensitiveCompare(newName.clean) == .orderedSame
+    }
+  }
+  private var canSave: Bool {
+    guard selectedSeller != nil, !report.items.isEmpty,
+      let calculatedTotal, calculatedTotal == report.total,
+      report.payment != "Credit" || (report.customer.clean != "Walk-in"
+        && !report.customer.clean.isEmpty) else { return false }
     for item in report.items {
-      guard item.quantity.isFinite, item.quantity > 0 else { return "Check the item quantities." }
-      if let id = item.productID { quantities[id, default: 0] += item.quantity }
-    }
-    for (id, count) in quantities {
-      guard let product = store.book.products.first(where: { $0.id == id }) else {
-        return "A matched product is no longer in stock. Choose another stock item."
-      }
-      if !count.isFinite || count > product.quantity {
-        return "Not enough \(product.name) on hand for this sale."
+      guard product(item.productID) != nil, item.quantity.isFinite, item.quantity > 0 else {
+        return false
       }
     }
-    return nil
+    for (id, text) in stockCorrections where !text.isEmpty {
+      guard let count = Double(text.replacingOccurrences(of: ",", with: ".")),
+        count.isFinite, count >= quantity(id) else { return false }
+    }
+    return true
   }
 
   init(store: BusinessStore, report: StaffSaleReport) {
     self.store = store
     var suggested = report
+    var initialPrices = [UUID: String]()
     for index in suggested.items.indices {
-      suggested.items[index].productID = store.book.products.first {
+      let match = store.book.products.first {
         $0.name.localizedCaseInsensitiveCompare(suggested.items[index].productName) == .orderedSame
-      }?.id
+      }
+      suggested.items[index].productID = match?.id
+      if let value = suggested.items[index].unitPrice ?? match?.price {
+        initialPrices[suggested.items[index].id] = String(value)
+      }
     }
+    let method = report.payment.lowercased()
+    suggested.payment = method.contains("credit") ? "Credit" :
+      method.contains("momo") ? "MTN MoMo" : "Cash"
     _report = State(initialValue: suggested)
+    _prices = State(initialValue: initialPrices)
     _sellerID = State(initialValue: store.book.teamMembers.first {
       $0.name.localizedCaseInsensitiveCompare(report.seller.clean) == .orderedSame
     }?.id)
@@ -174,9 +219,106 @@ struct SaleReportReview: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Check the sale") {
-          LabeledContent("Customer") {
-            TextField("Walk-in", text: $report.customer).multilineTextAlignment(.trailing)
+        Section("Report total") {
+          LabeledContent("Reported", value: money(report.total))
+          LabeledContent("From products", value: calculatedTotal.map(money) ?? "Check items")
+          if let calculatedTotal, calculatedTotal != report.total {
+            Label("Difference: \(money(abs(report.total - calculatedTotal))). Check quantities or unit prices.",
+                  systemImage: "exclamationmark.circle.fill")
+              .font(.footnote).foregroundStyle(.orange)
+          }
+        }
+        Section("Products") {
+          ForEach(report.items.indices, id: \.self) { index in
+            let item = report.items[index]
+            VStack(alignment: .leading, spacing: 8) {
+              Text(item.productName).font(.headline)
+              Picker("Product", selection: $report.items[index].productID) {
+                Text("Choose a product").tag(UUID?.none)
+                ForEach(products) { product in
+                  Text(product.name).tag(Optional(product.id))
+                }
+              }
+              if item.productID == nil {
+                Button("Add \(item.productName) as a product") {
+                  addingIndex = index
+                  newName = item.productName
+                  newPrice = prices[item.id] ?? ""
+                }
+              }
+              LabeledContent("Quantity") {
+                TextField("1", value: $report.items[index].quantity, format: .number)
+                  .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+              }
+              LabeledContent("Unit price · RWF") {
+                TextField("Price", text: Binding(
+                  get: { prices[item.id] ?? "" },
+                  set: { prices[item.id] = $0 }
+                )).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+              }
+              if let product = product(item.productID) {
+                let count = quantity(product.id)
+                let short = product.stockNeedsCount == true || count > product.quantity
+                if short {
+                  Text("Stock needs update").font(.caption).foregroundStyle(.orange)
+                  Button(expandedStock.contains(product.id) ? "Hide stock update" :
+                    "Update stock now") {
+                    if expandedStock.contains(product.id) {
+                      expandedStock.remove(product.id)
+                      stockCorrections[product.id] = nil
+                    } else { expandedStock.insert(product.id) }
+                  }
+                  if expandedStock.contains(product.id) {
+                    LabeledContent("Available before sale") {
+                      TextField("Quantity", text: Binding(
+                        get: { stockCorrections[product.id] ?? "" },
+                        set: { stockCorrections[product.id] = $0 }
+                      )).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                    Text("At least \(count.formatted()) \(product.unit) before this sale.")
+                      .font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }
+            }.padding(.vertical, 3)
+          }
+        }
+        if addingIndex != nil {
+          Section("Add product") {
+            TextField("Product name", text: $newName)
+            TextField("Unit, e.g. piece", text: $newUnit)
+            LabeledContent("Purchase · RWF") {
+              TextField("Cost", text: $newCost).keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+            }
+            LabeledContent("Sell · RWF") {
+              TextField("Price", text: $newPrice).keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+            }
+            LabeledContent("Low stock alert") {
+              TextField("0", text: $newLowStock).keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+            }
+            Button("Add to report") { addProduct() }.disabled(!canAddProduct)
+          }
+        }
+        Section("People and payment") {
+          TextField("Customer name", text: $report.customer)
+            .textInputAutocapitalization(.words)
+          TextField("Customer phone · optional", text: $customerPhone).keyboardType(.phonePad)
+          BusinessContactButton { choice in
+            report.customer = choice.name
+            customerPhone = choice.phone
+            customerID = nil
+          }
+          ForEach(Array(store.book.recentCustomers.filter {
+            report.customer.clean.isEmpty || $0.name.localizedCaseInsensitiveContains(report.customer.clean)
+          }.prefix(3))) { known in
+            Button(known.name + (known.phone.isEmpty ? "" : " · " + known.phone)) {
+              report.customer = known.name
+              customerPhone = known.phone
+              customerID = known.id
+            }
           }
           Picker("Sold by", selection: $sellerID) {
             Text("Choose team member").tag(UUID?.none)
@@ -184,87 +326,83 @@ struct SaleReportReview: View {
               Text(member.name).tag(Optional(member.id))
             }
           }
-          if selectedSeller == nil {
-            Label("“\(report.seller)” is not in your team. Choose a person before saving.",
-                  systemImage: "person.crop.circle.badge.exclamationmark")
-              .font(.footnote).foregroundStyle(.orange)
-            NavigationLink("Manage team") { BusinessTeamSettings(store: store) }
-          }
-          LabeledContent("Total · RWF") {
-            TextField("Amount", value: $report.total, format: .number)
-              .keyboardType(.numberPad).multilineTextAlignment(.trailing)
-          }
-          LabeledContent("Payment") {
-            TextField("Method", text: $report.payment).multilineTextAlignment(.trailing)
-          }
-          LabeledContent("Reported", value: report.date.formatted(date: .abbreviated, time: .shortened))
-        }
-        Section("Products and stock") {
-          ForEach(report.items.indices, id: \.self) { index in
-            VStack(alignment: .leading, spacing: 8) {
-              TextField("Product name", text: $report.items[index].productName).font(.headline)
-              LabeledContent("Quantity") {
-                TextField("0", value: $report.items[index].quantity, format: .number)
-                  .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-              }
-              Picker("Stock item", selection: $report.items[index].productID) {
-                Text("Not tracked").tag(UUID?.none)
-                ForEach(store.book.products) { product in
-                  Text(product.name).tag(Optional(product.id))
-                }
-              }
-            }
-          }
-          Text("Matched products reduce stock only after you save this reviewed sale.")
-            .font(.footnote).foregroundStyle(.secondary)
-          if let stockIssue {
-            Label(stockIssue, systemImage: "exclamationmark.circle")
-              .font(.footnote).foregroundStyle(.orange)
-          }
-        }
-        Section {
-          Text("The original message is not stored. Check customer, seller, quantities and total before saving.")
-            .font(.footnote).foregroundStyle(.secondary)
+          Picker("Payment", selection: $report.payment) {
+            ForEach(["Cash", "MTN MoMo", "Credit"], id: \.self) { Text($0) }
+          }.pickerStyle(.segmented)
         }
       }
-      .navigationTitle("Review sale report")
-      .navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("Review sale report").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Save") { save() }.fontWeight(.semibold)
-            .disabled(report.total <= 0 || selectedSeller == nil || report.items.isEmpty
-              || stockIssue != nil)
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Done") {
+            UIApplication.shared.sendAction(
+              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
         }
+      }
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton("Save sale", enabled: canSave, action: save)
       }
     }.presentationDetents([.large])
   }
 
+  private func addProduct() {
+    guard canAddProduct, let index = addingIndex, let cost = Int(newCost),
+      let price = Int(newPrice),
+      let lowStock = Double(newLowStock.replacingOccurrences(of: ",", with: ".")) else { return }
+    let created = ShopProduct(name: newName.clean, unit: newUnit.clean,
+      quantity: 0, cost: cost, price: price, lowStock: lowStock)
+    stagedProducts.append(created)
+    report.items[index].productID = created.id
+    prices[report.items[index].id] = String(price)
+    addingIndex = nil
+    newName = ""
+    newUnit = "piece"
+    newCost = ""
+    newPrice = ""
+    newLowStock = "0"
+  }
+
   private func save() {
-    guard let seller = selectedSeller, stockIssue == nil, report.total > 0,
-      !report.items.isEmpty else { return }
+    guard canSave, let seller = selectedSeller, let total = calculatedTotal else { return }
     var next = store.book
-    for index in report.items.indices {
-      guard let productID = report.items[index].productID,
-        let productIndex = next.products.firstIndex(where: { $0.id == productID })
-      else { continue }
-      let product = next.products[productIndex]
-      if report.items[index].unitPrice == nil { report.items[index].unitPrice = product.price }
-      next.products[productIndex].quantity -= report.items[index].quantity
+    next.products.append(contentsOf: stagedProducts)
+    var items = report.items
+    for index in items.indices {
+      guard let price = Int(prices[items[index].id] ?? "") else { return }
+      items[index].unitPrice = price
     }
-    let isMomo = report.payment.localizedCaseInsensitiveContains("momo")
-    let isCredit = report.payment.localizedCaseInsensitiveContains("credit")
-    let sale = ShopSale(
-      date: report.date,
-      customer: report.customer.clean.isEmpty ? "Walk-in" : report.customer.clean,
-      seller: seller.name,
-      payment: report.payment.clean.isEmpty ? "Cash" : report.payment.clean,
-      total: report.total,
-      paid: isCredit || isMomo ? 0 : report.total,
-      items: report.items,
-      paymentReceipts: nil
-    )
-    next.sales.append(sale)
+    var corrections = [UUID: Double]()
+    for (id, text) in stockCorrections where !text.isEmpty {
+      guard let count = Double(text.replacingOccurrences(of: ",", with: ".")) else { return }
+      corrections[id] = count
+    }
+    guard BusinessSaleMath.total(items) == total,
+      BusinessSaleMath.applyStock(&items, to: &next.products,
+                                  correctedBeforeSale: corrections) else { return }
+    next.resolveStockFlags(for: Set(corrections.keys))
+    let name = report.customer.clean
+    let phone = customerPhone.clean
+    var linkedCustomerID: UUID?
+    if !name.isEmpty && name != "Walk-in" {
+      if let known = (next.customers ?? []).first(where: {
+        ($0.id == customerID || ($0.name == name && $0.phone == phone))
+          && $0.name == name && $0.phone == phone
+      }) { linkedCustomerID = known.id }
+      else {
+        let created = ShopCustomer(name: name, phone: phone)
+        next.customers = (next.customers ?? []) + [created]
+        linkedCustomerID = created.id
+      }
+    }
+    next.sales.append(ShopSale(date: report.date,
+      customer: name.isEmpty ? "Walk-in" : name, seller: seller.name,
+      payment: report.payment, total: total,
+      paid: report.payment == "Cash" ? total : 0,
+      items: items, customerID: linkedCustomerID,
+      customerPhone: phone.isEmpty ? nil : phone))
     if store.save(next) { dismiss() }
   }
 }
@@ -273,87 +411,233 @@ struct SalePaymentReview: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
   let receipt: Entry
-  @State private var selectedSaleID: UUID?
+  @State private var selectedTarget: String?
+  @State private var partialCustomerName = ""
+  @State private var partialCustomerPhone = ""
+
+  private var reference: String? {
+    receipt.paymentReference ?? (receipt.reference.isEmpty ? nil : receipt.reference)
+  }
+
+  private func sameReceipt(_ other: Entry) -> Bool {
+    if let id = receipt.confirmationID { return other.confirmationID == id }
+    if let reference { return other.paymentReference == reference && other.amount == receipt.amount }
+    return other.amount == receipt.amount && other.payee == receipt.payee
+      && abs(other.date.timeIntervalSince(receipt.date)) < 1
+  }
 
   private var alreadyLinked: Bool {
-    let reference = receipt.paymentReference ?? (receipt.reference.isEmpty ? nil : receipt.reference)
-    return store.book.sales.flatMap { $0.paymentReceipts ?? [] }.contains { linked in
+    store.book.sales.flatMap { $0.paymentReceipts ?? [] }.contains { linked in
       if let id = receipt.confirmationID { return linked.transactionID == id }
       if let reference { return linked.reference == reference && linked.amount == receipt.amount }
-      return false
+      return linked.amount == receipt.amount && linked.payerName == receipt.payee
+        && abs(linked.date.timeIntervalSince(receipt.date)) < 1
     }
   }
 
-  private var candidates: [ShopSale] {
+  private var directSales: [ShopSale] {
     guard !alreadyLinked else { return [] }
-    return store.book.sales.filter { $0.total - $0.paid >= receipt.amount }
-      .sorted { $0.date > $1.date }
+    return store.book.sales.filter {
+      $0.payment == "MTN MoMo" && $0.balanceDue >= receipt.amount
+    }.sorted { $0.date > $1.date }
+  }
+
+  private func creditDue(_ customer: ShopCustomer) -> Int {
+    store.book.sales.filter {
+      $0.customerID == customer.id && $0.payment == "Credit"
+    }.reduce(0) { $0 + $1.balanceDue }
+  }
+
+  private var creditCustomers: [ShopCustomer] {
+    guard !alreadyLinked else { return [] }
+    return (store.book.customers ?? []).filter {
+      creditDue($0) >= receipt.amount
+    }.sorted { $0.name < $1.name }
+  }
+
+  private var earlierCredits: [ShopSale] {
+    guard !alreadyLinked else { return [] }
+    return store.book.sales.filter {
+      $0.payment == "Credit" && $0.customerID == nil
+        && $0.balanceDue >= receipt.amount
+    }.sorted { $0.date > $1.date }
+  }
+
+  private var strongTargets: [String] {
+    guard receipt.confirmationID != nil || reference != nil,
+      !receipt.payee.clean.isEmpty else { return [] }
+    let name = receipt.payee.clean
+    let direct = directSales.filter {
+      $0.customer.localizedCaseInsensitiveCompare(name) == .orderedSame
+        && $0.balanceDue == receipt.amount
+        && abs($0.date.timeIntervalSince(receipt.date)) <= 1800
+    }.map { "sale:" + $0.id.uuidString }
+    let credit = creditCustomers.filter {
+      $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+    }.map { "customer:" + $0.id.uuidString }
+    let earlier = earlierCredits.filter {
+      $0.customer.localizedCaseInsensitiveCompare(name) == .orderedSame
+    }.map { "sale:" + $0.id.uuidString }
+    return direct + credit + earlier
+  }
+
+  private var canLink: Bool {
+    guard let selectedTarget, !alreadyLinked else { return false }
+    if selectedTarget.hasPrefix("customer:"),
+      let id = UUID(uuidString: String(selectedTarget.dropFirst("customer:".count))),
+      let customer = creditCustomers.first(where: { $0.id == id }) {
+      return creditDue(customer) >= receipt.amount
+    }
+    if selectedTarget.hasPrefix("sale:"),
+      let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))),
+      let sale = (directSales + earlierCredits).first(where: { $0.id == id }) {
+      return sale.balanceDue >= receipt.amount
+        && (sale.payment == "Credit" || sale.balanceDue == receipt.amount
+          || sale.customerID != nil || (!partialCustomerName.clean.isEmpty
+            && partialCustomerName.clean.localizedCaseInsensitiveCompare("Walk-in") != .orderedSame))
+    }
+    return false
   }
 
   var body: some View {
     NavigationStack {
       Form {
-        Section("MTN MoMo receipt") {
-          LabeledContent("Received", value: money(receipt.amount))
+        Section("MTN MoMo received") {
+          LabeledContent("Amount", value: money(receipt.amount))
           LabeledContent("From", value: receipt.payee.isEmpty ? "Not named" : receipt.payee)
           if let id = receipt.confirmationID { LabeledContent("Transaction ID", value: id) }
-          if let ref = receipt.paymentReference ?? (receipt.reference.isEmpty ? nil : receipt.reference) {
-            LabeledContent("Reference", value: ref)
-          }
           LabeledContent("Date", value: receipt.date.formatted(date: .abbreviated, time: .shortened))
         }
-        Section("Match to a sale") {
-          if candidates.isEmpty {
-            ContentUnavailableView(
-              alreadyLinked ? "Receipt already matched" : "No sale can receive this amount",
-              systemImage: alreadyLinked ? "checkmark.circle" : "link.slash",
-              description: Text(alreadyLinked
-                ? "This MTN confirmation is already linked to a sale."
-                : "Save the staff report first, and check that the sale still has this amount due."))
-          } else {
-            Picker("Sale", selection: $selectedSaleID) {
-              Text("Choose a sale").tag(UUID?.none)
-              ForEach(candidates) { sale in
-                Text("\(sale.customer) · \(money(sale.total - sale.paid) ) due")
-                  .tag(Optional(sale.id))
+        if alreadyLinked {
+          Section {
+            Label("This receipt is already matched.", systemImage: "checkmark.circle.fill")
+          }
+        } else {
+          Section("Apply payment to") {
+            Picker("Match", selection: $selectedTarget) {
+              Text("Choose a sale or credit").tag(String?.none)
+              if !directSales.isEmpty {
+                Section("Sales awaiting MTN") {
+                  ForEach(directSales) { sale in
+                    Text("\(sale.customer) · \(money(sale.balanceDue)) due")
+                      .tag(Optional("sale:" + sale.id.uuidString))
+                  }
+                }
+              }
+              if !creditCustomers.isEmpty {
+                Section("Customer credit") {
+                  ForEach(creditCustomers) { customer in
+                    Text("\(customer.name) · \(money(creditDue(customer))) owed")
+                      .tag(Optional("customer:" + customer.id.uuidString))
+                  }
+                }
+              }
+              if !earlierCredits.isEmpty {
+                Section("Earlier credit sales") {
+                  ForEach(earlierCredits) { sale in
+                    Text("\(sale.customer) · \(money(sale.balanceDue)) owed")
+                      .tag(Optional("sale:" + sale.id.uuidString))
+                  }
+                }
               }
             }
+            if let selectedTarget, selectedTarget.hasPrefix("sale:"),
+              let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))),
+              let sale = directSales.first(where: { $0.id == id }),
+              receipt.amount < sale.balanceDue && sale.customerID == nil {
+              Text("A partial payment needs a customer for the remaining credit.")
+                .font(.footnote).foregroundStyle(.orange)
+              TextField("Customer name", text: $partialCustomerName)
+                .textInputAutocapitalization(.words)
+              TextField("Customer phone · optional", text: $partialCustomerPhone)
+                .keyboardType(.phonePad)
+              BusinessContactButton { choice in
+                partialCustomerName = choice.name
+                partialCustomerPhone = choice.phone
+              }
+            }
+            Text("The amount may be a partial credit repayment. Check the sender before applying it.")
+              .font(.footnote).foregroundStyle(.secondary)
+            Button("Apply payment") { link() }.disabled(!canLink)
           }
-          Text("PayTrail parsed this receipt with its existing MTN SMS parser. Link it only after checking the sender and amount.")
-            .font(.footnote).foregroundStyle(.secondary)
-        }
-        Section {
-          Button("Confirm payment match") { link() }
-            .disabled(selectedSaleID == nil || candidates.isEmpty)
+          Section {
+            Button("Keep receipt unassigned") { keepUnassigned() }
+              .disabled((store.book.unassignedPayments ?? []).contains(where: sameReceipt))
+          } footer: {
+            Text("You can match an unassigned receipt from Sales later. It does not create another sale.")
+          }
         }
       }
-      .navigationTitle("Review payment")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+      .navigationTitle("Match MTN payment").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } } }
       .onAppear {
-        let exact = candidates.filter { $0.total - $0.paid == receipt.amount }
-        if exact.count == 1 { selectedSaleID = exact[0].id }
-        else if candidates.count == 1 { selectedSaleID = candidates.first?.id }
+        if strongTargets.count == 1 {
+          selectedTarget = strongTargets[0]
+          if canLink { link(automatic: true) }
+        }
       }
     }.presentationDetents([.medium, .large])
   }
 
-  private func link() {
-    guard let selectedSaleID,
-      let index = store.book.sales.firstIndex(where: { $0.id == selectedSaleID }),
-      store.book.sales[index].total - store.book.sales[index].paid >= receipt.amount
-    else { return }
+  private func keepUnassigned() {
+    guard !alreadyLinked,
+      !(store.book.unassignedPayments ?? []).contains(where: sameReceipt) else { return }
     var next = store.book
-    next.sales[index].paid += receipt.amount
-    next.sales[index].payment = "MTN MoMo"
-    var receipts = next.sales[index].paymentReceipts ?? []
-    receipts.append(SalePaymentReceipt(
-      amount: receipt.amount,
-      date: receipt.date,
-      transactionID: receipt.confirmationID,
-      reference: receipt.paymentReference ?? (receipt.reference.isEmpty ? nil : receipt.reference)
-    ))
-    next.sales[index].paymentReceipts = receipts
+    next.unassignedPayments = (next.unassignedPayments ?? []) + [receipt]
     if store.save(next) { dismiss() }
+  }
+
+  private func link(automatic: Bool = false) {
+    guard canLink, let selectedTarget else { return }
+    var next = store.book
+    if selectedTarget.hasPrefix("sale:"),
+      let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))),
+      let index = next.sales.firstIndex(where: { $0.id == id }),
+      next.sales[index].payment == "MTN MoMo",
+      next.sales[index].balanceDue > receipt.amount && next.sales[index].customerID == nil {
+      let name = partialCustomerName.clean
+      let phone = partialCustomerPhone.clean
+      guard !name.isEmpty, name.localizedCaseInsensitiveCompare("Walk-in") != .orderedSame else { return }
+      let customer = (next.customers ?? []).first {
+        $0.name == name && $0.phone == phone
+      } ?? ShopCustomer(name: name, phone: phone)
+      if !(next.customers ?? []).contains(where: { $0.id == customer.id }) {
+        next.customers = (next.customers ?? []) + [customer]
+      }
+      next.sales[index].customerID = customer.id
+      next.sales[index].customer = customer.name
+      next.sales[index].customerPhone = phone.isEmpty ? nil : phone
+    }
+    var remaining = receipt.amount
+    let saleIDs: [UUID]
+    if selectedTarget.hasPrefix("customer:"),
+      let id = UUID(uuidString: String(selectedTarget.dropFirst("customer:".count))) {
+      saleIDs = next.sales.filter {
+        $0.customerID == id && $0.payment == "Credit" && $0.balanceDue > 0
+      }.sorted { $0.date < $1.date }.map(\.id)
+    } else if selectedTarget.hasPrefix("sale:"),
+      let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))) {
+      saleIDs = [id]
+    } else { return }
+    for id in saleIDs where remaining > 0 {
+      guard let index = next.sales.firstIndex(where: { $0.id == id }) else { continue }
+      let applied = min(remaining, next.sales[index].balanceDue)
+      guard applied > 0 else { continue }
+      next.sales[index].paid += applied
+      if next.sales[index].payment == "MTN MoMo" && next.sales[index].balanceDue > 0 {
+        next.sales[index].payment = "Credit"
+      }
+      next.sales[index].paymentReceipts = (next.sales[index].paymentReceipts ?? [])
+        + [SalePaymentReceipt(amount: applied, date: receipt.date,
+          transactionID: receipt.confirmationID, reference: reference,
+          method: "MTN MoMo", payerName: receipt.payee)]
+      remaining -= applied
+    }
+    guard remaining == 0 else { return }
+    next.unassignedPayments?.removeAll(where: sameReceipt)
+    if store.save(next) {
+      if automatic { BusinessCaptureInbox.shared.issue = "MTN payment matched to the open sale or customer credit." }
+      dismiss()
+    }
   }
 }

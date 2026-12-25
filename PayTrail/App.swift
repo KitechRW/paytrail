@@ -157,7 +157,6 @@ struct Root: View {
             .scrollDismissesKeyboard(.interactively)
             .frame(maxHeight: .infinity)
             }
-            AdBanner().fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             if workspace == "Business" {
               BusinessMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             } else {

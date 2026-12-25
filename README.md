@@ -104,19 +104,13 @@ Business has a separate local sales and stock book. Staff can text this format b
     Total: RWF 20,000
     Payment: MTN MoMo
 
-In Business → Sales, paste the copied report or run **Capture shop sale report** from a Shortcut that receives shared text. PayTrail parses it locally and opens a review. Saving the reviewed sale deducts quantities from inventory items you matched. Unmatched items remain in the sale without changing stock. The original report text is not stored. For a WhatsApp Share Sheet, create a Shortcut that receives text and passes it to PayTrail’s **Capture shop sale report** action; iOS does not let PayTrail read WhatsApp directly.
+In Business → Sales, paste the copied report or run **Capture shop sale report** from a Shortcut that receives shared text. PayTrail parses it locally and checks products, quantities, prices, seller and calculated total before saving. Unknown products can be added during review. If the reported total differs from the product total, correct the line prices or quantities before saving. For a WhatsApp Share Sheet, create a Shortcut that receives text and passes it to PayTrail’s **Capture shop sale report** action; iOS does not let PayTrail read WhatsApp directly.
 
-Business Settings → Team holds the names used to attribute sales. Choose a default seller for sales entered on this phone. A staff report whose seller does not match a team member must be assigned during review. Team names are labels, not sender authentication. In Products, create catalog items first; Receive stock adds quantities to an existing item. New sale supports amount-only sales or multiple catalog items, with stock deducted when the sale is saved.
+Business Settings → Team holds the names used to attribute sales. Choose a default seller for sales entered on this phone. A staff report whose seller does not match a team member must be assigned during review. Team names are labels, not sender authentication. New Sale always uses products; a missing product can be added inline with purchase cost, selling price and unit. The low-stock threshold defaults to zero. Sale totals are calculated from item quantities and selling prices.
 
-Paste an incoming successful MTN MoMo receipt in the same Sales screen to review it against open sale balances. Select the matching sale to record the parsed transaction reference and payment amount. A receipt never changes a sale until you confirm the match. Existing personal SMS import and reconciliation continue using the same local `MoneyMessage` parser.
+When a sale exceeds recorded stock, you may correct the available quantity in the sale form or save the sale with **Stock needs update**. Business Overview keeps a reminder until the product is physically counted. An unverified stock figure is not presented as confirmed. Receiving stock and counting existing stock are separate actions.
 
-## Advertisement feed
-
-A marked banner appears above the bottom menu in both workspaces. The bundled KITECH campaign works offline. To rotate sponsor ads, set **Settings → Advertisements → Sponsor feed URL** to an HTTPS JSON feed with this shape:
-
-    {"ads":[{"id":"shop-1","sponsor":"Local shop","headline":"Shop headline","detail":"Short offer","action":"Visit","url":"https://example.rw"}]}
-
-The last valid sponsor feed is cached on the device and remains available offline. Sponsor destinations must use HTTPS. The optional feed URL must be hosted and maintained separately.
+A credit sale requires a named customer. Recent customers and the system Contacts picker can fill names and phone numbers. Business → Customer credit shows outstanding balances and permits partial cash repayments. Paste an incoming successful MTN MoMo receipt in Sales to match a recent sale awaiting payment or an existing customer credit. A single strong match may be applied automatically; ambiguous receipts require a choice, and unmatched receipts can be kept for later. Payment SMS never creates an additional sale. Transaction IDs prevent duplicate application.
 
 ## Quick Pay and spending trends
 

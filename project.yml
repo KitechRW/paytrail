@@ -36,6 +36,17 @@ targets:
         TEST_TARGET_NAME: PayTrail
         PRODUCT_BUNDLE_IDENTIFIER: rw.kitech.paytrail.uitests
         SWIFT_VERSION: "5.0"
+  PayTrailBusinessTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [BusinessTests]
+    dependencies:
+      - target: PayTrail
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: rw.kitech.paytrail.businesstests
+        SWIFT_VERSION: "5.0"
 schemes:
   PayTrail:
     build:
@@ -44,3 +55,4 @@ schemes:
     test:
       targets:
         - PayTrailUITests
+        - PayTrailBusinessTests
