@@ -37,6 +37,9 @@ private struct BusinessSystemContactPicker: UIViewControllerRepresentable {
     let picker = CNContactPickerViewController()
     picker.delegate = context.coordinator
     picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
+    picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
+    picker.predicateForSelectionOfContact = NSPredicate(value: false)
+    picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
     return picker
   }
 
@@ -46,10 +49,10 @@ private struct BusinessSystemContactPicker: UIViewControllerRepresentable {
     let finish: (BusinessContactChoice?) -> Void
     init(_ finish: @escaping (BusinessContactChoice?) -> Void) { self.finish = finish }
     func contactPickerDidCancel(_ picker: CNContactPickerViewController) { finish(nil) }
-    func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
-      let name = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
+    func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
+      let name = CNContactFormatter.string(from: property.contact, style: .fullName) ?? ""
       finish(BusinessContactChoice(name: name.clean,
-                                   phone: contact.phoneNumbers.first?.value.stringValue.clean ?? ""))
+                                   phone: (property.value as? CNPhoneNumber)?.stringValue.clean ?? ""))
     }
   }
 }

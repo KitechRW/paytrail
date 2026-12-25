@@ -844,6 +844,7 @@ private struct StockForm: View {
   @Environment(\.dismiss) private var dismiss
   @State private var productID: UUID?
   @State private var quantity = ""
+  @State private var query = ""
 
   private var product: ShopProduct? {
     store.book.products.first { $0.id == productID }
