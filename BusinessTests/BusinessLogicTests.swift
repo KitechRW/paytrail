@@ -8,6 +8,7 @@ final class BusinessLogicTests: XCTestCase {
       ShopSaleItem(productName: "Nails", quantity: 3, unitPrice: 500)
     ]
     XCTAssertEqual(BusinessSaleMath.total(items), 31_500)
+    XCTAssertEqual(BusinessSaleMath.parseRWF("15,000"), 15_000)
     XCTAssertNil(BusinessSaleMath.total([ShopSaleItem(productName: "Cement",
       quantity: 2, unitPrice: nil)]))
     XCTAssertNil(BusinessSaleMath.amount(quantity: -1, price: 100))
@@ -59,5 +60,18 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(decoded.shopName, "Shop")
     XCTAssertEqual(decoded.sales[0].balanceDue, 100)
     XCTAssertEqual(decoded.products[0].stockNeedsCount, nil)
+  }
+
+  func testSplitCreditRepaymentIsRecognizedAsOneSMS() {
+    let date = Date()
+    let receipt = SalePaymentReceipt(amount: 2_000, date: date,
+      reference: "TXN-42", method: "MTN MoMo", payerName: "Alice", sourceAmount: 5_000)
+    let sale = ShopSale(customer: "Alice", payment: "Credit", total: 10_000,
+      paid: 2_000, paymentReceipts: [receipt])
+    let book = BusinessBook(sales: [sale])
+    XCTAssertTrue(book.hasPaymentReceipt(transactionID: nil, reference: "TXN-42",
+      amount: 5_000, date: date, payerName: "Alice"))
+    XCTAssertFalse(book.hasPaymentReceipt(transactionID: nil, reference: "TXN-43",
+      amount: 5_000, date: date, payerName: "Alice"))
   }
 }

@@ -61,6 +61,7 @@ struct SalePaymentReceipt: Codable, Identifiable, Equatable {
   var reference: String?
   var method: String? = nil
   var payerName: String? = nil
+  var sourceAmount: Int? = nil
 }
 
 struct BusinessBook: Codable {
@@ -104,6 +105,17 @@ struct BusinessBook: Codable {
       return result + initialToday + later
     }
   }
+  func hasPaymentReceipt(transactionID: String?, reference: String?, amount: Int,
+                         date: Date, payerName: String) -> Bool {
+    sales.flatMap { $0.paymentReceipts ?? [] }.contains { linked in
+      if let transactionID { return linked.transactionID == transactionID }
+      if let reference {
+        return linked.reference == reference && (linked.sourceAmount ?? linked.amount) == amount
+      }
+      return (linked.sourceAmount ?? linked.amount) == amount && linked.payerName == payerName
+        && abs(linked.date.timeIntervalSince(date)) < 1
+    }
+  }
 
   mutating func resolveStockFlags(for ids: Set<UUID>) {
     for saleIndex in sales.indices {
@@ -117,6 +129,13 @@ struct BusinessBook: Codable {
 }
 
 enum BusinessSaleMath {
+  static func parseRWF(_ text: String) -> Int? {
+    let cleaned = text.replacingOccurrences(of: ",", with: "")
+      .replacingOccurrences(of: " ", with: "")
+    guard !cleaned.isEmpty, cleaned.allSatisfy(\.isNumber) else { return nil }
+    return Int(cleaned)
+  }
+
   static func amount(quantity: Double, price: Int) -> Int? {
     guard quantity.isFinite, quantity > 0, price >= 0 else { return nil }
     let value = (quantity * Double(price)).rounded()
@@ -773,8 +792,8 @@ private struct ProductForm: View {
 
   private var valid: Bool {
     guard !product.name.clean.isEmpty, !product.unit.clean.isEmpty,
-      let price = Int(priceText), price > 0,
-      Int(costText).map({ $0 >= 0 }) == true,
+      let price = BusinessSaleMath.parseRWF(priceText), price > 0,
+      BusinessSaleMath.parseRWF(costText) != nil,
       lowStockText.isEmpty || (Double(lowStockText.replacingOccurrences(of: ",", with: "."))
         .map { $0.isFinite && $0 >= 0 } ?? false)
     else { return false }
@@ -817,6 +836,13 @@ private struct ProductForm: View {
       .navigationTitle("New product").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Done") {
+            UIApplication.shared.sendAction(
+              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
+        }
       }
       .safeAreaInset(edge: .bottom) {
         BusinessFormButton("Create product", enabled: valid, action: save)
@@ -825,14 +851,14 @@ private struct ProductForm: View {
   }
 
   private func save() {
-    guard valid, let price = Int(priceText) else { return }
+    guard valid, let price = BusinessSaleMath.parseRWF(priceText) else { return }
     var next = store.book
     var created = product
     created.name = product.name.clean
     created.unit = product.unit.clean
     created.quantity = 0
     created.price = price
-    created.cost = Int(costText) ?? 0
+    created.cost = BusinessSaleMath.parseRWF(costText) ?? 0
     created.lowStock = Double(lowStockText.replacingOccurrences(of: ",", with: ".")) ?? 0
     next.products.append(created)
     if store.save(next) { dismiss() }
@@ -903,7 +929,16 @@ private struct StockForm: View {
         }
       }
       .navigationTitle("Receive stock").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Done") {
+            UIApplication.shared.sendAction(
+              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
+        }
+      }
       .safeAreaInset(edge: .bottom) {
         BusinessFormButton("Receive stock", enabled: product.map { item in
           item.stockNeedsCount != true && (validQuantity.map { (item.quantity + $0).isFinite } ?? false)
@@ -962,7 +997,16 @@ private struct StockCountForm: View {
         }
       }
       .navigationTitle("Update stock").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Done") {
+            UIApplication.shared.sendAction(
+              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
+        }
+      }
       .safeAreaInset(edge: .bottom) {
         BusinessFormButton("Confirm stock count", enabled: value != nil, action: save)
       }
@@ -1047,9 +1091,13 @@ private struct SaleForm: View {
     return value.map { $0.isFinite && $0 > 0 ? $0 : nil } ?? nil
   }
 
+  private func quantityText(_ value: Double) -> String {
+    value.rounded() == value && value < Double(Int.max) ? String(Int(value)) : String(value)
+  }
+
   private func lineAmount(_ line: SaleDraftLine) -> Int? {
     guard let count = number(line.quantity),
-      let price = Int(line.price.replacingOccurrences(of: ",", with: "")) else { return nil }
+      let price = BusinessSaleMath.parseRWF(line.price) else { return nil }
     return BusinessSaleMath.amount(quantity: count, price: price)
   }
 
@@ -1077,8 +1125,8 @@ private struct SaleForm: View {
 
   private var canAddProduct: Bool {
     guard !newName.clean.isEmpty, !newUnit.clean.isEmpty,
-      Int(newCost).map({ $0 >= 0 }) == true,
-      Int(newPrice).map({ $0 > 0 }) == true,
+      BusinessSaleMath.parseRWF(newCost) != nil,
+      BusinessSaleMath.parseRWF(newPrice).map({ $0 > 0 }) == true,
       Double(newLowStock.replacingOccurrences(of: ",", with: "."))
         .map({ $0.isFinite && $0 >= 0 }) == true else { return false }
     return !products.contains {
@@ -1091,7 +1139,7 @@ private struct SaleForm: View {
     if payment == "Credit" && (customer.clean.isEmpty ||
       customer.clean.localizedCaseInsensitiveCompare("Walk-in") == .orderedSame) { return false }
     if payment == "Credit" && !paidNow.isEmpty {
-      guard let paid = Int(paidNow), paid >= 0, paid < total else { return false }
+      guard let paid = BusinessSaleMath.parseRWF(paidNow), paid < total else { return false }
     }
     for line in lines {
       guard product(line) != nil, number(line.quantity) != nil, lineAmount(line) != nil else {
@@ -1120,7 +1168,7 @@ private struct SaleForm: View {
     for item in products where !ordered.contains(where: { $0.id == item.id }) {
       ordered.append(item)
     }
-    return Array(ordered.prefix(6))
+    return Array(ordered.prefix(3))
   }
 
   private var customerSuggestions: [ShopCustomer] {
@@ -1134,54 +1182,6 @@ private struct SaleForm: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Products") {
-          TextField("Search products", text: $query)
-            .textInputAutocapitalization(.words)
-          ForEach(suggestions) { item in
-            Button { addLine(item) } label: {
-              HStack {
-                Text(item.name).foregroundStyle(.primary)
-                Spacer()
-                Text(money(item.price)).foregroundStyle(.secondary)
-                Image(systemName: "plus.circle.fill").foregroundStyle(pine)
-              }
-            }.buttonStyle(.plain)
-          }
-          Button {
-            newName = query.clean
-            addingProduct = true
-            detent = .large
-          } label: {
-            Label("Add new product", systemImage: "plus.circle")
-          }
-        }
-
-        if addingProduct {
-          Section {
-            TextField("Product name", text: $newName).textInputAutocapitalization(.words)
-            TextField("Unit, e.g. piece or bag", text: $newUnit)
-            LabeledContent("Purchase · RWF") {
-              TextField("Cost", text: $newCost).keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing).monospacedDigit()
-            }
-            LabeledContent("Sell · RWF") {
-              TextField("Price", text: $newPrice).keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .font(.title3.weight(.semibold)).monospacedDigit()
-            }
-            LabeledContent("Low stock alert") {
-              TextField("0", text: $newLowStock).keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-            }
-            Button("Add to sale") { addStagedProduct() }
-              .fontWeight(.semibold).disabled(!canAddProduct)
-          } header: {
-            Text("New product")
-          } footer: {
-            Text("The product and sale save together. Stock can be counted now or after the sale.")
-          }
-        }
-
         if !lines.isEmpty {
           Section("Items sold") {
             ForEach($lines) { $line in
@@ -1248,6 +1248,54 @@ private struct SaleForm: View {
                 }.padding(.vertical, 4)
               }
             }
+          }
+        }
+
+        Section("Products") {
+          TextField("Search products", text: $query)
+            .textInputAutocapitalization(.words)
+          ForEach(suggestions) { item in
+            Button { addLine(item) } label: {
+              HStack {
+                Text(item.name).foregroundStyle(.primary)
+                Spacer()
+                Text(money(item.price)).foregroundStyle(.secondary)
+                Image(systemName: "plus.circle.fill").foregroundStyle(pine)
+              }
+            }.buttonStyle(.plain)
+          }
+          Button {
+            newName = query.clean
+            addingProduct = true
+            detent = .large
+          } label: {
+            Label("Add new product", systemImage: "plus.circle")
+          }
+        }
+
+        if addingProduct {
+          Section {
+            TextField("Product name", text: $newName).textInputAutocapitalization(.words)
+            TextField("Unit, e.g. piece or bag", text: $newUnit)
+            LabeledContent("Purchase · RWF") {
+              TextField("Cost", text: $newCost).keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing).monospacedDigit()
+            }
+            LabeledContent("Sell · RWF") {
+              TextField("Price", text: $newPrice).keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .font(.title3.weight(.semibold)).monospacedDigit()
+            }
+            LabeledContent("Low stock alert") {
+              TextField("0", text: $newLowStock).keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+            }
+            Button("Add to sale") { addStagedProduct() }
+              .fontWeight(.semibold).disabled(!canAddProduct)
+          } header: {
+            Text("New product")
+          } footer: {
+            Text("The product and sale save together. Stock can be counted now or after the sale.")
           }
         }
 
@@ -1330,7 +1378,7 @@ private struct SaleForm: View {
   private func addLine(_ item: ShopProduct) {
     if let index = lines.firstIndex(where: { $0.productID == item.id }) {
       let count = number(lines[index].quantity) ?? 0
-      lines[index].quantity = (count + 1).formatted(.number.precision(.fractionLength(0...2)))
+      lines[index].quantity = quantityText(count + 1)
     } else {
       lines.append(SaleDraftLine(productID: item.id, price: String(item.price)))
     }
@@ -1341,11 +1389,12 @@ private struct SaleForm: View {
   private func changeQuantity(_ id: UUID, by change: Double) {
     guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
     let next = max(1, (number(lines[index].quantity) ?? 1) + change)
-    lines[index].quantity = next.formatted(.number.precision(.fractionLength(0...2)))
+    lines[index].quantity = quantityText(next)
   }
 
   private func addStagedProduct() {
-    guard canAddProduct, let cost = Int(newCost), let price = Int(newPrice),
+    guard canAddProduct, let cost = BusinessSaleMath.parseRWF(newCost),
+      let price = BusinessSaleMath.parseRWF(newPrice),
       let threshold = Double(newLowStock.replacingOccurrences(of: ",", with: ".")) else { return }
     let created = ShopProduct(name: newName.clean, unit: newUnit.clean, quantity: 0,
                               cost: cost, price: price, lowStock: threshold)
@@ -1368,7 +1417,7 @@ private struct SaleForm: View {
     var corrections = [UUID: Double]()
     for line in lines {
       guard let selected = product(line), let quantity = number(line.quantity),
-        let price = Int(line.price.replacingOccurrences(of: ",", with: "")) else { return }
+        let price = BusinessSaleMath.parseRWF(line.price) else { return }
       saleItems.append(ShopSaleItem(productID: selected.id, productName: selected.name,
                                     quantity: quantity, unitPrice: price))
       if !line.correctedStock.isEmpty {
@@ -1398,7 +1447,7 @@ private struct SaleForm: View {
     }
     let paid: Int
     if payment == "Cash" { paid = total }
-    else if payment == "Credit" { paid = Int(paidNow) ?? 0 }
+    else if payment == "Credit" { paid = BusinessSaleMath.parseRWF(paidNow) ?? 0 }
     else { paid = 0 }
     let initialReceipts: [SalePaymentReceipt]? =
       payment == "Credit" && paid > 0

@@ -161,15 +161,15 @@ struct SaleReportReview: View {
   private var calculatedTotal: Int? {
     let items = report.items.map { item -> ShopSaleItem in
       var priced = item
-      priced.unitPrice = Int(prices[item.id] ?? "")
+      priced.unitPrice = BusinessSaleMath.parseRWF(prices[item.id] ?? "")
       return priced
     }
     return BusinessSaleMath.total(items)
   }
   private var canAddProduct: Bool {
     guard !newName.clean.isEmpty, !newUnit.clean.isEmpty,
-      Int(newCost).map({ $0 >= 0 }) == true,
-      Int(newPrice).map({ $0 > 0 }) == true,
+      BusinessSaleMath.parseRWF(newCost) != nil,
+      BusinessSaleMath.parseRWF(newPrice).map({ $0 > 0 }) == true,
       Double(newLowStock.replacingOccurrences(of: ",", with: "."))
         .map({ $0.isFinite && $0 >= 0 }) == true else { return false }
     return !products.contains {
@@ -350,8 +350,9 @@ struct SaleReportReview: View {
   }
 
   private func addProduct() {
-    guard canAddProduct, let index = addingIndex, let cost = Int(newCost),
-      let price = Int(newPrice),
+    guard canAddProduct, let index = addingIndex,
+      let cost = BusinessSaleMath.parseRWF(newCost),
+      let price = BusinessSaleMath.parseRWF(newPrice),
       let lowStock = Double(newLowStock.replacingOccurrences(of: ",", with: ".")) else { return }
     let created = ShopProduct(name: newName.clean, unit: newUnit.clean,
       quantity: 0, cost: cost, price: price, lowStock: lowStock)
@@ -372,7 +373,7 @@ struct SaleReportReview: View {
     next.products.append(contentsOf: stagedProducts)
     var items = report.items
     for index in items.indices {
-      guard let price = Int(prices[items[index].id] ?? "") else { return }
+      guard let price = BusinessSaleMath.parseRWF(prices[items[index].id] ?? "") else { return }
       items[index].unitPrice = price
     }
     var corrections = [UUID: Double]()
@@ -428,12 +429,9 @@ struct SalePaymentReview: View {
   }
 
   private var alreadyLinked: Bool {
-    store.book.sales.flatMap { $0.paymentReceipts ?? [] }.contains { linked in
-      if let id = receipt.confirmationID { return linked.transactionID == id }
-      if let reference { return linked.reference == reference && linked.amount == receipt.amount }
-      return linked.amount == receipt.amount && linked.payerName == receipt.payee
-        && abs(linked.date.timeIntervalSince(receipt.date)) < 1
-    }
+    store.book.hasPaymentReceipt(transactionID: receipt.confirmationID,
+      reference: reference, amount: receipt.amount, date: receipt.date,
+      payerName: receipt.payee)
   }
 
   private var directSales: [ShopSale] {
@@ -645,7 +643,7 @@ struct SalePaymentReview: View {
       next.sales[index].paymentReceipts = (next.sales[index].paymentReceipts ?? [])
         + [SalePaymentReceipt(amount: applied, date: receipt.date,
           transactionID: receipt.confirmationID, reference: reference,
-          method: "MTN MoMo", payerName: receipt.payee)]
+          method: "MTN MoMo", payerName: receipt.payee, sourceAmount: receipt.amount)]
       remaining -= applied
     }
     guard remaining == 0 else { return }

@@ -69,7 +69,7 @@ struct CustomerCreditHistory: View {
   }
   private var unpaid: [ShopSale] { creditSales.filter { $0.balanceDue > 0 } }
   private var balance: Int { unpaid.reduce(0) { $0 + $1.balanceDue } }
-  private var amount: Int? { Int(cashAmount.replacingOccurrences(of: ",", with: "")) }
+  private var amount: Int? { BusinessSaleMath.parseRWF(cashAmount) }
 
   var body: some View {
     Form {
