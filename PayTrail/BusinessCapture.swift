@@ -414,6 +414,7 @@ struct SalePaymentReview: View {
   @Environment(\.dismiss) private var dismiss
   let receipt: Entry
   @State private var selectedTarget: String?
+  @State private var selectedCreditSaleID: UUID?
   @State private var partialCustomerName = ""
   @State private var partialCustomerPhone = ""
 
@@ -462,6 +463,20 @@ struct SalePaymentReview: View {
     }.sorted { $0.date > $1.date }
   }
 
+  private var selectedCustomer: ShopCustomer? {
+    guard let selectedTarget, selectedTarget.hasPrefix("customer:"),
+      let id = UUID(uuidString: String(selectedTarget.dropFirst("customer:".count)))
+    else { return nil }
+    return creditCustomers.first { $0.id == id }
+  }
+
+  private var selectedCustomerSales: [ShopSale] {
+    guard let selectedCustomer else { return [] }
+    return store.book.sales.filter {
+      $0.customerID == selectedCustomer.id && $0.payment == "Credit" && $0.balanceDue > 0
+    }.sorted { $0.date < $1.date }
+  }
+
   private var strongTargets: [String] {
     guard receipt.confirmationID != nil || reference != nil,
       !receipt.payee.clean.isEmpty else { return [] }
@@ -499,7 +514,10 @@ struct SalePaymentReview: View {
     if selectedTarget.hasPrefix("customer:"),
       let id = UUID(uuidString: String(selectedTarget.dropFirst("customer:".count))),
       let customer = creditCustomers.first(where: { $0.id == id }) {
-      return creditDue(customer) >= receipt.amount
+      return creditDue(customer) >= receipt.amount &&
+        (selectedCreditSaleID == nil || selectedCustomerSales.contains {
+          $0.id == selectedCreditSaleID && $0.balanceDue >= receipt.amount
+        })
     }
     if selectedTarget.hasPrefix("sale:"),
       let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))),
@@ -554,6 +572,15 @@ struct SalePaymentReview: View {
                 }
               }
             }
+            if selectedCustomerSales.count > 1 {
+              Picker("Credit sale", selection: $selectedCreditSaleID) {
+                Text("Oldest unpaid first").tag(UUID?.none)
+                ForEach(selectedCustomerSales.filter { $0.balanceDue >= receipt.amount }) { sale in
+                  Text("\(sale.date.formatted(date: .abbreviated, time: .omitted)) · \(money(sale.balanceDue)) due")
+                    .tag(Optional(sale.id))
+                }
+              }
+            }
             if let selectedTarget, selectedTarget.hasPrefix("sale:"),
               let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))),
               let sale = directSales.first(where: { $0.id == id }),
@@ -589,6 +616,7 @@ struct SalePaymentReview: View {
           if canLink { link(automatic: true) }
         }
       }
+      .onChange(of: selectedTarget) { _, _ in selectedCreditSaleID = nil }
     }.presentationDetents([.medium, .large])
   }
 
@@ -625,9 +653,13 @@ struct SalePaymentReview: View {
     let saleIDs: [UUID]
     if selectedTarget.hasPrefix("customer:"),
       let id = UUID(uuidString: String(selectedTarget.dropFirst("customer:".count))) {
-      saleIDs = next.sales.filter {
+      let eligible = next.sales.filter {
         $0.customerID == id && $0.payment == "Credit" && $0.balanceDue > 0
-      }.sorted { $0.date < $1.date }.map(\.id)
+      }.sorted { $0.date < $1.date }
+      if let selectedCreditSaleID, eligible.contains(where: {
+        $0.id == selectedCreditSaleID && $0.balanceDue >= receipt.amount
+      }) { saleIDs = [selectedCreditSaleID] }
+      else { saleIDs = eligible.map(\.id) }
     } else if selectedTarget.hasPrefix("sale:"),
       let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))) {
       saleIDs = [id]
