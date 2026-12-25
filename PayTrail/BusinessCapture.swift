@@ -294,6 +294,7 @@ struct SaleReportReview: View {
             LabeledContent("Sell · RWF") {
               TextField("Price", text: $newPrice).keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+                .font(.title3.weight(.semibold)).monospacedDigit()
             }
             LabeledContent("Low stock alert") {
               TextField("0", text: $newLowStock).keyboardType(.decimalPad)
@@ -388,7 +389,7 @@ struct SaleReportReview: View {
     var linkedCustomerID: UUID?
     if !name.isEmpty && name != "Walk-in" {
       if let known = (next.customers ?? []).first(where: {
-        ($0.id == customerID || ($0.name == name && $0.phone == phone))
+        ($0.id == customerID || (!phone.isEmpty && $0.name == name && $0.phone == phone))
           && $0.name == name && $0.phone == phone
       }) { linkedCustomerID = known.id }
       else {
@@ -481,6 +482,20 @@ struct SalePaymentReview: View {
     return direct + credit + earlier
   }
 
+  private var plausibleTargets: [String] {
+    let name = receipt.payee.clean
+    guard !name.isEmpty else { return [] }
+    return directSales.filter {
+      $0.customer.localizedCaseInsensitiveCompare(name) == .orderedSame
+    }.map { "sale:" + $0.id.uuidString }
+      + creditCustomers.filter {
+        $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+      }.map { "customer:" + $0.id.uuidString }
+      + earlierCredits.filter {
+        $0.customer.localizedCaseInsensitiveCompare(name) == .orderedSame
+      }.map { "sale:" + $0.id.uuidString }
+  }
+
   private var canLink: Bool {
     guard let selectedTarget, !alreadyLinked else { return false }
     if selectedTarget.hasPrefix("customer:"),
@@ -571,7 +586,7 @@ struct SalePaymentReview: View {
       .navigationTitle("Match MTN payment").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } } }
       .onAppear {
-        if strongTargets.count == 1 {
+        if strongTargets.count == 1 && plausibleTargets.count == 1 {
           selectedTarget = strongTargets[0]
           if canLink { link(automatic: true) }
         }
@@ -599,7 +614,7 @@ struct SalePaymentReview: View {
       let phone = partialCustomerPhone.clean
       guard !name.isEmpty, name.localizedCaseInsensitiveCompare("Walk-in") != .orderedSame else { return }
       let customer = (next.customers ?? []).first {
-        $0.name == name && $0.phone == phone
+        !phone.isEmpty && $0.name == name && $0.phone == phone
       } ?? ShopCustomer(name: name, phone: phone)
       if !(next.customers ?? []).contains(where: { $0.id == customer.id }) {
         next.customers = (next.customers ?? []) + [customer]

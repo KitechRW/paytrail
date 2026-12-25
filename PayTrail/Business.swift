@@ -797,10 +797,12 @@ private struct ProductForm: View {
           LabeledContent("Selling price · RWF") {
             TextField("Amount", text: $priceText)
               .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+              .font(.title3.weight(.semibold)).monospacedDigit()
           }
           LabeledContent("Purchase cost · RWF") {
             TextField("Amount", text: $costText)
               .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+              .font(.title3.weight(.semibold)).monospacedDigit()
           }
         }
         Section {
@@ -846,23 +848,44 @@ private struct StockForm: View {
   private var product: ShopProduct? {
     store.book.products.first { $0.id == productID }
   }
+  private var suggestions: [ShopProduct] {
+    let term = query.clean
+    let matches = store.book.products.filter {
+      term.isEmpty || $0.name.localizedCaseInsensitiveContains(term)
+    }
+    let recent = store.book.sales.sorted { $0.date > $1.date }
+      .flatMap { $0.items ?? [] }.compactMap(\.productID)
+    return Array(matches.sorted { left, right in
+      let leftRank = recent.firstIndex(of: left.id) ?? Int.max
+      let rightRank = recent.firstIndex(of: right.id) ?? Int.max
+      return leftRank == rightRank ? left.name < right.name : leftRank < rightRank
+    }.prefix(6))
+  }
 
   var body: some View {
     NavigationStack {
       Form {
         Section("Product") {
-          NavigationLink {
-            BusinessProductPicker(products: store.book.products) { selected in
-              productID = selected.id
-            }
-          } label: {
-            LabeledContent("Product", value: product?.name ?? "Choose a product")
-          }
           if let product {
+            HStack {
+              Text(product.name).font(.headline)
+              Spacer()
+              Button("Change") { productID = nil }
+            }
             LabeledContent("Currently on hand", value: "\(product.quantity.formatted()) \(product.unit)")
             if product.stockNeedsCount == true {
               Text("Count this product first in Products before receiving more stock.")
                 .font(.footnote).foregroundStyle(.orange)
+            }
+          } else {
+            TextField("Search products", text: $query)
+            ForEach(suggestions) { item in
+              Button {
+                productID = item.id
+                query = ""
+              } label: {
+                HStack { Text(item.name); Spacer(); Text(item.unit).foregroundStyle(.secondary) }
+              }
             }
           }
         }
@@ -870,6 +893,7 @@ private struct StockForm: View {
           LabeledContent("Add") {
             TextField("0", text: $quantity).keyboardType(.decimalPad)
               .multilineTextAlignment(.trailing)
+              .font(.title3.weight(.semibold)).monospacedDigit()
           }
           if let product, let validQuantity {
             LabeledContent("On hand after", value: "\((product.quantity + validQuantity).formatted()) \(product.unit)")
@@ -929,6 +953,7 @@ private struct StockCountForm: View {
           LabeledContent("On hand now") {
             TextField("0", text: $count).keyboardType(.decimalPad)
               .multilineTextAlignment(.trailing)
+              .font(.title3.weight(.semibold)).monospacedDigit()
           }
           if let value, let product {
             LabeledContent("Confirmed after update", value: "\(value.formatted()) \(product.unit)")
@@ -957,40 +982,6 @@ private struct StockCountForm: View {
       next.sales[saleIndex].items = items
     }
     if store.save(next) { dismiss() }
-  }
-}
-
-private struct BusinessProductPicker: View {
-  let products: [ShopProduct]
-  let onSelect: (ShopProduct) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @State private var query = ""
-
-  private var matches: [ShopProduct] {
-    let text = query.clean
-    return text.isEmpty ? products : products.filter {
-      $0.name.localizedCaseInsensitiveContains(text)
-    }
-  }
-
-  var body: some View {
-    List {
-      ForEach(matches) { product in
-        Button {
-          onSelect(product)
-          dismiss()
-        } label: {
-          HStack {
-            Text(product.name).foregroundStyle(.primary)
-            Spacer()
-            Text("\(product.quantity.formatted()) \(product.unit)")
-              .font(.subheadline).foregroundStyle(.secondary)
-          }
-        }.buttonStyle(.plain)
-      }
-    }
-    .navigationTitle("Choose product")
-    .searchable(text: $query, prompt: "Search products")
   }
 }
 
@@ -1165,16 +1156,17 @@ private struct SaleForm: View {
         }
 
         if addingProduct {
-          Section("New product") {
+          Section {
             TextField("Product name", text: $newName).textInputAutocapitalization(.words)
             TextField("Unit, e.g. piece or bag", text: $newUnit)
             LabeledContent("Purchase · RWF") {
               TextField("Cost", text: $newCost).keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
+                .multilineTextAlignment(.trailing).monospacedDigit()
             }
             LabeledContent("Sell · RWF") {
               TextField("Price", text: $newPrice).keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+                .font(.title3.weight(.semibold)).monospacedDigit()
             }
             LabeledContent("Low stock alert") {
               TextField("0", text: $newLowStock).keyboardType(.decimalPad)
@@ -1182,6 +1174,8 @@ private struct SaleForm: View {
             }
             Button("Add to sale") { addStagedProduct() }
               .fontWeight(.semibold).disabled(!canAddProduct)
+          } header: {
+            Text("New product")
           } footer: {
             Text("The product and sale save together. Stock can be counted now or after the sale.")
           }
@@ -1206,18 +1200,22 @@ private struct SaleForm: View {
                     Spacer()
                     Button { changeQuantity(line.id, by: -1) } label: {
                       Image(systemName: "minus.circle")
-                    }.buttonStyle(.plain).accessibilityLabel("Decrease quantity")
+                    }.font(.title3).frame(minWidth: 36, minHeight: 36)
+                      .buttonStyle(.plain).accessibilityLabel("Decrease quantity")
                     TextField("1", text: $line.quantity)
                       .keyboardType(.decimalPad).multilineTextAlignment(.center)
+                      .font(.title3.weight(.semibold)).monospacedDigit()
                       .frame(width: 64)
                     Button { changeQuantity(line.id, by: 1) } label: {
                       Image(systemName: "plus.circle")
-                    }.buttonStyle(.plain).accessibilityLabel("Increase quantity")
+                    }.font(.title3).frame(minWidth: 36, minHeight: 36)
+                      .buttonStyle(.plain).accessibilityLabel("Increase quantity")
                     Text(selected.unit).font(.caption).foregroundStyle(.secondary)
                   }
                   LabeledContent("Unit price · RWF") {
                     TextField("Price", text: $line.price).keyboardType(.numberPad)
                       .multilineTextAlignment(.trailing)
+                      .font(.title3.weight(.semibold)).monospacedDigit()
                   }
                   HStack {
                     Text(shortage(line) ? "Stock needs update" :
@@ -1265,6 +1263,7 @@ private struct SaleForm: View {
             LabeledContent("Paid now · RWF") {
               TextField("0", text: $paidNow).keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+                .font(.title3.weight(.semibold)).monospacedDigit()
             }
             Text("The remaining amount is added to this customer's credit.")
               .font(.footnote).foregroundStyle(.secondary)
@@ -1386,7 +1385,7 @@ private struct SaleForm: View {
     let phone = customerPhone.clean
     if !name.isEmpty {
       if let known = (next.customers ?? []).first(where: {
-        ($0.id == customerID || ($0.name == name && $0.phone == phone))
+        ($0.id == customerID || (!phone.isEmpty && $0.name == name && $0.phone == phone))
           && $0.name == name && $0.phone == phone
       }) {
         linkedCustomerID = known.id
