@@ -13,6 +13,8 @@ struct ShopProduct: Codable, Identifiable, Equatable {
   var lowStock = 0.0
   // A shortage leaves the last count unverified until a physical count is entered.
   var stockNeedsCount: Bool? = nil
+  // Older snapshots have no activity history; do not invent historical events.
+  var activity: [ShopProductActivity]? = nil
 }
 
 struct ShopCustomer: Codable, Identifiable, Equatable {
@@ -223,10 +225,10 @@ struct BusinessWorkspace: View {
   @ObservedObject var store: BusinessStore
   @Binding var tab: Int
   @AppStorage("paytrailWorkspace") private var workspace = "Personal"
-  @State private var showingProduct = false
-  @State private var showingStock = false
-  @State private var showingSale = false
-  @State private var countProduct: ShopProduct?
+  @State private var modal: BusinessModal?
+  @State private var path = [BusinessRoute]()
+  @State private var lastTab = 0
+  @State private var stockQuery = ""
   @State private var selectedPayment: Entry?
   @ObservedObject private var capture = BusinessCaptureInbox.shared
 
@@ -247,7 +249,8 @@ struct BusinessWorkspace: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color(uiColor: .systemGroupedBackground))
     } else {
-      NavigationStack {
+      ZStack {
+      NavigationStack(path: $path) {
         Group {
         if tab == 0 { overview }
         else if tab == 1 { salesList }
@@ -256,13 +259,14 @@ struct BusinessWorkspace: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(tab == 0 ? "Business" : ["", "Sales", "", "Products", "Settings"][tab])
+        .navigationTitle(tab == 0 ? "Business" : tab == 1 ? "Sales" : tab == 3 ? "Stock" : "Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingProduct) { ProductForm(store: store) }
-        .sheet(isPresented: $showingStock) { StockForm(store: store) }
-        .sheet(isPresented: $showingSale) { SaleForm(store: store) }
-        .sheet(item: $countProduct) { product in
-          StockCountForm(store: store, productID: product.id)
+        .navigationDestination(for: BusinessRoute.self) { route in
+          switch route {
+          case .sale(let id): BusinessSaleDetail(store: store, saleID: id)
+          case .product(let id):
+            BusinessProductDetail(store: store, productID: id) { modal = $0 }
+          }
         }
         .sheet(item: $capture.pendingReport) { report in
           SaleReportReview(store: store, report: report)
@@ -275,8 +279,11 @@ struct BusinessWorkspace: View {
         }
         .onChange(of: tab) { _, selected in
           if selected == 2 {
-            showingSale = true
-            tab = 0
+            if modal == nil { modal = .sale }
+            tab = lastTab
+          } else if selected != lastTab {
+            lastTab = selected
+            path.removeAll()
           }
         }
         .alert("Business", isPresented: Binding(
@@ -285,7 +292,33 @@ struct BusinessWorkspace: View {
           Button("OK") { store.error = nil; capture.issue = nil }
         } message: { Text(store.error ?? capture.issue ?? "") }
       }
+      .blur(radius: modal == nil ? 0 : 5)
+      .allowsHitTesting(modal == nil)
+      .accessibilityHidden(modal != nil)
+      if let modal {
+        BusinessModalCard {
+          switch modal {
+          case .sale: SaleForm(store: store, close: closeModal)
+          case .newProduct(let name):
+            ProductForm(store: store, name: name, close: closeModal)
+          case .editProduct(let id):
+            ProductForm(store: store, productID: id, close: closeModal)
+          case .stock(let id, let mode):
+            BusinessStockForm(store: store, productID: id, initialMode: mode, close: closeModal)
+          case .bulk:
+            BusinessStockForm(store: store, close: closeModal)
+          }
+        }.id(modal)
+      }
+      }
+      .animation(.easeInOut(duration: 0.18), value: modal)
+      .onAppear { if tab != 2 { lastTab = tab } }
     }
+  }
+
+  private func closeModal() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    modal = nil
   }
 
   private var overview: some View {
@@ -309,7 +342,7 @@ struct BusinessWorkspace: View {
           if !store.book.stockToCount.isEmpty {
             Section {
               ForEach(store.book.stockToCount) { product in
-                Button { countProduct = product } label: {
+                Button { path.append(.product(product.id)) } label: {
                   HStack {
                     Label(product.name + " needs a stock count", systemImage: "exclamationmark.triangle.fill")
                       .foregroundStyle(.primary)
@@ -340,19 +373,8 @@ struct BusinessWorkspace: View {
               Button("Set up products in Stock") { tab = 3 }
             }
             ForEach(store.book.products.prefix(5)) { product in
-              VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                  Text(product.name).font(.headline)
-                  Spacer()
-                  Text(product.stockNeedsCount == true ? "Needs count" :
-                    product.quantity.formatted() + " " + product.unit).bold()
-                }
-                Text("Cost " + money(product.cost) + " · Sell " + money(product.price))
-                  .font(.subheadline).foregroundStyle(.secondary)
-                if product.stockNeedsCount != true && product.quantity <= product.lowStock {
-                  Label("Low stock", systemImage: "exclamationmark.circle.fill")
-                    .font(.caption).foregroundStyle(.orange)
-                }
+              NavigationLink(value: BusinessRoute.product(product.id)) {
+                BusinessProductRow(product: product)
               }
             }
             if store.book.products.count > 5 {
@@ -364,15 +386,7 @@ struct BusinessWorkspace: View {
               Text("No sales yet. Record a sale or capture a staff report.").foregroundStyle(.secondary)
             }
             ForEach(store.book.sales.sorted { $0.date > $1.date }.prefix(5)) { sale in
-              VStack(alignment: .leading, spacing: 4) {
-                HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
-                Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
-                  .font(.subheadline).foregroundStyle(.secondary)
-                Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
-                if sale.items?.contains(where: { $0.stockPending == true }) == true {
-                  Text("Stock needs update").font(.caption).foregroundStyle(.orange)
-                }
-              }
+              NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
             }
           }
         }
@@ -404,17 +418,7 @@ struct BusinessWorkspace: View {
       Section("Sales") {
         if store.book.sales.isEmpty { Text("No sales yet. Record one to see it here.").foregroundStyle(.secondary) }
         ForEach(store.book.sales.sorted { $0.date > $1.date }) { sale in
-          VStack(alignment: .leading, spacing: 5) {
-            HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
-            Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
-              .font(.subheadline).foregroundStyle(.secondary)
-            Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
-            if sale.items?.contains(where: { $0.stockPending == true }) == true {
-              Text("Stock needs update").font(.caption).foregroundStyle(.orange)
-            }
-            Text(sale.date.formatted(date: .abbreviated, time: .shortened))
-              .font(.caption).foregroundStyle(.secondary)
-          }
+          NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
         }
       }
     }
@@ -428,49 +432,72 @@ struct BusinessWorkspace: View {
       + (confirmed ? " · MTN SMS matched" : "")
   }
 
+  private func saleRow(_ sale: ShopSale) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
+      Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
+        .font(.subheadline).foregroundStyle(.secondary)
+      Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
+      if sale.items?.contains(where: { $0.stockPending == true }) == true {
+        Text("Stock needs update").font(.caption).foregroundStyle(.orange)
+      }
+      Text(sale.date.formatted(date: .abbreviated, time: .shortened))
+        .font(.caption).foregroundStyle(.secondary)
+    }.padding(.vertical, 3)
+  }
+
+  private var stockMatches: [ShopProduct] {
+    store.book.products.filter {
+      stockQuery.clean.isEmpty || $0.name.localizedCaseInsensitiveContains(stockQuery.clean)
+    }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+
   private var stockList: some View {
     List {
       Section {
-        if !store.book.products.isEmpty {
-          Button { showingStock = true } label: {
-            Label("Receive stock", systemImage: "shippingbox.and.arrow.down.fill").font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+          HStack {
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Inventory").font(.headline).foregroundStyle(.white)
+              Text("\(store.book.products.count) products").font(.title2.bold()).foregroundStyle(.white)
+            }
+            Spacer()
+            Image(systemName: "shippingbox.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.8))
           }
-        }
-        Button { showingProduct = true } label: {
-          Label("New product", systemImage: "plus.circle.fill")
-            .font(store.book.products.isEmpty ? .headline : .body)
-        }
+          HStack(spacing: 10) {
+            Label("\(store.book.lowStock.count) low", systemImage: "exclamationmark.circle")
+            if !store.book.stockToCount.isEmpty {
+              Label("\(store.book.stockToCount.count) to count", systemImage: "arrow.triangle.2.circlepath")
+            }
+          }.font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.92))
+        }.padding(.vertical, 8)
+      }.listRowBackground(pine)
+      Section {
+        Button { modal = .bulk } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "square.stack.3d.up.fill").font(.title3)
+              .foregroundStyle(pine).frame(width: 42, height: 42)
+              .background(pine.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Bulk stock update").font(.headline).foregroundStyle(.primary)
+              Text("Receive or count multiple products").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+          }.contentShape(Rectangle()).padding(.vertical, 3)
+        }.buttonStyle(.plain).accessibilityIdentifier("business.stock.bulk")
       }
       Section("Products") {
-        if store.book.products.isEmpty {
-          Text("Create a product first. Then you can receive its stock and record sales.")
-            .foregroundStyle(.secondary)
+        BusinessProductSearch(query: $stockQuery, canAdd: !stockQuery.clean.isEmpty && stockMatches.isEmpty) {
+          modal = .newProduct(stockQuery.clean)
         }
-        ForEach(store.book.products) { product in
-          VStack(alignment: .leading, spacing: 4) {
-            HStack { Text(product.name).font(.headline); Spacer();
-              Text(product.stockNeedsCount == true ? "Needs count" :
-                product.quantity.formatted() + " " + product.unit).bold() }
-            Text("Cost " + money(product.cost) + " · Sell " + money(product.price)).font(.subheadline).foregroundStyle(.secondary)
-            if product.stockNeedsCount == true {
-              Button("Update stock now") { countProduct = product }
-            } else if product.quantity <= product.lowStock {
-              Label("Low stock", systemImage: "exclamationmark.circle.fill")
-                .font(.caption).foregroundStyle(.orange)
-            }
-          }
-        }.onDelete { offsets in
-          var next = store.book
-          let sorted = next.products
-          let ids = offsets.map { sorted[$0].id }
-          guard !ids.contains(where: { id in
-            next.sales.contains { sale in sale.items?.contains(where: { $0.productID == id }) == true }
-          }) else {
-            store.error = "A product used in a sale cannot be deleted. Its sale and stock history must stay linked."
-            return
-          }
-          next.products.removeAll { ids.contains($0.id) }
-          store.save(next)
+        if stockMatches.isEmpty {
+          Text(stockQuery.clean.isEmpty ? "Search for a product name to create your first product." :
+            "No matching product. Tap + to add it.").font(.subheadline).foregroundStyle(.secondary)
+        }
+        ForEach(stockMatches) { product in
+          NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
+            .accessibilityIdentifier("business.stock.product.\(product.name)")
         }
       }
     }
@@ -745,7 +772,7 @@ struct BusinessMenu: View {
   @Binding var tab: Int
   @Environment(\.colorScheme) private var scheme
   private let items = [("Overview", "chart.pie.fill"), ("Sales", "list.bullet"),
-                       ("New sale", "plus"), ("Products", "shippingbox.fill"), ("Settings", "gearshape.fill")]
+                       ("New sale", "plus"), ("Stock", "shippingbox.fill"), ("Settings", "gearshape.fill")]
   var body: some View {
     let accent = scheme == .dark ? Color.mint : pine
     HStack(alignment: .bottom, spacing: 0) {
@@ -781,255 +808,6 @@ struct BusinessMenu: View {
   }
 }
 
-private struct ProductForm: View {
-  @ObservedObject var store: BusinessStore
-  @Environment(\.dismiss) private var dismiss
-  @State private var product = ShopProduct()
-  @State private var priceText = ""
-  @State private var costText = ""
-  @State private var lowStockText = ""
-  @State private var detent: PresentationDetent = .medium
-
-  private var valid: Bool {
-    guard !product.name.clean.isEmpty, !product.unit.clean.isEmpty,
-      let price = BusinessSaleMath.parseRWF(priceText), price > 0,
-      BusinessSaleMath.parseRWF(costText) != nil,
-      lowStockText.isEmpty || (Double(lowStockText.replacingOccurrences(of: ",", with: "."))
-        .map { $0.isFinite && $0 >= 0 } ?? false)
-    else { return false }
-    return !store.book.products.contains {
-      $0.name.localizedCaseInsensitiveCompare(product.name.clean) == .orderedSame
-    }
-  }
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section("Product") {
-          TextField("Product name, e.g. Cement", text: $product.name)
-            .textInputAutocapitalization(.words)
-          LabeledContent("Unit") {
-            TextField("piece, bag or kg", text: $product.unit).multilineTextAlignment(.trailing)
-          }
-        }
-        Section("Prices in RWF") {
-          LabeledContent("Selling price · RWF") {
-            TextField("Amount", text: $priceText)
-              .keyboardType(.numberPad).multilineTextAlignment(.trailing)
-              .font(.title3.weight(.semibold)).monospacedDigit()
-          }
-          LabeledContent("Purchase cost · RWF") {
-            TextField("Amount", text: $costText)
-              .keyboardType(.numberPad).multilineTextAlignment(.trailing)
-              .font(.title3.weight(.semibold)).monospacedDigit()
-          }
-        }
-        Section {
-          LabeledContent("Low stock alert") {
-            TextField("0", text: $lowStockText)
-              .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-          }
-        } footer: {
-          Text("New products start with zero on hand. Use Receive stock to add quantities.")
-        }
-      }
-      .navigationTitle("New product").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItemGroup(placement: .keyboard) {
-          Spacer()
-          Button("Done") {
-            UIApplication.shared.sendAction(
-              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-          }
-        }
-      }
-      .safeAreaInset(edge: .bottom) {
-        BusinessFormButton("Create product", enabled: valid, action: save)
-      }
-    }.presentationDetents([.medium, .large], selection: $detent)
-  }
-
-  private func save() {
-    guard valid, let price = BusinessSaleMath.parseRWF(priceText) else { return }
-    var next = store.book
-    var created = product
-    created.name = product.name.clean
-    created.unit = product.unit.clean
-    created.quantity = 0
-    created.price = price
-    created.cost = BusinessSaleMath.parseRWF(costText) ?? 0
-    created.lowStock = Double(lowStockText.replacingOccurrences(of: ",", with: ".")) ?? 0
-    next.products.append(created)
-    if store.save(next) { dismiss() }
-  }
-}
-
-private struct StockForm: View {
-  @ObservedObject var store: BusinessStore
-  @Environment(\.dismiss) private var dismiss
-  @State private var productID: UUID?
-  @State private var quantity = ""
-  @State private var query = ""
-
-  private var product: ShopProduct? {
-    store.book.products.first { $0.id == productID }
-  }
-  private var suggestions: [ShopProduct] {
-    let term = query.clean
-    let matches = store.book.products.filter {
-      term.isEmpty || $0.name.localizedCaseInsensitiveContains(term)
-    }
-    let recent = store.book.sales.sorted { $0.date > $1.date }
-      .flatMap { $0.items ?? [] }.compactMap(\.productID)
-    return Array(matches.sorted { left, right in
-      let leftRank = recent.firstIndex(of: left.id) ?? Int.max
-      let rightRank = recent.firstIndex(of: right.id) ?? Int.max
-      return leftRank == rightRank ? left.name < right.name : leftRank < rightRank
-    }.prefix(6))
-  }
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section("Product") {
-          if let product {
-            HStack {
-              Text(product.name).font(.headline)
-              Spacer()
-              Button("Change") { productID = nil }
-            }
-            LabeledContent("Currently on hand", value: "\(product.quantity.formatted()) \(product.unit)")
-            if product.stockNeedsCount == true {
-              Text("Count this product first in Products before receiving more stock.")
-                .font(.footnote).foregroundStyle(.orange)
-            }
-          } else {
-            TextField("Search products", text: $query)
-            ForEach(suggestions) { item in
-              Button {
-                productID = item.id
-                query = ""
-              } label: {
-                HStack { Text(item.name); Spacer(); Text(item.unit).foregroundStyle(.secondary) }
-              }
-            }
-          }
-        }
-        Section("Quantity received") {
-          LabeledContent("Add") {
-            TextField("0", text: $quantity).keyboardType(.decimalPad)
-              .multilineTextAlignment(.trailing)
-              .font(.title3.weight(.semibold)).monospacedDigit()
-          }
-          if let product, let validQuantity {
-            LabeledContent("On hand after", value: "\((product.quantity + validQuantity).formatted()) \(product.unit)")
-              .fontWeight(.semibold)
-          }
-        }
-      }
-      .navigationTitle("Receive stock").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItemGroup(placement: .keyboard) {
-          Spacer()
-          Button("Done") {
-            UIApplication.shared.sendAction(
-              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-          }
-        }
-      }
-      .safeAreaInset(edge: .bottom) {
-        BusinessFormButton("Receive stock", enabled: product.map { item in
-          item.stockNeedsCount != true && (validQuantity.map { (item.quantity + $0).isFinite } ?? false)
-        } ?? false, action: save)
-      }
-    }.presentationDetents([.medium, .large])
-  }
-
-  private var validQuantity: Double? {
-    guard let value = Double(quantity.replacingOccurrences(of: ",", with: ".")),
-      value.isFinite, value > 0 else { return nil }
-    return value
-  }
-
-  private func save() {
-    guard let productID, let amount = validQuantity else { return }
-    var next = store.book
-    guard let index = next.products.firstIndex(where: { $0.id == productID }) else { return }
-    guard next.products[index].stockNeedsCount != true else { return }
-    guard (next.products[index].quantity + amount).isFinite else { return }
-    next.products[index].quantity += amount
-    if store.save(next) { dismiss() }
-  }
-}
-
-private struct StockCountForm: View {
-  @ObservedObject var store: BusinessStore
-  @Environment(\.dismiss) private var dismiss
-  let productID: UUID
-  @State private var count = ""
-
-  private var product: ShopProduct? { store.book.products.first { $0.id == productID } }
-  private var value: Double? {
-    guard let parsed = Double(count.replacingOccurrences(of: ",", with: ".")),
-      parsed.isFinite, parsed >= 0 else { return nil }
-    return parsed
-  }
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          Text(product?.name ?? "Product").font(.headline)
-          Text("Count what is physically on hand now. Earlier sales awaiting a count are already recorded.")
-            .font(.subheadline).foregroundStyle(.secondary)
-        }
-        Section("Current stock") {
-          LabeledContent("On hand now") {
-            TextField("0", text: $count).keyboardType(.decimalPad)
-              .multilineTextAlignment(.trailing)
-              .font(.title3.weight(.semibold)).monospacedDigit()
-          }
-          if let value, let product {
-            LabeledContent("Confirmed after update", value: "\(value.formatted()) \(product.unit)")
-          }
-        }
-      }
-      .navigationTitle("Update stock").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItemGroup(placement: .keyboard) {
-          Spacer()
-          Button("Done") {
-            UIApplication.shared.sendAction(
-              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-          }
-        }
-      }
-      .safeAreaInset(edge: .bottom) {
-        BusinessFormButton("Confirm stock count", enabled: value != nil, action: save)
-      }
-    }.presentationDetents([.medium, .large])
-  }
-
-  private func save() {
-    guard let value else { return }
-    var next = store.book
-    guard let index = next.products.firstIndex(where: { $0.id == productID }) else { return }
-    next.products[index].quantity = value
-    next.products[index].stockNeedsCount = false
-    for saleIndex in next.sales.indices {
-      guard var items = next.sales[saleIndex].items else { continue }
-      for itemIndex in items.indices where items[itemIndex].productID == productID {
-        items[itemIndex].stockPending = false
-      }
-      next.sales[saleIndex].items = items
-    }
-    if store.save(next) { dismiss() }
-  }
-}
-
 struct BusinessFormButton: View {
   let title: String
   let enabled: Bool
@@ -1062,7 +840,7 @@ private struct SaleDraftLine: Identifiable, Equatable {
 
 private struct SaleForm: View {
   @ObservedObject var store: BusinessStore
-  @Environment(\.dismiss) private var dismiss
+  let close: () -> Void
   @State private var lines = [SaleDraftLine]()
   @State private var stagedProducts = [ShopProduct]()
   @State private var query = ""
@@ -1078,7 +856,6 @@ private struct SaleForm: View {
   @State private var sellerID: UUID?
   @State private var payment = "Cash"
   @State private var paidNow = ""
-  @State private var detent: PresentationDetent = .medium
 
   private var products: [ShopProduct] { store.book.products + stagedProducts }
 
@@ -1135,7 +912,7 @@ private struct SaleForm: View {
   }
 
   private var canSave: Bool {
-    guard let total, store.book.teamMembers.contains(where: { $0.id == sellerID }) else { return false }
+    guard !addingProduct, let total, store.book.teamMembers.contains(where: { $0.id == sellerID }) else { return false }
     if payment == "Credit" && (customer.clean.isEmpty ||
       customer.clean.localizedCaseInsensitiveCompare("Walk-in") == .orderedSame) { return false }
     if payment == "Credit" && !paidNow.isEmpty {
@@ -1252,8 +1029,10 @@ private struct SaleForm: View {
         }
 
         Section("Products") {
-          TextField("Search products", text: $query)
-            .textInputAutocapitalization(.words)
+          BusinessProductSearch(query: $query, canAdd: !query.clean.isEmpty && suggestions.isEmpty && !addingProduct) {
+            newName = query.clean
+            addingProduct = true
+          }
           ForEach(suggestions) { item in
             Button { addLine(item) } label: {
               HStack {
@@ -1264,12 +1043,9 @@ private struct SaleForm: View {
               }
             }.buttonStyle(.plain)
           }
-          Button {
-            newName = query.clean
-            addingProduct = true
-            detent = .large
-          } label: {
-            Label("Add new product", systemImage: "plus.circle")
+          if !query.clean.isEmpty && suggestions.isEmpty && !addingProduct {
+            Text("No matching product. Tap + to add it.")
+              .font(.caption).foregroundStyle(.secondary)
           }
         }
 
@@ -1290,8 +1066,12 @@ private struct SaleForm: View {
               TextField("0", text: $newLowStock).keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
             }
-            Button("Add to sale") { addStagedProduct() }
-              .fontWeight(.semibold).disabled(!canAddProduct)
+            HStack {
+              Button("Cancel") { addingProduct = false }.buttonStyle(.borderless)
+              Spacer()
+              Button("Add to sale") { addStagedProduct() }.buttonStyle(.borderless)
+                .fontWeight(.semibold).disabled(!canAddProduct)
+            }
           } header: {
             Text("New product")
           } footer: {
@@ -1356,7 +1136,7 @@ private struct SaleForm: View {
       }
       .navigationTitle("New sale").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: close) }
         ToolbarItemGroup(placement: .keyboard) {
           Spacer()
           Button("Done") {
@@ -1369,10 +1149,9 @@ private struct SaleForm: View {
         BusinessFormButton("Save sale", enabled: canSave, action: save)
       }
       .onAppear {
-        sellerID = store.book.defaultTeamMemberID
-        addingProduct = products.isEmpty
+        if sellerID == nil { sellerID = store.book.defaultTeamMemberID }
       }
-    }.presentationDetents([.medium, .large], selection: $detent)
+    }
   }
 
   private func addLine(_ item: ShopProduct) {
@@ -1383,7 +1162,6 @@ private struct SaleForm: View {
       lines.append(SaleDraftLine(productID: item.id, price: String(item.price)))
     }
     query = ""
-    detent = .large
   }
 
   private func changeQuantity(_ id: UUID, by change: Double) {
@@ -1412,7 +1190,7 @@ private struct SaleForm: View {
     guard canSave, let total,
       let seller = store.book.teamMembers.first(where: { $0.id == sellerID }) else { return }
     var next = store.book
-    next.products.append(contentsOf: stagedProducts)
+    let saleID = UUID()
     var saleItems = [ShopSaleItem]()
     var corrections = [UUID: Double]()
     for line in lines {
@@ -1426,9 +1204,8 @@ private struct SaleForm: View {
       }
     }
     guard BusinessSaleMath.total(saleItems) == total,
-      BusinessSaleMath.applyStock(&saleItems, to: &next.products,
-                                  correctedBeforeSale: corrections) else { return }
-    next.resolveStockFlags(for: Set(corrections.keys))
+      next.recordSaleStock(&saleItems, stagedProducts: stagedProducts,
+        corrections: corrections, actor: seller, saleID: saleID) else { return }
 
     var linkedCustomerID: UUID?
     let name = customer.clean
@@ -1452,10 +1229,10 @@ private struct SaleForm: View {
     let initialReceipts: [SalePaymentReceipt]? =
       payment == "Credit" && paid > 0
       ? [SalePaymentReceipt(amount: paid, method: "Cash")] : nil
-    next.sales.append(ShopSale(customer: name.isEmpty ? "Walk-in" : name,
+    next.sales.append(ShopSale(id: saleID, customer: name.isEmpty ? "Walk-in" : name,
       seller: seller.name, payment: payment, total: total, paid: paid,
       items: saleItems, paymentReceipts: initialReceipts,
       customerID: linkedCustomerID, customerPhone: phone.isEmpty ? nil : phone))
-    if store.save(next) { dismiss() }
+    if store.save(next) { close() }
   }
 }
