@@ -228,6 +228,8 @@ struct BusinessWorkspace: View {
   @State private var modal: BusinessModal?
   @State private var path = [BusinessRoute]()
   @State private var lastTab = 0
+  @State private var pendingNavigation: Int?
+  @State private var confirmNavigation = false
   @State private var stockQuery = ""
   @State private var selectedPayment: Entry?
   @ObservedObject private var capture = BusinessCaptureInbox.shared
@@ -278,10 +280,16 @@ struct BusinessWorkspace: View {
           SalePaymentReview(store: store, receipt: receipt)
         }
         .onChange(of: tab) { _, selected in
-          if selected == 2 {
-            if modal == nil { modal = .sale }
+          if selected == lastTab { return }
+          if modal != nil {
+            if selected == 2 && modal == .sale { tab = lastTab; return }
+            pendingNavigation = selected
             tab = lastTab
-          } else if selected != lastTab {
+            confirmNavigation = true
+          } else if selected == 2 {
+            modal = .sale
+            tab = lastTab
+          } else {
             lastTab = selected
             path.removeAll()
           }
@@ -300,7 +308,10 @@ struct BusinessWorkspace: View {
           switch modal {
           case .sale: SaleForm(store: store, close: closeModal)
           case .newProduct(let name):
-            ProductForm(store: store, name: name, close: closeModal)
+            ProductForm(store: store, name: name, close: closeModal) { id in
+              stockQuery = ""
+              path.append(.product(id))
+            }
           case .editProduct(let id):
             ProductForm(store: store, productID: id, close: closeModal)
           case .stock(let id, let mode):
@@ -312,6 +323,20 @@ struct BusinessWorkspace: View {
       }
       }
       .animation(.easeInOut(duration: 0.18), value: modal)
+      .confirmationDialog("Leave this form?", isPresented: $confirmNavigation, titleVisibility: .visible) {
+        Button("Discard and continue", role: .destructive) {
+          let destination = pendingNavigation
+          pendingNavigation = nil
+          closeModal()
+          if let destination {
+            if destination == 2 { modal = .sale }
+            else { tab = destination }
+          }
+        }
+        Button("Keep editing", role: .cancel) { pendingNavigation = nil }
+      } message: {
+        Text("Unsaved changes will be discarded.")
+      }
       .onAppear { if tab != 2 { lastTab = tab } }
     }
   }

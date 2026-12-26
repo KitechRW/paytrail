@@ -195,8 +195,8 @@ struct BusinessModalCard<Content: View>: View {
       ZStack {
         Rectangle().fill(.black.opacity(0.20)).accessibilityHidden(true)
         content
-          .frame(width: max(1, min(geometry.size.width - 20, 520)),
-            height: max(1, geometry.size.height - 20))
+          .frame(width: max(1, min(geometry.size.width - 28, 520)),
+            height: max(1, min(geometry.size.height - (geometry.size.height < 390 ? 12 : 36), 680)))
           .background(Color(uiColor: .systemGroupedBackground))
           .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
           .overlay {
@@ -485,11 +485,12 @@ struct ProductForm: View {
   @ObservedObject var store: BusinessStore
   let close: () -> Void
   let editing: Bool
+  let onSaved: ((UUID) -> Void)?
   @State private var draft: BusinessProductDraft
   @State private var actorID: UUID
   init(store: BusinessStore, name: String = "", productID: UUID? = nil,
-       close: @escaping () -> Void) {
-    self.store = store; self.close = close
+       close: @escaping () -> Void, onSaved: ((UUID) -> Void)? = nil) {
+    self.store = store; self.close = close; self.onSaved = onSaved
     let isEditing = productID != nil
     editing = isEditing
     let product = store.book.products.first(where: { $0.id == productID }) ?? ShopProduct(name: name)
@@ -528,7 +529,10 @@ struct ProductForm: View {
       let actor = store.book.teamMembers.first(where: { $0.id == actorID }) else { return }
     var next = store.book
     guard next.saveProduct(value, actor: actor, editing: editing) else { return }
-    if store.save(next) { close() }
+    if store.save(next) {
+      close()
+      onSaved?(value.id)
+    }
   }
 }
 
