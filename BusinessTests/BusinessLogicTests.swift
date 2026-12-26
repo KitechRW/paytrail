@@ -50,6 +50,7 @@ final class BusinessLogicTests: XCTestCase {
     object.removeValue(forKey: "unassignedPayments")
     var product = try XCTUnwrap((object["products"] as? [[String: Any]])?.first)
     product.removeValue(forKey: "stockNeedsCount")
+    product.removeValue(forKey: "isService")
     object["products"] = [product]
     var sale = try XCTUnwrap((object["sales"] as? [[String: Any]])?.first)
     sale.removeValue(forKey: "customerID")
@@ -60,6 +61,7 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(decoded.shopName, "Shop")
     XCTAssertEqual(decoded.sales[0].balanceDue, 100)
     XCTAssertEqual(decoded.products[0].stockNeedsCount, nil)
+    XCTAssertTrue(decoded.products[0].tracksStock)
   }
 
   func testSplitCreditRepaymentIsRecognizedAsOneSMS() {
@@ -164,4 +166,82 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(book.products[0].activity?.last?.kind, .pending)
     XCTAssertEqual(shortage[0].stockPending, true)
   }
+  func testMixedProductAndServiceSaleKeepsServiceOutOfInventory() throws {
+    let shampoo = ShopProduct(name: "Shampoo", quantity: 8, cost: 500, price: 1_000)
+    let haircut = ShopProduct(name: "Haircut", unit: "service", price: 2_000, isService: true)
+    let actor = ShopTeamMember(name: "Barber")
+    var book = BusinessBook(products: [shampoo])
+    let saleID = UUID()
+    var items = [
+      ShopSaleItem(productID: shampoo.id, productName: shampoo.name, quantity: 2, unitPrice: shampoo.price),
+      ShopSaleItem(productID: haircut.id, productName: haircut.name, quantity: 3, unitPrice: haircut.price)
+    ]
+    XCTAssertEqual(BusinessSaleMath.total(items), 8_000)
+    XCTAssertTrue(book.recordSaleStock(&items, stagedProducts: [haircut], corrections: [:],
+      actor: actor, saleID: saleID))
+    XCTAssertEqual(book.products.map(\.quantity), [6, 0])
+    XCTAssertEqual(book.inventoryProducts.map(\.id), [shampoo.id])
+    XCTAssertEqual(book.services.map(\.id), [haircut.id])
+    XCTAssertTrue(book.lowStock.isEmpty)
+    XCTAssertTrue(book.stockToCount.isEmpty)
+    XCTAssertEqual(items[0].stockPending, false)
+    XCTAssertEqual(items[1].stockPending, false)
+    XCTAssertEqual(items[1].isService, true)
+    let service = try XCTUnwrap(book.services.first)
+    XCTAssertEqual(service.activity?.map(\.kind), [.created, .serviceSold])
+    XCTAssertEqual(service.activity?.last?.saleID, saleID)
+    XCTAssertNil(service.latestStockActivity)
+    let sale = ShopSale(id: saleID, total: 8_000, paid: 8_000, items: items)
+    book.sales.append(sale)
+    let restored = try JSONDecoder().decode(BusinessBook.self, from: JSONEncoder().encode(book))
+    XCTAssertEqual(restored.products, book.products)
+    XCTAssertEqual(restored.sales, book.sales)
+  }
+
+  func testInventoryRejectsServicesAndPreservesExistingData() {
+    let product = ShopProduct(name: "Shampoo", quantity: 5, price: 1000)
+    let service = ShopProduct(name: "Haircut", unit: "service", price: 2000, isService: true)
+    let actor = ShopTeamMember(name: "Owner")
+    var book = BusinessBook(products: [product, service])
+    let inputs = [BusinessStockInput(productID: product.id, quantity: 2),
+                  BusinessStockInput(productID: service.id, quantity: 3)]
+    XCTAssertFalse(book.applyStockBatch(inputs, mode: .receive, actor: actor))
+    XCTAssertFalse(book.applyStockBatch([inputs[1]], mode: .count, actor: actor, reason: .physicalCount))
+    XCTAssertEqual(book.products, [product, service])
+    var items = [ShopSaleItem(productID: service.id, productName: service.name, quantity: 1, unitPrice: service.price)]
+    XCTAssertFalse(book.recordSaleStock(&items, stagedProducts: [], corrections: [service.id: 5],
+      actor: actor, saleID: UUID()))
+    XCTAssertEqual(book.products, [product, service])
+    var changed = product
+    changed.isService = true
+    XCTAssertFalse(book.saveProduct(changed, actor: actor, editing: true))
+    var updated = service
+    updated.price = 2500
+    XCTAssertTrue(book.saveProduct(updated, actor: actor, editing: true))
+    XCTAssertEqual(book.services.first?.price, 2500)
+    XCTAssertEqual(book.products[0], product)
+  }
+
+  func testImportedServiceReportRecordsSaleWithoutStock() throws {
+    let message = """
+    SALE REPORT
+    Seller: Jean
+    Items: Haircut x 2 @ 2000
+    Total: RWF 4000
+    Payment: Cash
+    """
+    let report = try XCTUnwrap(StaffSaleReport.parse(message))
+    let service = ShopProduct(name: "Haircut", unit: "service", price: 2000, isService: true)
+    var items = report.items
+    items[0].productID = service.id
+    var book = BusinessBook(products: [service])
+    XCTAssertEqual(BusinessSaleMath.total(items), report.total)
+    XCTAssertTrue(book.recordSaleStock(&items, stagedProducts: [], corrections: [:],
+      actor: ShopTeamMember(name: "Jean"), saleID: UUID()))
+    XCTAssertEqual(items[0].isService, true)
+    XCTAssertEqual(items[0].stockPending, false)
+    XCTAssertEqual(book.products[0].quantity, 0)
+    XCTAssertTrue(book.stockToCount.isEmpty)
+  }
+
 }

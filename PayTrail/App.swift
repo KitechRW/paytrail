@@ -71,6 +71,9 @@ func money(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "
 struct Root: View {
   let canImportSMS: Bool
   @Environment(\.modelContext) private var context
+  @Environment(\.scenePhase) private var phase
+  @AppStorage("hideBalances") private var defaultHideBalances = false
+  @State private var temporaryHideBalances: Bool? = nil
   @StateObject private var store = Store()
   @ObservedObject private var inbox = MoneyInbox.shared
   @State private var tab = 0
@@ -81,6 +84,10 @@ struct Root: View {
   @ObservedObject private var businessCapture = BusinessCaptureInbox.shared
   @AppStorage("paytrailWorkspace") private var workspace = "Personal"
   @StateObject private var businessStore = BusinessStore()
+  private var financialVisibility: Binding<Bool> {
+    Binding(get: { temporaryHideBalances ?? defaultHideBalances },
+      set: { temporaryHideBalances = $0 })
+  }
   var body: some View {
     Group {
       if store.ready {
@@ -89,12 +96,12 @@ struct Root: View {
           VStack(spacing: 0) {
             PayTrailHeader()
             if workspace == "Business" {
-              BusinessWorkspace(store: businessStore, tab: $tab)
+              BusinessWorkspace(store: businessStore, tab: $tab, hideBalances: financialVisibility)
                 .frame(maxHeight: .infinity)
             } else {
             TabView(selection: $tab) {
               NavigationStack {
-                Dashboard(filters: $filters, tab: $tab, draft: $overviewEntry)
+                Dashboard(hidden: financialVisibility, filters: $filters, tab: $tab, draft: $overviewEntry)
                   .editorDestination($overviewEntry) { entry in
                     Editor(initial: entry) { _ in overviewEntry = nil }.id(entry.id)
                   }
@@ -178,7 +185,12 @@ struct Root: View {
       store.load(context)
       businessStore.load(context)
     }
+    .onChange(of: phase) { _, next in
+      if next == .background { temporaryHideBalances = nil }
+    }
+    .onChange(of: defaultHideBalances) { temporaryHideBalances = nil }
     .onChange(of: workspace) {
+      temporaryHideBalances = nil
       if workspace == "Personal" { store.load(context) }
       else { businessStore.load(context) }
       tab = businessCapture.pendingReport != nil || businessCapture.pendingPayment != nil ? 1 : 0
@@ -383,7 +395,7 @@ struct Dashboard: View {
   @State private var allRecent = false
   @State private var allCategories = false
   @ObservedObject private var smsInbox = MoneyInbox.shared
-  @AppStorage("hideBalances") private var hidden = false
+  @Binding var hidden: Bool
   @EnvironmentObject var store: Store
   @Binding var filters: Filters
   @Binding var tab: Int
@@ -413,7 +425,7 @@ struct Dashboard: View {
         if !smsInbox.waiting.isEmpty {
           NavigationLink("Review SMS receipts (\(smsInbox.waiting.count))") { SMSImports() }
         }
-        AccountBalances(book: store.book)
+        AccountBalances(book: store.book, hidden: hidden)
         PaymentActions { showingPayment = true }
           .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
           .listRowBackground(Color.clear)
@@ -422,9 +434,7 @@ struct Dashboard: View {
         HStack {
           Text("Last reported balances")
           Spacer()
-          Button { hidden.toggle() } label: {
-            Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 44, height: 44)
-          }.accessibilityLabel(hidden ? "Show balances" : "Hide balances")
+          FinancialVisibilityButton(hidden: $hidden, subject: "balances")
         }
       } footer: {
         Text(
@@ -474,7 +484,7 @@ struct Dashboard: View {
         ToolbarItem(placement: .topBarTrailing) { ReportButton(filters: filters) }
       }
       .navigationDestination(isPresented: $showingPayment) {
-        QuickPayment()
+        QuickPayment(hideBalances: $hidden)
       }
   }
 }
@@ -525,8 +535,8 @@ struct Breakdown: View {
 }
 
 struct AccountBalances: View {
-  @AppStorage("hideBalances") private var hidden = false
   let book: Ledger
+  let hidden: Bool
   var body: some View {
     let labels = book.balanceLabels
     if let total = book.reportedTotal {

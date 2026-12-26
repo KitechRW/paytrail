@@ -5,7 +5,7 @@ struct QuickPayment: View {
   @EnvironmentObject private var store: Store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
-  @AppStorage("hideBalances") private var hideBalances = false
+  @Binding var hideBalances: Bool
   @AppStorage("motoMethod") private var preferred = ""
   @State private var purpose = ""
   @State private var category: UUID?
