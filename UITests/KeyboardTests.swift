@@ -73,6 +73,14 @@ final class KeyboardTests: XCTestCase {
     XCTAssertTrue(template.waitForExistence(timeout: 8))
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
     new.tap()
-    XCTAssertEqual(app.textFields["amount"].value as? String, "1000")
+    // The retained editor can reopen at the lower scroll position. SwiftUI
+    // lazily creates Form rows, so reveal Amount before asserting its value.
+    let amount = app.textFields["amount"]
+    for _ in 0..<6 {
+      if amount.exists && amount.isHittable { break }
+      app.swipeDown()
+    }
+    XCTAssertTrue(amount.waitForExistence(timeout: 10), "Amount should remain available after returning to New")
+    XCTAssertEqual(amount.value as? String, "1000", "The draft amount must survive tab navigation")
   }
 }
