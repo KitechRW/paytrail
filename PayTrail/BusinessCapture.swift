@@ -370,7 +370,7 @@ struct SaleReportReview: View {
   private func save() {
     guard canSave, let seller = selectedSeller, let total = calculatedTotal else { return }
     var next = store.book
-    next.products.append(contentsOf: stagedProducts)
+    let saleID = UUID()
     var items = report.items
     for index in items.indices {
       guard let price = BusinessSaleMath.parseRWF(prices[items[index].id] ?? "") else { return }
@@ -382,9 +382,8 @@ struct SaleReportReview: View {
       corrections[id] = count
     }
     guard BusinessSaleMath.total(items) == total,
-      BusinessSaleMath.applyStock(&items, to: &next.products,
-                                  correctedBeforeSale: corrections) else { return }
-    next.resolveStockFlags(for: Set(corrections.keys))
+      next.recordSaleStock(&items, stagedProducts: stagedProducts,
+        corrections: corrections, actor: seller, saleID: saleID) else { return }
     let name = report.customer.clean
     let phone = customerPhone.clean
     var linkedCustomerID: UUID?
@@ -399,7 +398,7 @@ struct SaleReportReview: View {
         linkedCustomerID = created.id
       }
     }
-    next.sales.append(ShopSale(date: report.date,
+    next.sales.append(ShopSale(id: saleID, date: report.date,
       customer: name.isEmpty ? "Walk-in" : name, seller: seller.name,
       payment: report.payment, total: total,
       paid: report.payment == "Cash" ? total : 0,

@@ -1,0 +1,734 @@
+import SwiftUI
+import UIKit
+
+// Optional on ShopProduct, so pre-history books decode without migration.
+struct ShopProductActivity: Codable, Identifiable, Equatable {
+  enum Kind: String, Codable {
+    case created, edited, received, counted, sold, pending
+    var label: String {
+      switch self {
+      case .created: return "Product created"
+      case .edited: return "Product edited"
+      case .received: return "Stock received"
+      case .counted: return "Stock counted"
+      case .sold: return "Sale recorded"
+      case .pending: return "Stock needs count"
+      }
+    }
+    var affectsStock: Bool { self != .created && self != .edited }
+    var icon: String {
+      switch self {
+      case .created: return "plus.circle.fill"
+      case .edited: return "pencil.circle.fill"
+      case .received: return "arrow.down.circle.fill"
+      case .counted: return "checkmark.circle.fill"
+      case .sold: return "cart.fill"
+      case .pending: return "exclamationmark.circle.fill"
+      }
+    }
+  }
+  var id = UUID()
+  let kind: Kind
+  let date: Date
+  let actorID: UUID
+  let actorName: String
+  let before: Double
+  let after: Double
+  let needsCount: Bool
+  let detail: String
+  var saleID: UUID? = nil
+}
+
+enum BusinessStockMode: String, CaseIterable, Hashable {
+  case receive = "Receive"
+  case count = "Count / update"
+  var title: String { self == .receive ? "Receive stock" : "Update stock" }
+}
+
+struct BusinessStockInput {
+  let productID: UUID
+  let quantity: Double
+}
+
+extension ShopProduct {
+  var latestStockActivity: ShopProductActivity? {
+    activity?.last(where: { $0.kind.affectsStock })
+  }
+  mutating func log(_ kind: ShopProductActivity.Kind, before: Double,
+                    actor: ShopTeamMember, detail: String = "", saleID: UUID? = nil,
+                    date: Date = Date()) {
+    var history = activity ?? []
+    history.append(ShopProductActivity(kind: kind, date: date, actorID: actor.id,
+      actorName: actor.name, before: before, after: quantity,
+      needsCount: stockNeedsCount == true, detail: detail, saleID: saleID))
+    activity = history
+  }
+}
+
+extension BusinessBook {
+  var defaultTeamMember: ShopTeamMember {
+    teamMembers.first(where: { $0.id == defaultTeamMemberID }) ?? teamMembers[0]
+  }
+
+  // Preserve stock and the full history when editing metadata.
+  @discardableResult mutating func saveProduct(_ value: ShopProduct, actor: ShopTeamMember,
+                                               editing: Bool) -> Bool {
+    guard !value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !value.unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          value.cost >= 0, value.price > 0, value.lowStock.isFinite, value.lowStock >= 0,
+          !products.contains(where: { $0.id != value.id &&
+            $0.name.localizedCaseInsensitiveCompare(value.name) == .orderedSame })
+    else { return false }
+    if editing {
+      guard let index = products.firstIndex(where: { $0.id == value.id }) else { return false }
+      let old = products[index]
+      var updated = old
+      updated.name = value.name; updated.unit = value.unit; updated.cost = value.cost
+      updated.price = value.price; updated.lowStock = value.lowStock
+      var changes = [String]()
+      if old.name != updated.name { changes.append("Name: \(old.name) → \(updated.name)") }
+      if old.unit != updated.unit { changes.append("Unit: \(old.unit) → \(updated.unit)") }
+      if old.cost != updated.cost { changes.append("Cost: \(old.cost) → \(updated.cost) RWF") }
+      if old.price != updated.price { changes.append("Price: \(old.price) → \(updated.price) RWF") }
+      if old.lowStock != updated.lowStock { changes.append("Low stock: \(old.lowStock.formatted()) → \(updated.lowStock.formatted())") }
+      if !changes.isEmpty { updated.log(.edited, before: old.quantity, actor: actor, detail: changes.joined(separator: " · ")) }
+      products[index] = updated
+    } else {
+      guard !products.contains(where: { $0.id == value.id }) else { return false }
+      var created = value
+      created.quantity = 0; created.stockNeedsCount = nil; created.activity = nil
+      created.log(.created, before: 0, actor: actor)
+      products.append(created)
+    }
+    return true
+  }
+
+  // Validate the whole batch before replacing the current book. Counts clear
+  // prior pending flags; receipts never guess an unverified physical quantity.
+  @discardableResult mutating func applyStockBatch(_ inputs: [BusinessStockInput],
+    mode: BusinessStockMode, stagedProducts: [ShopProduct] = [],
+    actor: ShopTeamMember) -> Bool {
+    let stagedIDs = Set(stagedProducts.map(\.id))
+    let ids = Set(inputs.map(\.productID))
+    guard !inputs.isEmpty, ids.count == inputs.count, stagedIDs.isSubset(of: ids) else { return false }
+    var next = self
+    for product in stagedProducts {
+      guard next.saveProduct(product, actor: actor, editing: false) else { return false }
+    }
+    let date = Date()
+    for input in inputs {
+      guard input.quantity.isFinite, input.quantity >= 0,
+        let index = next.products.firstIndex(where: { $0.id == input.productID }) else { return false }
+      let before = next.products[index].quantity
+      if mode == .receive {
+        guard input.quantity > 0, next.products[index].stockNeedsCount != true,
+          (before + input.quantity).isFinite else { return false }
+        next.products[index].quantity += input.quantity
+        next.products[index].log(.received, before: before, actor: actor, date: date)
+      } else {
+        next.products[index].quantity = input.quantity
+        next.products[index].stockNeedsCount = false
+        next.products[index].log(.counted, before: before, actor: actor, date: date)
+      }
+    }
+    if mode == .count { next.resolveStockFlags(for: ids) }
+    self = next
+    return true
+  }
+
+  // Manual and imported sales use the same atomic stock-and-audit operation.
+  @discardableResult mutating func recordSaleStock(_ items: inout [ShopSaleItem],
+    stagedProducts: [ShopProduct], corrections: [UUID: Double],
+    actor: ShopTeamMember, saleID: UUID) -> Bool {
+    var next = self
+    var prepared = items
+    let ids = Set(items.compactMap(\.productID))
+    for product in stagedProducts where ids.contains(product.id) {
+      guard next.saveProduct(product, actor: actor, editing: false) else { return false }
+    }
+    let before = next.products
+    guard BusinessSaleMath.applyStock(&prepared, to: &next.products,
+      correctedBeforeSale: corrections) else { return false }
+    let date = Date()
+    for id in ids {
+      guard let index = next.products.firstIndex(where: { $0.id == id }),
+            let original = before.first(where: { $0.id == id }) else { return false }
+      let pending = prepared.contains { $0.productID == id && $0.stockPending == true }
+      let amount = prepared.filter { $0.productID == id }.reduce(0) { $0 + $1.quantity }
+      if let corrected = corrections[id] {
+        // Record the intermediate physical count using the confirmed value,
+        // not the post-sale quantity.
+        var counted = original
+        counted.quantity = corrected; counted.stockNeedsCount = false
+        counted.log(.counted, before: original.quantity, actor: actor,
+          detail: "Count before sale", saleID: saleID, date: date)
+        next.products[index].activity = counted.activity
+      }
+      next.products[index].log(pending ? .pending : .sold,
+        before: corrections[id] ?? original.quantity, actor: actor,
+        detail: "Sold \(amount.formatted()) \(original.unit)", saleID: saleID, date: date)
+    }
+    next.resolveStockFlags(for: Set(corrections.keys))
+    self = next; items = prepared
+    return true
+  }
+}
+
+enum BusinessRoute: Hashable {
+  case sale(UUID)
+  case product(UUID)
+}
+enum BusinessModal: Hashable {
+  case sale
+  case newProduct(String)
+  case editProduct(UUID)
+  case stock(UUID, BusinessStockMode)
+  case bulk
+}
+
+// Deliberately lives inside BusinessWorkspace, not over Root's persistent menu.
+struct BusinessModalCard<Content: View>: View {
+  let content: Content
+  init(@ViewBuilder content: () -> Content) { self.content = content() }
+  var body: some View {
+    GeometryReader { geometry in
+      ZStack {
+        Rectangle().fill(.black.opacity(0.20)).accessibilityHidden(true)
+        content
+          .frame(width: max(1, min(geometry.size.width - 28, 520)),
+            height: max(1, min(geometry.size.height - (geometry.size.height < 390 ? 12 : 36), 680)))
+          .background(Color(uiColor: .systemGroupedBackground))
+          .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+          .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+              .strokeBorder(.white.opacity(0.18), lineWidth: 1)
+          }
+          .shadow(color: .black.opacity(0.20), radius: 20, x: 0, y: 8)
+          .accessibilityIdentifier("business.modal")
+      }
+    }
+    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+  }
+}
+
+struct BusinessProductSearch: View {
+  @Binding var query: String
+  let canAdd: Bool
+  let add: () -> Void
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("Search products", text: $query)
+        .textInputAutocapitalization(.words)
+        .accessibilityIdentifier("business.product.search")
+      if canAdd {
+        Button(action: add) {
+          Image(systemName: "plus").font(.body.weight(.bold)).foregroundStyle(.white)
+            .frame(width: 38, height: 38).background(pine, in: RoundedRectangle(cornerRadius: 11))
+        }.buttonStyle(.plain).accessibilityLabel("Add \(query)")
+          .accessibilityIdentifier("business.product.inlineAdd")
+      } else if !query.isEmpty {
+        Button { query = "" } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            .frame(width: 38, height: 38)
+        }.buttonStyle(.plain).accessibilityLabel("Clear search")
+      }
+    }.padding(.horizontal, 10).padding(.vertical, 3)
+      .frame(minHeight: 46)
+      .background(Color(uiColor: .secondarySystemGroupedBackground),
+        in: RoundedRectangle(cornerRadius: 12))
+  }
+}
+
+struct BusinessProductRow: View {
+  let product: ShopProduct
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(product.name).font(.headline)
+        Spacer()
+        Text(product.stockNeedsCount == true ? "Needs count" :
+          "\(product.quantity.formatted()) \(product.unit)")
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(product.stockNeedsCount == true ? Color.orange : Color.primary)
+      }
+      Text("Cost \(money(product.cost)) · Sell \(money(product.price))")
+        .font(.subheadline).foregroundStyle(.secondary)
+      if product.quantity <= product.lowStock && product.stockNeedsCount != true {
+        Label("Low stock", systemImage: "exclamationmark.circle.fill")
+          .font(.caption).foregroundStyle(.orange)
+      }
+      if let latest = product.latestStockActivity {
+        Text("Updated \(latest.date.formatted(date: .abbreviated, time: .shortened)) · \(latest.actorName)")
+          .font(.caption2).foregroundStyle(.secondary)
+      }
+    }.padding(.vertical, 4)
+  }
+}
+
+struct BusinessProductDetail: View {
+  @ObservedObject var store: BusinessStore
+  let productID: UUID
+  let open: (BusinessModal) -> Void
+  var body: some View {
+    if let product = store.book.products.first(where: { $0.id == productID }) {
+      List {
+        Section {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(product.name).font(.headline).foregroundStyle(.white.opacity(0.88))
+            Text(product.stockNeedsCount == true ? "Needs count" :
+              "\(product.quantity.formatted()) \(product.unit)")
+              .font(.largeTitle.bold()).foregroundStyle(.white)
+              .minimumScaleFactor(0.6)
+            if let latest = product.latestStockActivity {
+              Text("Last stock update: \(latest.date.formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption).foregroundStyle(.white.opacity(0.85))
+              Label(latest.actorName, systemImage: "person.crop.circle")
+                .font(.caption.weight(.medium)).foregroundStyle(.white)
+            } else {
+              Text("No recorded stock activity yet.").font(.caption).foregroundStyle(.white.opacity(0.85))
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
+        }.listRowBackground(pine)
+        Section {
+          HStack(spacing: 10) {
+            detailAction("Receive", icon: "arrow.down.to.line", enabled: product.stockNeedsCount != true) {
+              open(.stock(product.id, .receive))
+            }
+            detailAction("Count / update", icon: "checkmark.circle", enabled: true) {
+              open(.stock(product.id, .count))
+            }
+          }
+          if product.stockNeedsCount == true {
+            Text("Count actual stock before receiving more.").font(.caption).foregroundStyle(.orange)
+          }
+        }
+        Section("Product details") {
+          LabeledContent("Unit", value: product.unit)
+          LabeledContent("Purchase cost", value: money(product.cost))
+          LabeledContent("Selling price", value: money(product.price))
+          LabeledContent("Low stock alert", value: product.lowStock.formatted())
+          Button { open(.editProduct(product.id)) } label: {
+            HStack(spacing: 10) {
+              Image(systemName: "pencil").foregroundStyle(pine)
+                .frame(width: 34, height: 34)
+                .background(pine.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+              Text("Edit product").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+              Spacer()
+              Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+        Section("Activity") {
+          if (product.activity ?? []).isEmpty {
+            Text("New product and stock changes will appear here. Earlier changes were not recorded.")
+              .font(.subheadline).foregroundStyle(.secondary)
+          }
+          ForEach((product.activity ?? []).reversed()) { event in
+            HStack(alignment: .top, spacing: 12) {
+              Image(systemName: event.kind.icon).foregroundStyle(event.needsCount ? Color.orange : pine)
+                .frame(width: 30, height: 32)
+                .background(pine.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+              VStack(alignment: .leading, spacing: 4) {
+                Text(event.kind.label).font(.subheadline.weight(.semibold))
+                if event.kind.affectsStock {
+                  Text(event.needsCount ? "Recorded stock remains unverified" :
+                    "\(event.before.formatted()) → \(event.after.formatted())")
+                    .font(.subheadline)
+                }
+                if !event.detail.isEmpty { Text(event.detail).font(.caption).foregroundStyle(.secondary) }
+                Text("\(event.actorName) · \(event.date.formatted(date: .abbreviated, time: .shortened))")
+                  .font(.caption2).foregroundStyle(.secondary)
+              }
+              Spacer(minLength: 0)
+              if let id = event.saleID, store.book.sales.contains(where: { $0.id == id }) {
+                NavigationLink(value: BusinessRoute.sale(id)) {
+                  Image(systemName: "arrow.up.right").font(.caption)
+                }.accessibilityLabel("View sale")
+              }
+            }.padding(.vertical, 4)
+          }
+        }
+      }.navigationTitle("Product").navigationBarTitleDisplayMode(.inline)
+    } else {
+      ContentUnavailableView("Product not found", systemImage: "shippingbox")
+    }
+  }
+
+  private func detailAction(_ text: String, icon: String, enabled: Bool,
+                            action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      VStack(spacing: 6) {
+        Image(systemName: icon).font(.title3.weight(.semibold))
+        Text(text).font(.caption.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
+      }.frame(maxWidth: .infinity, minHeight: 60)
+        .foregroundStyle(enabled ? pine : Color.secondary)
+        .background(pine.opacity(enabled ? 0.12 : 0.04),
+          in: RoundedRectangle(cornerRadius: 14))
+    }.buttonStyle(.plain).disabled(!enabled)
+  }
+}
+
+struct BusinessSaleDetail: View {
+  @ObservedObject var store: BusinessStore
+  let saleID: UUID
+  var body: some View {
+    if let sale = store.book.sales.first(where: { $0.id == saleID }) {
+      List {
+        Section {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(sale.customer).font(.headline).foregroundStyle(.white.opacity(0.9))
+            Text(money(sale.total)).font(.largeTitle.bold()).foregroundStyle(.white)
+            HStack {
+              Text("Paid \(money(sale.paid))")
+              Spacer()
+              Text("Due \(money(sale.balanceDue))").bold()
+            }.font(.subheadline).foregroundStyle(.white)
+          }.padding(.vertical, 8)
+        }.listRowBackground(pine)
+        Section("Sale details") {
+          LabeledContent("Date", value: sale.date.formatted(date: .abbreviated, time: .shortened))
+          LabeledContent("Sold by", value: sale.seller.isEmpty ? "Not recorded" : sale.seller)
+          LabeledContent("Payment", value: sale.payment)
+          if let phone = sale.customerPhone, !phone.isEmpty { LabeledContent("Phone", value: phone) }
+        }
+        Section("Items sold") {
+          if (sale.items ?? []).isEmpty { Text("Item details were not recorded.").foregroundStyle(.secondary) }
+          ForEach(sale.items ?? []) { item in
+            VStack(alignment: .leading, spacing: 4) {
+              HStack {
+                Text(item.productName).font(.headline)
+                Spacer()
+                if let price = item.unitPrice, let amount = BusinessSaleMath.amount(quantity: item.quantity, price: price) {
+                  Text(money(amount)).bold()
+                }
+              }
+              Text("\(item.quantity.formatted()) × \(item.unitPrice.map(money) ?? "Price not recorded")")
+                .font(.caption).foregroundStyle(.secondary)
+              if item.stockPending == true { Text("Stock needs count").font(.caption).foregroundStyle(.orange) }
+            }
+          }
+        }
+        Section("Payment history") {
+          if (sale.paymentReceipts ?? []).isEmpty {
+            Text("No separate payment receipts recorded.").font(.subheadline).foregroundStyle(.secondary)
+          }
+          ForEach(sale.paymentReceipts ?? []) { receipt in
+            VStack(alignment: .leading, spacing: 4) {
+              HStack { Text(receipt.method ?? "Payment"); Spacer(); Text(money(receipt.amount)).bold() }
+              Text(receipt.date.formatted(date: .abbreviated, time: .shortened))
+                .font(.caption).foregroundStyle(.secondary)
+              if let reference = receipt.reference { Text(reference).font(.caption).foregroundStyle(.secondary) }
+              if let transaction = receipt.transactionID { Text(transaction).font(.caption).foregroundStyle(.secondary) }
+            }
+          }
+        }
+      }.navigationTitle("Sale").navigationBarTitleDisplayMode(.inline)
+    } else {
+      ContentUnavailableView("Sale not found", systemImage: "cart")
+    }
+  }
+}
+
+// Shared product field model keeps create and edit validation consistent.
+private struct BusinessProductDraft {
+  var product: ShopProduct
+  var price: String
+  var cost: String
+  var low: String
+  init(product: ShopProduct, new: Bool) {
+    self.product = product
+    price = new ? "" : String(product.price)
+    cost = new ? "" : String(product.cost)
+    low = new ? "0" : String(product.lowStock)
+  }
+  func validated(against products: [ShopProduct]) -> ShopProduct? {
+    var value = product
+    value.name = product.name.clean; value.unit = product.unit.clean
+    guard !value.name.isEmpty, !value.unit.isEmpty, let p = BusinessSaleMath.parseRWF(price), p > 0,
+          let c = BusinessSaleMath.parseRWF(cost),
+          let l = Double(low.replacingOccurrences(of: ",", with: ".")), l.isFinite, l >= 0,
+          !products.contains(where: { $0.id != value.id &&
+            $0.name.localizedCaseInsensitiveCompare(value.name) == .orderedSame })
+    else { return nil }
+    value.price = p; value.cost = c; value.lowStock = l
+    return value
+  }
+}
+
+private struct BusinessProductFields: View {
+  @Binding var draft: BusinessProductDraft
+  var body: some View {
+    TextField("Product name", text: $draft.product.name).textInputAutocapitalization(.words)
+      .accessibilityIdentifier("business.product.name")
+    LabeledContent("Unit") {
+      TextField("piece, bag or kg", text: $draft.product.unit).multilineTextAlignment(.trailing)
+    }
+    LabeledContent("Selling price · RWF") {
+      TextField("Amount", text: $draft.price).keyboardType(.numberPad)
+        .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
+        .accessibilityIdentifier("business.product.price")
+    }
+    LabeledContent("Purchase cost · RWF") {
+      TextField("Amount", text: $draft.cost).keyboardType(.numberPad)
+        .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
+        .accessibilityIdentifier("business.product.cost")
+    }
+    LabeledContent("Low stock alert") {
+      TextField("0", text: $draft.low).keyboardType(.decimalPad)
+        .multilineTextAlignment(.trailing)
+    }
+  }
+}
+
+struct ProductForm: View {
+  @ObservedObject var store: BusinessStore
+  let close: () -> Void
+  let editing: Bool
+  let onSaved: ((UUID) -> Void)?
+  @State private var draft: BusinessProductDraft
+  @State private var actorID: UUID
+  init(store: BusinessStore, name: String = "", productID: UUID? = nil,
+       close: @escaping () -> Void, onSaved: ((UUID) -> Void)? = nil) {
+    self.store = store; self.close = close; self.onSaved = onSaved
+    let isEditing = productID != nil
+    editing = isEditing
+    let product = store.book.products.first(where: { $0.id == productID }) ?? ShopProduct(name: name)
+    _draft = State(initialValue: BusinessProductDraft(product: product, new: !isEditing))
+    _actorID = State(initialValue: store.book.defaultTeamMemberID)
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Product") { BusinessProductFields(draft: $draft) }
+        Section("Activity") { actorPicker }
+        if !editing {
+          Section { Text("New products start with zero on hand. Receive or count stock on the product page.")
+            .font(.caption).foregroundStyle(.secondary) }
+        }
+      }
+      .navigationTitle(editing ? "Edit product" : "New product").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: close) }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer(); Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton(editing ? "Save changes" : "Create product", enabled: draft.validated(against: store.book.products) != nil) { save() }
+      }
+    }
+  }
+  private var actorPicker: some View {
+    Picker("Updated by", selection: $actorID) {
+      ForEach(store.book.teamMembers) { Text($0.name).tag($0.id) }
+    }
+  }
+  private func save() {
+    guard let value = draft.validated(against: store.book.products),
+      let actor = store.book.teamMembers.first(where: { $0.id == actorID }) else { return }
+    var next = store.book
+    guard next.saveProduct(value, actor: actor, editing: editing) else { return }
+    if store.save(next) {
+      close()
+      onSaved?(value.id)
+    }
+  }
+}
+
+private struct BusinessStockDraftLine: Identifiable {
+  var id: UUID { productID }
+  let productID: UUID
+  var quantity: String = ""
+}
+
+struct BusinessStockForm: View {
+  @ObservedObject var store: BusinessStore
+  let productID: UUID?
+  let close: () -> Void
+  @State private var mode: BusinessStockMode
+  @State private var lines: [BusinessStockDraftLine]
+  @State private var actorID: UUID
+  @State private var query = ""
+  @State private var staged = [ShopProduct]()
+  @State private var adding = false
+  @State private var draft = BusinessProductDraft(product: ShopProduct(), new: true)
+
+  init(store: BusinessStore, productID: UUID? = nil, initialMode: BusinessStockMode = .receive,
+       close: @escaping () -> Void) {
+    self.store = store; self.productID = productID; self.close = close
+    _mode = State(initialValue: initialMode)
+    _lines = State(initialValue: productID.map { [BusinessStockDraftLine(productID: $0)] } ?? [])
+    _actorID = State(initialValue: store.book.defaultTeamMemberID)
+  }
+  private var products: [ShopProduct] { store.book.products + staged }
+  private var matches: [ShopProduct] {
+    products.filter { query.clean.isEmpty || $0.name.localizedCaseInsensitiveContains(query.clean) }
+      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+  private func product(_ id: UUID) -> ShopProduct? { products.first(where: { $0.id == id }) }
+  private func amount(_ line: BusinessStockDraftLine) -> Double? {
+    guard let amount = Double(line.quantity.replacingOccurrences(of: ",", with: ".")),
+      amount.isFinite, amount >= 0, let selected = product(line.productID) else { return nil }
+    if mode == .receive && (amount <= 0 || selected.stockNeedsCount == true || !(selected.quantity + amount).isFinite) { return nil }
+    return amount
+  }
+  private var valid: Bool {
+    !lines.isEmpty && lines.allSatisfy { amount($0) != nil }
+      && store.book.teamMembers.contains(where: { $0.id == actorID })
+      && !adding
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        if productID == nil {
+          bulkSelectionSection
+          if adding { creationSection }
+        }
+        quantitiesSection
+        actorSection
+      }
+      .navigationTitle(productID == nil ? "Bulk stock update" : mode.title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: close) }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Done") {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton(productID == nil ? "Save stock batch" : mode.title,
+          enabled: valid, action: save)
+      }
+    }
+  }
+
+  private var bulkSelectionSection: some View {
+    Section {
+      Picker("Operation", selection: $mode) {
+        ForEach(BusinessStockMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }
+      .pickerStyle(.segmented)
+      .onChange(of: mode) { _, _ in
+        // Receive is incremental; count is absolute. Clear the draft quantities.
+        for index in lines.indices { lines[index].quantity = "" }
+      }
+      BusinessProductSearch(query: $query,
+        canAdd: !query.clean.isEmpty && matches.isEmpty && !adding) {
+        draft = BusinessProductDraft(product: ShopProduct(name: query.clean), new: true)
+        adding = true
+      }
+      ForEach(Array(matches.prefix(8))) { item in
+        matchRow(item)
+      }
+      if !query.clean.isEmpty && matches.isEmpty && !adding {
+        Text("No matching product. Tap + to add it.").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func matchRow(_ item: ShopProduct) -> some View {
+    let selected = lines.contains(where: { $0.productID == item.id })
+    return Button { select(item) } label: {
+      HStack {
+        Text(item.name).foregroundStyle(.primary)
+        Spacer()
+        Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle.fill")
+          .foregroundStyle(pine)
+      }
+    }.buttonStyle(.plain).disabled(selected)
+  }
+
+  private var creationSection: some View {
+    Section("New product") {
+      BusinessProductFields(draft: $draft)
+      HStack {
+        Button("Cancel") { adding = false }.buttonStyle(.borderless)
+        Spacer()
+        Button("Add to batch") {
+          if let value = draft.validated(against: products) {
+            staged.append(value)
+            select(value)
+            adding = false
+          }
+        }.buttonStyle(.borderless).fontWeight(.semibold)
+          .disabled(draft.validated(against: products) == nil)
+      }
+    }
+  }
+
+  private var quantitiesSection: some View {
+    Section {
+      if lines.isEmpty {
+        Text("Search for products to add to the batch.").foregroundStyle(.secondary)
+      }
+      ForEach($lines) { $line in
+        if let selected = product(line.productID) {
+          quantityRow(line: $line, selected: selected)
+        }
+      }
+    } header: {
+      Text(mode == .receive ? "Quantities received" : "Physical counts")
+    } footer: {
+      Text(mode == .receive ? "Add received quantities to recorded stock." :
+        "Enter what is physically on hand now. Earlier pending sales will not be deducted again.")
+    }
+  }
+
+  private func quantityRow(line: Binding<BusinessStockDraftLine>, selected: ShopProduct) -> some View {
+    let current = line.wrappedValue
+    let needsCount = selected.stockNeedsCount == true
+    let status = needsCount ? "Needs physical count" :
+      "On hand: \(selected.quantity.formatted()) \(selected.unit)"
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text(selected.name).font(.headline)
+        Spacer()
+        if productID == nil {
+          Button(role: .destructive) { remove(current.productID) } label: {
+            Image(systemName: "xmark.circle.fill")
+          }.buttonStyle(.plain).accessibilityLabel("Remove \(selected.name)")
+        }
+      }
+      Text(status).font(.caption).foregroundStyle(needsCount ? Color.orange : Color.secondary)
+      LabeledContent(mode == .receive ? "Receive" : "On hand now") {
+        TextField("0", text: line.quantity).keyboardType(.decimalPad)
+          .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
+          .accessibilityIdentifier("business.stock.quantity")
+      }
+      if let value = amount(current) {
+        let result = mode == .receive ? selected.quantity + value : value
+        Text("After update: \(result.formatted()) \(selected.unit)")
+          .font(.caption.weight(.medium)).foregroundStyle(pine)
+      } else if mode == .receive && needsCount {
+        Text("Count this product before receiving stock.").font(.caption).foregroundStyle(.orange)
+      }
+    }.padding(.vertical, 4)
+  }
+
+  private var actorSection: some View {
+    Section("Activity") {
+      Picker("Updated by", selection: $actorID) {
+        ForEach(store.book.teamMembers) { Text($0.name).tag($0.id) }
+      }
+    }
+  }
+  private func select(_ item: ShopProduct) {
+    guard !lines.contains(where: { $0.productID == item.id }) else { return }
+    lines.append(BusinessStockDraftLine(productID: item.id)); query = ""
+  }
+  private func remove(_ id: UUID) {
+    lines.removeAll { $0.productID == id }; staged.removeAll { $0.id == id }
+  }
+  private func save() {
+    guard valid, let actor = store.book.teamMembers.first(where: { $0.id == actorID }) else { return }
+    let inputs = lines.compactMap { line in amount(line).map { BusinessStockInput(productID: line.productID, quantity: $0) } }
+    var next = store.book
+    guard inputs.count == lines.count, next.applyStockBatch(inputs, mode: mode,
+      stagedProducts: staged, actor: actor) else { return }
+    if store.save(next) { close() }
+  }
+}
