@@ -582,104 +582,137 @@ struct BusinessStockForm: View {
     NavigationStack {
       Form {
         if productID == nil {
-          Section {
-            Picker("Operation", selection: $mode) {
-              ForEach(BusinessStockMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            .onChange(of: mode) { _, _ in
-              // Receive is incremental; count is absolute. Never carry a number
-              // silently between those two meanings.
-              for index in lines.indices { lines[index].quantity = "" }
-            }
-            BusinessProductSearch(query: $query, canAdd: !query.clean.isEmpty && matches.isEmpty && !adding) {
-              draft = BusinessProductDraft(product: ShopProduct(name: query.clean), new: true)
-              adding = true
-            }
-            ForEach(Array(matches.prefix(8))) { item in
-              Button { select(item) } label: {
-                HStack {
-                  Text(item.name).foregroundStyle(.primary)
-                  Spacer()
-                  if lines.contains(where: { $0.productID == item.id }) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(pine)
-                  } else {
-                    Image(systemName: "plus.circle.fill").foregroundStyle(pine)
-                  }
-                }
-              }.buttonStyle(.plain).disabled(lines.contains(where: { $0.productID == item.id }))
-            }
-            if !query.clean.isEmpty && matches.isEmpty && !adding {
-              Text("No matching product. Tap + to add it.").font(.caption).foregroundStyle(.secondary)
-            }
-          }
-          if adding {
-            Section("New product") {
-              BusinessProductFields(draft: $draft)
-              HStack {
-                Button("Cancel") { adding = false }.buttonStyle(.borderless)
-                Spacer()
-                Button("Add to batch") {
-                  if let value = draft.validated(against: products) {
-                    staged.append(value); select(value); adding = false
-                  }
-                }.buttonStyle(.borderless).fontWeight(.semibold)
-                  .disabled(draft.validated(against: products) == nil)
-              }
-            }
-          }
+          bulkSelectionSection
+          if adding { creationSection }
         }
-        Section(mode == .receive ? "Quantities received" : "Physical counts") {
-          if lines.isEmpty { Text("Search for products to add to the batch.").foregroundStyle(.secondary) }
-          ForEach($lines) { $line in
-            if let selected = product(line.productID) {
-              VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                  Text(selected.name).font(.headline)
-                  Spacer()
-                  if productID == nil {
-                    Button(role: .destructive) { remove(line.productID) } label: {
-                      Image(systemName: "xmark.circle.fill")
-                    }.buttonStyle(.plain).accessibilityLabel("Remove \(selected.name)")
-                  }
-                }
-                Text(selected.stockNeedsCount == true ? "Needs physical count" :
-                  "On hand: \(selected.quantity.formatted()) \(selected.unit)")
-                  .font(.caption).foregroundStyle(selected.stockNeedsCount == true ? Color.orange : Color.secondary)
-                LabeledContent(mode == .receive ? "Receive" : "On hand now") {
-                  TextField("0", text: $line.quantity).keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
-                    .accessibilityIdentifier("business.stock.quantity")
-                }
-                if let value = amount(line) {
-                  Text("After update: \((mode == .receive ? selected.quantity + value : value).formatted()) \(selected.unit)")
-                    .font(.caption.weight(.medium)).foregroundStyle(pine)
-                } else if mode == .receive && selected.stockNeedsCount == true {
-                  Text("Count this product before receiving stock.").font(.caption).foregroundStyle(.orange)
-                }
-              }.padding(.vertical, 4)
-            }
-          }
-        } footer: {
-          Text(mode == .receive ? "Add received quantities to recorded stock." :
-            "Enter what is physically on hand now. Earlier pending sales will not be deducted again.")
-        }
-        Section("Activity") {
-          Picker("Updated by", selection: $actorID) {
-            ForEach(store.book.teamMembers) { Text($0.name).tag($0.id) }
-          }
-        }
+        quantitiesSection
+        actorSection
       }
       .navigationTitle(productID == nil ? "Bulk stock update" : mode.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: close) }
         ToolbarItemGroup(placement: .keyboard) {
-          Spacer(); Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+          Spacer()
+          Button("Done") {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
         }
       }
       .safeAreaInset(edge: .bottom) {
         BusinessFormButton(productID == nil ? "Save stock batch" : mode.title,
           enabled: valid, action: save)
+      }
+    }
+  }
+
+  private var bulkSelectionSection: some View {
+    Section {
+      Picker("Operation", selection: $mode) {
+        ForEach(BusinessStockMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }
+      .pickerStyle(.segmented)
+      .onChange(of: mode) { _, _ in
+        // Receive is incremental; count is absolute. Clear the draft quantities.
+        for index in lines.indices { lines[index].quantity = "" }
+      }
+      BusinessProductSearch(query: $query,
+        canAdd: !query.clean.isEmpty && matches.isEmpty && !adding) {
+        draft = BusinessProductDraft(product: ShopProduct(name: query.clean), new: true)
+        adding = true
+      }
+      ForEach(Array(matches.prefix(8))) { item in
+        matchRow(item)
+      }
+      if !query.clean.isEmpty && matches.isEmpty && !adding {
+        Text("No matching product. Tap + to add it.").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func matchRow(_ item: ShopProduct) -> some View {
+    let selected = lines.contains(where: { $0.productID == item.id })
+    return Button { select(item) } label: {
+      HStack {
+        Text(item.name).foregroundStyle(.primary)
+        Spacer()
+        Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle.fill")
+          .foregroundStyle(pine)
+      }
+    }.buttonStyle(.plain).disabled(selected)
+  }
+
+  private var creationSection: some View {
+    Section("New product") {
+      BusinessProductFields(draft: $draft)
+      HStack {
+        Button("Cancel") { adding = false }.buttonStyle(.borderless)
+        Spacer()
+        Button("Add to batch") {
+          if let value = draft.validated(against: products) {
+            staged.append(value)
+            select(value)
+            adding = false
+          }
+        }.buttonStyle(.borderless).fontWeight(.semibold)
+          .disabled(draft.validated(against: products) == nil)
+      }
+    }
+  }
+
+  private var quantitiesSection: some View {
+    Section {
+      if lines.isEmpty {
+        Text("Search for products to add to the batch.").foregroundStyle(.secondary)
+      }
+      ForEach($lines) { $line in
+        if let selected = product(line.productID) {
+          quantityRow(line: $line, selected: selected)
+        }
+      }
+    } header: {
+      Text(mode == .receive ? "Quantities received" : "Physical counts")
+    } footer: {
+      Text(mode == .receive ? "Add received quantities to recorded stock." :
+        "Enter what is physically on hand now. Earlier pending sales will not be deducted again.")
+    }
+  }
+
+  private func quantityRow(line: Binding<BusinessStockDraftLine>, selected: ShopProduct) -> some View {
+    let current = line.wrappedValue
+    let needsCount = selected.stockNeedsCount == true
+    let status = needsCount ? "Needs physical count" :
+      "On hand: \(selected.quantity.formatted()) \(selected.unit)"
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text(selected.name).font(.headline)
+        Spacer()
+        if productID == nil {
+          Button(role: .destructive) { remove(current.productID) } label: {
+            Image(systemName: "xmark.circle.fill")
+          }.buttonStyle(.plain).accessibilityLabel("Remove \(selected.name)")
+        }
+      }
+      Text(status).font(.caption).foregroundStyle(needsCount ? Color.orange : Color.secondary)
+      LabeledContent(mode == .receive ? "Receive" : "On hand now") {
+        TextField("0", text: line.quantity).keyboardType(.decimalPad)
+          .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
+          .accessibilityIdentifier("business.stock.quantity")
+      }
+      if let value = amount(current) {
+        let result = mode == .receive ? selected.quantity + value : value
+        Text("After update: \(result.formatted()) \(selected.unit)")
+          .font(.caption.weight(.medium)).foregroundStyle(pine)
+      } else if mode == .receive && needsCount {
+        Text("Count this product before receiving stock.").font(.caption).foregroundStyle(.orange)
+      }
+    }.padding(.vertical, 4)
+  }
+
+  private var actorSection: some View {
+    Section("Activity") {
+      Picker("Updated by", selection: $actorID) {
+        ForEach(store.book.teamMembers) { Text($0.name).tag($0.id) }
       }
     }
   }
