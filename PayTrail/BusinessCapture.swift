@@ -140,11 +140,7 @@ struct SaleReportReview: View {
   @State private var stockCorrections = [UUID: String]()
   @State private var expandedStock = Set<UUID>()
   @State private var addingIndex: Int?
-  @State private var newName = ""
-  @State private var newUnit = "piece"
-  @State private var newCost = ""
-  @State private var newPrice = ""
-  @State private var newLowStock = "0"
+  @State private var newItem = BusinessProductDraft(product: ShopProduct(), new: true)
   @State private var customerPhone = ""
   @State private var customerID: UUID?
 
@@ -167,17 +163,16 @@ struct SaleReportReview: View {
     return BusinessSaleMath.total(items)
   }
   private var canAddProduct: Bool {
-    guard !newName.clean.isEmpty, !newUnit.clean.isEmpty,
-      BusinessSaleMath.parseRWF(newCost) != nil,
-      BusinessSaleMath.parseRWF(newPrice).map({ $0 > 0 }) == true,
-      Double(newLowStock.replacingOccurrences(of: ",", with: "."))
-        .map({ $0.isFinite && $0 >= 0 }) == true else { return false }
-    return !products.contains {
-      $0.name.localizedCaseInsensitiveCompare(newName.clean) == .orderedSame
-    }
+    newItem.validated(against: products) != nil
+  }
+  private var activeStockIDs: Set<UUID> {
+    Set(report.items.compactMap { item in
+      guard let selected = product(item.productID), selected.tracksStock else { return nil }
+      return selected.id
+    })
   }
   private var canSave: Bool {
-    guard selectedSeller != nil, !report.items.isEmpty,
+    guard addingIndex == nil, selectedSeller != nil, !report.items.isEmpty,
       let calculatedTotal, calculatedTotal == report.total,
       report.payment != "Credit" || (report.customer.clean != "Walk-in"
         && !report.customer.clean.isEmpty) else { return false }
@@ -186,7 +181,7 @@ struct SaleReportReview: View {
         return false
       }
     }
-    for (id, text) in stockCorrections where !text.isEmpty {
+    for (id, text) in stockCorrections where !text.isEmpty && activeStockIDs.contains(id) {
       guard let count = Double(text.replacingOccurrences(of: ",", with: ".")),
         count.isFinite, count >= quantity(id) else { return false }
     }
@@ -221,29 +216,29 @@ struct SaleReportReview: View {
       Form {
         Section("Report total") {
           LabeledContent("Reported", value: money(report.total))
-          LabeledContent("From products", value: calculatedTotal.map(money) ?? "Check items")
+          LabeledContent("From items", value: calculatedTotal.map(money) ?? "Check items")
           if let calculatedTotal, calculatedTotal != report.total {
             Label("Difference: \(money(abs(report.total - calculatedTotal))). Check quantities or unit prices.",
                   systemImage: "exclamationmark.circle.fill")
               .font(.footnote).foregroundStyle(.orange)
           }
         }
-        Section("Products") {
+        Section("Products & services") {
           ForEach(report.items.indices, id: \.self) { index in
             let item = report.items[index]
             VStack(alignment: .leading, spacing: 8) {
               Text(item.productName).font(.headline)
-              Picker("Product", selection: $report.items[index].productID) {
-                Text("Choose a product").tag(UUID?.none)
+              Picker("Item", selection: $report.items[index].productID) {
+                Text("Choose an item").tag(UUID?.none)
                 ForEach(products) { product in
-                  Text(product.name).tag(Optional(product.id))
+                  Text(product.tracksStock ? product.name : "\(product.name) · Service").tag(Optional(product.id))
                 }
               }
               if item.productID == nil {
-                Button("Add \(item.productName) as a product") {
+                Button("Add \(item.productName) to catalog") {
                   addingIndex = index
-                  newName = item.productName
-                  newPrice = prices[item.id] ?? ""
+                  newItem = BusinessProductDraft(product: ShopProduct(name: item.productName), new: true)
+                  newItem.price = prices[item.id] ?? ""
                 }
               }
               LabeledContent("Quantity") {
@@ -256,7 +251,9 @@ struct SaleReportReview: View {
                   set: { prices[item.id] = $0 }
                 )).keyboardType(.numberPad).multilineTextAlignment(.trailing)
               }
-              if let product = product(item.productID) {
+              if let selected = product(item.productID), !selected.tracksStock {
+                Text("Service · no stock").font(.caption).foregroundStyle(.secondary)
+              } else if let product = product(item.productID) {
                 let count = quantity(product.id)
                 let short = product.stockNeedsCount == true || count > product.quantity
                 if short {
@@ -284,23 +281,13 @@ struct SaleReportReview: View {
           }
         }
         if addingIndex != nil {
-          Section("Add product") {
-            TextField("Product name", text: $newName)
-            TextField("Unit, e.g. piece", text: $newUnit)
-            LabeledContent("Purchase · RWF") {
-              TextField("Cost", text: $newCost).keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
+          Section("Add item") {
+            BusinessProductFields(draft: $newItem, allowsTypeSelection: true)
+            HStack {
+              Button("Cancel") { addingIndex = nil }.buttonStyle(.borderless)
+              Spacer()
+              Button("Add to report") { addProduct() }.buttonStyle(.borderless).disabled(!canAddProduct)
             }
-            LabeledContent("Sell · RWF") {
-              TextField("Price", text: $newPrice).keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .font(.title3.weight(.semibold)).monospacedDigit()
-            }
-            LabeledContent("Low stock alert") {
-              TextField("0", text: $newLowStock).keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-            }
-            Button("Add to report") { addProduct() }.disabled(!canAddProduct)
           }
         }
         Section("People and payment") {
@@ -350,21 +337,12 @@ struct SaleReportReview: View {
   }
 
   private func addProduct() {
-    guard canAddProduct, let index = addingIndex,
-      let cost = BusinessSaleMath.parseRWF(newCost),
-      let price = BusinessSaleMath.parseRWF(newPrice),
-      let lowStock = Double(newLowStock.replacingOccurrences(of: ",", with: ".")) else { return }
-    let created = ShopProduct(name: newName.clean, unit: newUnit.clean,
-      quantity: 0, cost: cost, price: price, lowStock: lowStock)
+    guard let index = addingIndex, let created = newItem.validated(against: products) else { return }
     stagedProducts.append(created)
     report.items[index].productID = created.id
-    prices[report.items[index].id] = String(price)
+    prices[report.items[index].id] = String(created.price)
     addingIndex = nil
-    newName = ""
-    newUnit = "piece"
-    newCost = ""
-    newPrice = ""
-    newLowStock = "0"
+    newItem = BusinessProductDraft(product: ShopProduct(), new: true)
   }
 
   private func save() {
@@ -377,7 +355,7 @@ struct SaleReportReview: View {
       items[index].unitPrice = price
     }
     var corrections = [UUID: Double]()
-    for (id, text) in stockCorrections where !text.isEmpty {
+    for (id, text) in stockCorrections where !text.isEmpty && activeStockIDs.contains(id) {
       guard let count = Double(text.replacingOccurrences(of: ",", with: ".")) else { return }
       corrections[id] = count
     }

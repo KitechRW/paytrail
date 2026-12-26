@@ -95,18 +95,16 @@ Recent recipients fills a selected successful outgoing payment from the same rou
 
 ## Business capture
 
-The Business menu uses **Stock** for products and inventory. Open a product for its details,
+The Business menu uses **Stock** as the product and service catalog. Choose Product when creating stock-tracked goods, or Service for work such as a haircut. Services can be sold immediately, have no low-stock alerts and cannot receive or adjust inventory. Existing items retain their type to protect historical records. Open a product for its details,
 edit its metadata, receive stock or make a stock adjustment. Use **Bulk stock receive** to receive
 multiple products in one save. Receiving adds to the recorded quantity. Adjust stock from an
 individual product to set its actual physical quantity, clear earlier pending-stock flags and
 record a required reason (and optional details; Other requires details). The entire receive batch
-is validated before saving. Search the product name in Stock, New sale or the bulk form; a plus
-appears alongside the search field only when there are no matching products. New products in
-a sale or bulk operation are saved together with that operation.
+is validated before saving. Search the item name in Stock or New sale; a plus appears alongside the search field only when there are no matches. Bulk stock receiving searches stock-tracked products only. New products or services created during a sale are saved together with that sale; new products in a bulk receive are saved together with the batch.
 
 New sale, product and stock forms open in centered cards within the Business workspace, leaving
 the bottom navigation visible. Open a sale to see its items, totals, payment status and receipts.
-Product activity records new creation, metadata edits, receipts, reasoned adjustments and sales with
+Item activity records new creation, metadata edits, receipts, reasoned adjustments and sales (including service sales with no stock change) with
 the selected local team member and time; the person's recorded name remains even if their
 team profile changes. Existing products without history start recording new activity without
 inventing older events. Team labels are attribution, not authenticated identity.
@@ -121,9 +119,9 @@ Business has a separate local sales and stock book. Staff can text this format b
     Total: RWF 20,000
     Payment: MTN MoMo
 
-In Business → Sales, paste the copied report or run **Capture shop sale report** from a Shortcut that receives shared text. PayTrail parses it locally and checks products, quantities, prices, seller and calculated total before saving. Unknown products can be added during review. If the reported total differs from the product total, correct the line prices or quantities before saving. For a WhatsApp Share Sheet, create a Shortcut that receives text and passes it to PayTrail’s **Capture shop sale report** action; iOS does not let PayTrail read WhatsApp directly.
+In Business → Sales, paste the copied report or run **Capture shop sale report** from a Shortcut that receives shared text. PayTrail parses it locally and checks products or services, quantities, prices, seller and calculated total before saving. Unknown items can be added with their type during review. If the reported total differs from the item total, correct the line prices or quantities before saving. For a WhatsApp Share Sheet, create a Shortcut that receives text and passes it to PayTrail’s **Capture shop sale report** action; iOS does not let PayTrail read WhatsApp directly.
 
-Business Settings → Team holds the names used to attribute sales. Choose a default seller for sales entered on this phone. A staff report whose seller does not match a team member must be assigned during review. Team names are labels, not sender authentication. New Sale always uses products; a missing product can be added inline with purchase cost, selling price and unit. The low-stock threshold defaults to zero. Sale totals are calculated from item quantities and selling prices.
+Business Settings → Team holds the names used to attribute sales. Choose a default seller for sales entered on this phone. A staff report whose seller does not match a team member must be assigned during review. Team names are labels, not sender authentication. New Sale uses products or services; a missing item can be added inline with selling price and unit. Product purchase cost is required and its low-stock threshold defaults to zero. Service cost is optional. Sale totals are calculated from item quantities and selling prices.
 
 When a sale exceeds recorded stock, you may correct the available quantity in the sale form or save the sale with **Stock needs update**. Business Overview keeps a reminder until the product is physically counted. An unverified stock figure is not presented as confirmed. Receiving stock and counting existing stock are separate actions.
 
