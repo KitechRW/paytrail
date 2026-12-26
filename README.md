@@ -12,7 +12,7 @@ No backend or remote analytics. SwiftData stores one local ledger snapshot, incl
 
 ### Privacy and accounting
 
-Settings → Security and privacy lets you require Face ID, Touch ID or the device passcode when opening PayTrail. Authentication starts automatically on launch and after the background lock delay. Canceling leaves PayTrail locked until you retry or reopen it. PayTrail covers its main view while inactive. Account and phone numbers are masked in lists by default. Review the full destination before calling.
+Settings → Security and privacy lets you require Face ID, Touch ID or the device passcode when opening PayTrail. Authentication starts automatically on launch and after the background lock delay. Canceling leaves PayTrail locked until you retry or reopen it. PayTrail covers its main view while inactive. Account and phone numbers are masked in lists by default. Review the full destination before calling. The shared **Hide amounts by default** setting controls Personal balances, Quick Pay balance warnings and the Business daily sales/collections card. The eye buttons temporarily override that default for the current session (without modifying Settings); it resets on backgrounding, workspace change or changing the default.
 
 New JSON backups use AES-GCM with a random salt and a key derived using PBKDF2-HMAC-SHA256 (600,000 iterations). Use a unique password of at least 12 characters and store it separately. Forgotten backup passwords cannot be recovered. Legacy plaintext JSON imports remain available. Device authentication is required to export, replace data or erase the ledger. Exported PDFs are unencrypted.
 

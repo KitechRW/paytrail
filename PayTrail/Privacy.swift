@@ -150,7 +150,6 @@ struct PrivacySettings: View {
   @EnvironmentObject var store: Store
   @AppStorage("lockLedger") private var enabled = false
   @AppStorage("lockDelay") private var delay = 0
-  @AppStorage("hideBalances") private var hidden = false
   @AppStorage("maskNumbers") private var mask = true
   var body: some View {
     Section("Security and privacy") {
@@ -168,9 +167,37 @@ struct PrivacySettings: View {
           Text("5 minutes").tag(300)
         }
       }
-      Toggle("Hide balances", isOn: $hidden)
+      FinancialVisibilitySetting()
       Toggle("Mask numbers in lists", isOn: $mask)
     }
+  }
+}
+
+// Settings owns the shared persisted default. The overview buttons only change
+// an in-memory binding supplied by Root for the current session.
+struct FinancialVisibilitySetting: View {
+  @AppStorage("hideBalances") private var hidden = false
+  var body: some View {
+    Toggle("Hide amounts by default", isOn: $hidden)
+      .accessibilityIdentifier("privacy.visibility.default")
+    Text("Applies to Personal balances and Business daily totals. The eye button only changes the current session.")
+      .font(.footnote).foregroundStyle(.secondary)
+  }
+}
+
+struct FinancialVisibilityButton: View {
+  @Binding var hidden: Bool
+  let subject: String
+  var body: some View {
+    Button { hidden.toggle() } label: {
+      Image(systemName: hidden ? "eye.slash" : "eye")
+        .font(.subheadline.weight(.semibold))
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel((hidden ? "Show " : "Hide ") + subject)
+    .accessibilityIdentifier("privacy.visibility.toggle")
   }
 }
 

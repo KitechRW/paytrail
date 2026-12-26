@@ -245,6 +245,7 @@ enum BusinessSaleMath {
 struct BusinessWorkspace: View {
   @ObservedObject var store: BusinessStore
   @Binding var tab: Int
+  @Binding var hideBalances: Bool
   @AppStorage("paytrailWorkspace") private var workspace = "Personal"
   @State private var modal: BusinessModal?
   @State private var path = [BusinessRoute]()
@@ -371,16 +372,26 @@ struct BusinessWorkspace: View {
         List {
           Section {
             VStack(alignment: .leading, spacing: 10) {
-              Text(store.book.shopName).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+              HStack(spacing: 8) {
+                Text(store.book.shopName).font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                FinancialVisibilityButton(hidden: $hideBalances, subject: "today’s amounts")
+                  .foregroundStyle(.white.opacity(0.9))
+              }
               HStack(alignment: .firstTextBaseline) {
                 Text("Sales today").font(.subheadline).foregroundStyle(.white.opacity(0.85))
                 Spacer()
-                Text(money(store.book.salesToday)).font(.title2.bold()).minimumScaleFactor(0.7)
+                Text(hideBalances ? "••••" : money(store.book.salesToday))
+                  .font(.title2.bold()).minimumScaleFactor(0.7)
+                  .accessibilityIdentifier("business.overview.salesToday")
               }
               HStack {
                 Text("Collected today").font(.subheadline).foregroundStyle(.white.opacity(0.85))
                 Spacer()
-                Text(money(store.book.collectedToday)).font(.subheadline.bold())
+                Text(hideBalances ? "••••" : money(store.book.collectedToday))
+                  .font(.subheadline.bold())
+                  .accessibilityIdentifier("business.overview.collectedToday")
               }
             }.foregroundStyle(.white).padding(.vertical, 8)
               .listRowBackground(pine)
@@ -570,6 +581,9 @@ struct BusinessWorkspace: View {
           LabeledContent("Team", value: "\(store.book.teamMembers.count) "
             + (store.book.teamMembers.count == 1 ? "member" : "members"))
         }
+      }
+      Section("Financial privacy") {
+        FinancialVisibilitySetting()
       }
       Section("Message capture") {
         NavigationLink("Staff report format") { StaffReportFormat() }
