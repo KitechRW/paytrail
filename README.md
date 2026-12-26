@@ -96,16 +96,17 @@ Recent recipients fills a selected successful outgoing payment from the same rou
 ## Business capture
 
 The Business menu uses **Stock** for products and inventory. Open a product for its details,
-edit its metadata, receive stock or enter a physical count. Use **Bulk stock update** to receive
-or count multiple products in one save. Receive adds to the recorded quantity; Count replaces
-it with what is physically on hand and clears earlier pending-stock flags. The entire batch is
-validated before saving. Search the product name in Stock, New sale or the bulk form; a plus
+edit its metadata, receive stock or make a stock adjustment. Use **Bulk stock receive** to receive
+multiple products in one save. Receiving adds to the recorded quantity. Adjust stock from an
+individual product to set its actual physical quantity, clear earlier pending-stock flags and
+record a required reason (and optional details; Other requires details). The entire receive batch
+is validated before saving. Search the product name in Stock, New sale or the bulk form; a plus
 appears alongside the search field only when there are no matching products. New products in
 a sale or bulk operation are saved together with that operation.
 
 New sale, product and stock forms open in centered cards within the Business workspace, leaving
 the bottom navigation visible. Open a sale to see its items, totals, payment status and receipts.
-Product activity records new creation, metadata edits, receipts, physical counts and sales with
+Product activity records new creation, metadata edits, receipts, reasoned adjustments and sales with
 the selected local team member and time; the person's recorded name remains even if their
 team profile changes. Existing products without history start recording new activity without
 inventing older events. Team labels are attribution, not authenticated identity.

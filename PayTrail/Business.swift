@@ -376,7 +376,7 @@ struct BusinessWorkspace: View {
                   }
                 }
               }
-            } header: { Text("Update stock") } footer: {
+            } header: { Text("Stock counts needed") } footer: {
               Text("These sales were saved. Count what is on hand now to confirm stock.")
             }
           }
@@ -504,8 +504,8 @@ struct BusinessWorkspace: View {
               .foregroundStyle(pine).frame(width: 42, height: 42)
               .background(pine.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 3) {
-              Text("Bulk stock update").font(.headline).foregroundStyle(.primary)
-              Text("Receive or count multiple products").font(.caption).foregroundStyle(.secondary)
+              Text("Bulk stock receive").font(.headline).foregroundStyle(.primary)
+              Text("Receive multiple products at once").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)

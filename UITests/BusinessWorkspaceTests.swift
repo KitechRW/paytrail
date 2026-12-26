@@ -29,6 +29,14 @@ final class BusinessWorkspaceTests: XCTestCase {
     XCTAssertTrue(app.buttons["business.menu.3"].isHittable)
     app.navigationBars["New sale"].buttons["Cancel"].tap()
     XCTAssertTrue(app.navigationBars["Stock"].waitForExistence(timeout: 8))
+    let bulk = app.buttons["business.stock.bulk"]
+    XCTAssertTrue(bulk.waitForExistence(timeout: 8))
+    bulk.tap()
+    XCTAssertTrue(app.navigationBars["Bulk stock receive"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.segmentedControls["Operation"].exists)
+    XCTAssertFalse(app.staticTexts["Adjustment reason"].exists)
+    XCTAssertTrue(app.buttons["Receive stock"].exists)
+    app.navigationBars["Bulk stock receive"].buttons["Cancel"].tap()
     // Launch argument is process-local; the test never switches the persisted workspace.
   }
 }
