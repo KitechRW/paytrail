@@ -92,7 +92,7 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(restored.products, book.products)
   }
 
-  func testBulkReceiptAndCountAreAtomicAndClearPendingSales() {
+  func testBulkReceiptsAndIndividualAdjustmentsAreAtomic() {
     let a = ShopProduct(name: "A", quantity: 2, cost: 10, price: 20)
     let b = ShopProduct(name: "B", quantity: 4, cost: 10, price: 20, stockNeedsCount: true)
     let actor = ShopTeamMember(name: "Owner")
@@ -102,8 +102,16 @@ final class BusinessLogicTests: XCTestCase {
     let inputs = [BusinessStockInput(productID: a.id, quantity: 3), BusinessStockInput(productID: b.id, quantity: 5)]
     XCTAssertFalse(book.applyStockBatch(inputs, mode: .receive, actor: actor))
     XCTAssertEqual(book.products, [a,b])
-    XCTAssertTrue(book.applyStockBatch(inputs, mode: .count, actor: actor))
+    XCTAssertFalse(book.applyStockBatch(inputs, mode: .count, actor: actor, reason: .physicalCount))
+    XCTAssertFalse(book.applyStockBatch([inputs[1]], mode: .count, actor: actor))
+    XCTAssertFalse(book.applyStockBatch([inputs[1]], mode: .count, actor: actor, reason: .other, note: " "))
+    XCTAssertEqual(book.products, [a,b])
+    XCTAssertTrue(book.applyStockBatch([inputs[0]], mode: .count, actor: actor, reason: .physicalCount))
+    XCTAssertTrue(book.applyStockBatch([inputs[1]], mode: .count, actor: actor,
+      reason: .other, note: "Confirmed warehouse count"))
     XCTAssertEqual(book.products.map(\.quantity), [3,5])
+    XCTAssertEqual(book.products[0].latestStockActivity?.detail, "Physical count")
+    XCTAssertEqual(book.products[1].latestStockActivity?.detail, "Other: Confirmed warehouse count")
     XCTAssertEqual(book.sales[0].items?.first?.stockPending, false)
     XCTAssertEqual(book.products[1].latestStockActivity?.kind, .counted)
     XCTAssertEqual(book.products[1].stockNeedsCount, false)
@@ -111,8 +119,12 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(book.products.map(\.quantity), [6,10])
     XCTAssertFalse(book.applyStockBatch([inputs[0],inputs[0]], mode: .receive, actor: actor))
     XCTAssertEqual(book.products.map(\.quantity), [6,10])
-    XCTAssertTrue(book.applyStockBatch([BusinessStockInput(productID: a.id, quantity: 0)], mode: .count, actor: actor))
+    XCTAssertTrue(book.applyStockBatch([BusinessStockInput(productID: a.id, quantity: 0)],
+      mode: .count, actor: actor, reason: .damaged, note: "Water damage"))
     XCTAssertEqual(book.products[0].quantity, 0)
+    XCTAssertEqual(book.products[0].latestStockActivity?.detail, "Damaged: Water damage")
+    XCTAssertEqual(book.products[0].latestStockActivity?.before, 6)
+    XCTAssertEqual(book.products[0].latestStockActivity?.after, 0)
   }
 
   func testInlineStockProductOnlyPersistsOnValidBatch() {
@@ -121,6 +133,9 @@ final class BusinessLogicTests: XCTestCase {
     var book = BusinessBook()
     XCTAssertFalse(book.applyStockBatch([BusinessStockInput(productID: created.id, quantity: -1)],
       mode: .receive, stagedProducts: [created], actor: actor))
+    XCTAssertTrue(book.products.isEmpty)
+    XCTAssertFalse(book.applyStockBatch([BusinessStockInput(productID: created.id, quantity: 7)],
+      mode: .count, stagedProducts: [created], actor: actor, reason: .physicalCount))
     XCTAssertTrue(book.products.isEmpty)
     XCTAssertTrue(book.applyStockBatch([BusinessStockInput(productID: created.id, quantity: 7)],
       mode: .receive, stagedProducts: [created], actor: actor))

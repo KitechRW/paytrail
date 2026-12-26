@@ -10,7 +10,7 @@ struct ShopProductActivity: Codable, Identifiable, Equatable {
       case .created: return "Product created"
       case .edited: return "Product edited"
       case .received: return "Stock received"
-      case .counted: return "Stock counted"
+      case .counted: return "Stock adjusted"
       case .sold: return "Sale recorded"
       case .pending: return "Stock needs count"
       }
@@ -41,8 +41,23 @@ struct ShopProductActivity: Codable, Identifiable, Equatable {
 
 enum BusinessStockMode: String, CaseIterable, Hashable {
   case receive = "Receive"
-  case count = "Count / update"
-  var title: String { self == .receive ? "Receive stock" : "Update stock" }
+  case count = "Adjust"
+  var title: String { self == .receive ? "Receive stock" : "Stock adjustment" }
+}
+
+enum BusinessAdjustmentReason: String, CaseIterable {
+  case physicalCount = "Physical count"
+  case damaged = "Damaged"
+  case expired = "Expired"
+  case missing = "Missing / lost"
+  case customerReturn = "Customer return"
+  case other = "Other"
+
+  func detail(note: String) -> String? {
+    let cleaned = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard self != .other || !cleaned.isEmpty else { return nil }
+    return cleaned.isEmpty ? rawValue : "\(rawValue): \(cleaned)"
+  }
 }
 
 struct BusinessStockInput {
@@ -103,11 +118,20 @@ extension BusinessBook {
     return true
   }
 
-  // Validate the whole batch before replacing the current book. Counts clear
-  // prior pending flags; receipts never guess an unverified physical quantity.
+  // Bulk receiving is incremental. Adjustments are individual, require a reason,
+  // and clear earlier pending stock flags only for that product.
   @discardableResult mutating func applyStockBatch(_ inputs: [BusinessStockInput],
     mode: BusinessStockMode, stagedProducts: [ShopProduct] = [],
-    actor: ShopTeamMember) -> Bool {
+    actor: ShopTeamMember, reason: BusinessAdjustmentReason? = nil,
+    note: String = "") -> Bool {
+    let adjustmentDetail: String?
+    if mode == .count {
+      guard inputs.count == 1, stagedProducts.isEmpty,
+        let detail = reason?.detail(note: note) else { return false }
+      adjustmentDetail = detail
+    } else {
+      adjustmentDetail = nil
+    }
     let stagedIDs = Set(stagedProducts.map(\.id))
     let ids = Set(inputs.map(\.productID))
     guard !inputs.isEmpty, ids.count == inputs.count, stagedIDs.isSubset(of: ids) else { return false }
@@ -128,7 +152,8 @@ extension BusinessBook {
       } else {
         next.products[index].quantity = input.quantity
         next.products[index].stockNeedsCount = false
-        next.products[index].log(.counted, before: before, actor: actor, date: date)
+        next.products[index].log(.counted, before: before, actor: actor,
+          detail: adjustmentDetail ?? "", date: date)
       }
     }
     if mode == .count { next.resolveStockFlags(for: ids) }
@@ -295,7 +320,7 @@ struct BusinessProductDetail: View {
             detailAction("Receive", icon: "arrow.down.to.line", enabled: product.stockNeedsCount != true) {
               open(.stock(product.id, .receive))
             }
-            detailAction("Count / update", icon: "checkmark.circle", enabled: true) {
+            detailAction("Adjust stock", icon: "checkmark.circle", enabled: true) {
               open(.stock(product.id, .count))
             }
           }
@@ -503,7 +528,7 @@ struct ProductForm: View {
         Section("Product") { BusinessProductFields(draft: $draft) }
         Section("Activity") { actorPicker }
         if !editing {
-          Section { Text("New products start with zero on hand. Receive or count stock on the product page.")
+          Section { Text("New products start with zero on hand. Receive or adjust stock on the product page.")
             .font(.caption).foregroundStyle(.secondary) }
         }
       }
@@ -546,7 +571,9 @@ struct BusinessStockForm: View {
   @ObservedObject var store: BusinessStore
   let productID: UUID?
   let close: () -> Void
-  @State private var mode: BusinessStockMode
+  private let mode: BusinessStockMode
+  @State private var reason: BusinessAdjustmentReason? = nil
+  @State private var note = ""
   @State private var lines: [BusinessStockDraftLine]
   @State private var actorID: UUID
   @State private var query = ""
@@ -557,7 +584,7 @@ struct BusinessStockForm: View {
   init(store: BusinessStore, productID: UUID? = nil, initialMode: BusinessStockMode = .receive,
        close: @escaping () -> Void) {
     self.store = store; self.productID = productID; self.close = close
-    _mode = State(initialValue: initialMode)
+    self.mode = productID == nil ? .receive : initialMode
     _lines = State(initialValue: productID.map { [BusinessStockDraftLine(productID: $0)] } ?? [])
     _actorID = State(initialValue: store.book.defaultTeamMemberID)
   }
@@ -577,6 +604,7 @@ struct BusinessStockForm: View {
     !lines.isEmpty && lines.allSatisfy { amount($0) != nil }
       && store.book.teamMembers.contains(where: { $0.id == actorID })
       && !adding
+      && (mode == .receive || reason?.detail(note: note) != nil)
   }
   var body: some View {
     NavigationStack {
@@ -586,9 +614,10 @@ struct BusinessStockForm: View {
           if adding { creationSection }
         }
         quantitiesSection
+        if mode == .count { adjustmentReasonSection }
         actorSection
       }
-      .navigationTitle(productID == nil ? "Bulk stock update" : mode.title)
+      .navigationTitle(productID == nil ? "Bulk stock receive" : mode.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: close) }
@@ -600,7 +629,7 @@ struct BusinessStockForm: View {
         }
       }
       .safeAreaInset(edge: .bottom) {
-        BusinessFormButton(productID == nil ? "Save stock batch" : mode.title,
+        BusinessFormButton(productID == nil ? "Receive stock" : (mode == .receive ? mode.title : "Save adjustment"),
           enabled: valid, action: save)
       }
     }
@@ -608,14 +637,6 @@ struct BusinessStockForm: View {
 
   private var bulkSelectionSection: some View {
     Section {
-      Picker("Operation", selection: $mode) {
-        ForEach(BusinessStockMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-      }
-      .pickerStyle(.segmented)
-      .onChange(of: mode) { _, _ in
-        // Receive is incremental; count is absolute. Clear the draft quantities.
-        for index in lines.indices { lines[index].quantity = "" }
-      }
       BusinessProductSearch(query: $query,
         canAdd: !query.clean.isEmpty && matches.isEmpty && !adding) {
         draft = BusinessProductDraft(product: ShopProduct(name: query.clean), new: true)
@@ -671,10 +692,10 @@ struct BusinessStockForm: View {
         }
       }
     } header: {
-      Text(mode == .receive ? "Quantities received" : "Physical counts")
+      Text(mode == .receive ? "Quantities received" : "Actual quantity on hand")
     } footer: {
       Text(mode == .receive ? "Add received quantities to recorded stock." :
-        "Enter what is physically on hand now. Earlier pending sales will not be deducted again.")
+        "Enter the actual remaining quantity, not the difference. Earlier pending sales will not be deducted again.")
     }
   }
 
@@ -709,6 +730,23 @@ struct BusinessStockForm: View {
     }.padding(.vertical, 4)
   }
 
+  private var adjustmentReasonSection: some View {
+    Section {
+      Picker("Reason", selection: $reason) {
+        Text("Select reason").tag(Optional<BusinessAdjustmentReason>.none)
+        ForEach(BusinessAdjustmentReason.allCases, id: \.self) { item in
+          Text(item.rawValue).tag(Optional(item))
+        }
+      }.accessibilityIdentifier("business.stock.adjustmentReason")
+      TextField(reason == .other ? "Details (required)" : "Details (optional)", text: $note)
+        .accessibilityIdentifier("business.stock.adjustmentNote")
+    } header: {
+      Text("Adjustment reason")
+    } footer: {
+      Text("This reason will appear in the product's activity history.")
+    }
+  }
+
   private var actorSection: some View {
     Section("Activity") {
       Picker("Updated by", selection: $actorID) {
@@ -728,7 +766,7 @@ struct BusinessStockForm: View {
     let inputs = lines.compactMap { line in amount(line).map { BusinessStockInput(productID: line.productID, quantity: $0) } }
     var next = store.book
     guard inputs.count == lines.count, next.applyStockBatch(inputs, mode: mode,
-      stagedProducts: staged, actor: actor) else { return }
+      stagedProducts: staged, actor: actor, reason: reason, note: note) else { return }
     if store.save(next) { close() }
   }
 }
