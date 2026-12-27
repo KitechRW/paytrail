@@ -58,7 +58,8 @@ struct SettingsPage: View {
   private func restore(_ data: Data) throws {
     let next = try JSONDecoder().decode(Ledger.self, from: data)
     guard next.valid else { throw CocoaError(.fileReadCorruptFile) }
-    preview = next
+    // Old encrypted or plaintext backups get the same conservative migration.
+    preview = next.migratingStarterCategories() ?? next
   }
 
   private func processBackup() {

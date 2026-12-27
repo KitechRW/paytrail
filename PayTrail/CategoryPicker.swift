@@ -8,6 +8,7 @@ struct PersonalCategoryPicker: View {
   let selected: UUID?
   var allowsNone = false
   var allowsArchivedSelection = false
+  var allowsPinning = false
   let choose: (Grouping?) -> Void
 
   @State private var query = ""
@@ -136,6 +137,11 @@ struct PersonalCategoryPicker: View {
         .disabled(group.archived && !(allowsArchivedSelection && isSelected))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("personal.\(key).choice.\(group.id.uuidString)")
+      if allowsPinning && activeParent && !group.archived {
+        PersonalCategoryPinButton(group: group, identifier: "personal.\(key).pin.\(group.id.uuidString)") {
+          searching = false
+        }
+      }
       if browsing || !query.clean.isEmpty {
         Button {
           searching = false
@@ -167,5 +173,35 @@ struct PersonalCategoryPicker: View {
     if !options.contains(where: { $0.id == selected && (allowsArchivedSelection || !$0.archived) }) {
       choose(nil)
     }
+  }
+}
+
+/// Separate hit target so changing a pin never selects a payment category.
+struct PersonalCategoryPinButton: View {
+  @EnvironmentObject private var store: Store
+  let group: Grouping
+  let identifier: String
+  var beforeChange: () -> Void = {}
+
+  private var pinned: Bool { store.book.pinnedCategories.contains(group.id) }
+
+  var body: some View {
+    Button {
+      beforeChange()
+      var next = store.book
+      guard next.groups.contains(where: { $0.id == group.id && !$0.archived }) else { return }
+      next.toggleCategoryPin(group.id)
+      _ = store.save(next)
+    } label: {
+      Image(systemName: pinned ? "pin.fill" : "pin")
+        .font(.body.weight(.medium))
+        .foregroundStyle(pinned ? brandAccent : Color.secondary)
+        .frame(width: 30, height: 30)
+        .background(pinned ? brandAccent.opacity(0.12) : Color.clear, in: Circle())
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityLabel((pinned ? "Unpin " : "Pin ") + group.name)
+      .accessibilityIdentifier(identifier)
   }
 }

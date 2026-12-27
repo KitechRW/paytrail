@@ -77,7 +77,7 @@ precondition(
 precondition(rides.startingMoto(ride) == nil)
 let nextRide = rides.motoRide(fare: "500", recipient: "002345", method: "MoMo Pay")!
 precondition(rides.startingMoto(nextRide)?.groups.count == rides.groups.count)
-rides.groups[rides.groups.count - 1].archived = true
+rides.groups[rides.groups.firstIndex(where: { $0.id == rides.motoCategoryID })!].archived = true
 precondition(rides.startingMoto(nextRide) == nil)
 print("Moto checks passed")
 
@@ -884,7 +884,7 @@ precondition(dining.name == "Dining out" && dining.id != commute.id)
 precondition(categoryBook.createCategory("dining out", parent: categoryFood.id) == nil)
 precondition(categoryBook.categoryMatches(parent: categoryFood.id, query: "DINING").map(\.id) == [dining.id])
 precondition(categoryBook.categoryMatches(parent: categoryTransport.id, query: "dining").map(\.id) == [commute.id])
-let newer = categoryBook.createCategory("Groceries", parent: categoryFood.id)!
+let newer = categoryBook.createCategory("Fresh groceries", parent: categoryFood.id)!
 let oldDate = Date(timeIntervalSince1970: 1000)
 categoryBook.entries = [
   Entry(amount: 1000, date: oldDate.addingTimeInterval(100), status: "Successful",
@@ -973,10 +973,94 @@ precondition(tagRestored.entries[2].tags == nil)
 var tagInvalid = tagRestored
 tagInvalid.entries[0].tags = ["#invalid"]
 precondition(!tagInvalid.valid)
-var tagPayment = candidate
+var tagPayment = paymentToBank
+tagPayment.date = outgoingReceipt.date.addingTimeInterval(-40)
 tagPayment.id = UUID()
 tagPayment.tags = ["work", "monthly"]
 let tagPending = correctedBook.startingQuick(tagPayment)!
 let tagLinked = tagPending.linkingRide(tagPayment.id, to: outgoingReceipt)!
 precondition(tagLinked.entries.first(where: { $0.id == tagPayment.id })?.tags == ["work", "monthly"])
 print("Tag normalization, filters, search, backup and receipt reconciliation checks passed")
+
+
+// Starter catalog and legacy migration preserve record IDs, amounts, tags,
+// custom/ambiguous categories, and both new and legacy pinned shortcuts.
+let freshCatalog = Ledger()
+precondition(freshCatalog.valid && freshCatalog.categoryCatalogVersion == Ledger.starterCategoryVersion)
+let freshHome = freshCatalog.options().first { $0.name == "Home" }!
+precondition(freshCatalog.options(freshHome.id).contains { $0.name == "Cooking fuel" })
+let freshPersonal = freshCatalog.options().first { $0.name == "Personal" }!
+precondition(freshCatalog.options(freshPersonal.id).contains { $0.name == "Hair & beauty" })
+precondition(freshCatalog.options(freshPersonal.id).contains { $0.name == "Hygiene" })
+precondition(!freshCatalog.options().contains { $0.name == "Family" || $0.name == "Bills" })
+
+let legacyFood = Grouping(name: "Food")
+let legacyHome = Grouping(name: "Home")
+let legacySoftware = Grouping(name: "Software")
+let legacyHosting = Grouping(name: "Hosting & domains")
+let legacyFees = Grouping(name: "Fees")
+let legacyFamily = Grouping(name: "Family")
+let legacyBills = Grouping(name: "Bills")
+let legacyTravel = Grouping(name: "Business travel")
+let legacyOther = Grouping(name: "Other")
+let legacyFamilyChild = Grouping(name: "Family support", parent: legacyFamily.id)
+let legacyCustom = Grouping(name: "Custom plan", parent: legacySoftware.id)
+let legacyBankFees = Grouping(name: "Bank fees", parent: legacyFees.id)
+let legacyElectricity = Grouping(name: "Electricity", parent: legacyBills.id)
+let legacyRoots = [legacyFood, legacyHome, legacySoftware, legacyHosting, legacyFees, legacyFamily,
+  legacyBills, legacyTravel, legacyOther, legacyFamilyChild, legacyCustom, legacyBankFees, legacyElectricity]
+var legacyBook = Ledger(groups: legacyRoots, categoryCatalogVersion: nil)
+let migratedAt = Date(timeIntervalSince1970: 5000)
+func legacyEntry(_ group: Grouping, child: Grouping? = nil, amount: Int = 1000, purpose: String) -> Entry {
+  Entry(amount: amount, date: migratedAt, status: "Successful", payee: "Test",
+    purpose: purpose, category: group.id, child: child?.id, tags: ["work"])
+}
+legacyBook.entries = [
+  legacyEntry(legacySoftware, amount: 500, purpose: "Software renewal"),
+  legacyEntry(legacySoftware, child: legacyCustom, purpose: "Custom plan"),
+  legacyEntry(legacyHosting, purpose: "Domain"),
+  legacyEntry(legacyFamily, purpose: "Unclear family expense"),
+  legacyEntry(legacyFamily, child: legacyFamilyChild, purpose: "Family support"),
+  legacyEntry(legacyFees, child: legacyBankFees, purpose: "Charges"),
+  legacyEntry(legacyBills, child: legacyElectricity, purpose: "Electricity")
+]
+legacyBook.categoryPins = [legacySoftware.id, legacyCustom.id, legacyFamily.id, legacyBankFees.id, legacyElectricity.id]
+legacyBook.savedActions = [PaymentPreset(legacyBook.entries[0])]
+legacyBook.pins = ["action|MTN MoMo|\(legacySoftware.id.uuidString)||software renewal"]
+precondition(legacyBook.valid)
+let migratedBook = legacyBook.migratingStarterCategories()!
+precondition(migratedBook.valid && migratedBook.categoryCatalogVersion == Ledger.starterCategoryVersion)
+precondition(migratedBook.entries.map(\.id) == legacyBook.entries.map(\.id))
+precondition(migratedBook.entries.map(\.amount) == legacyBook.entries.map(\.amount))
+precondition(migratedBook.entries.map(\.purpose) == legacyBook.entries.map(\.purpose))
+precondition(migratedBook.entries.map(\.tags) == legacyBook.entries.map(\.tags))
+precondition(migratedBook.entries.map(\.date) == legacyBook.entries.map(\.date))
+precondition(migratedBook.entries[1].category == legacySoftware.id && migratedBook.entries[1].child == legacyCustom.id)
+precondition(migratedBook.entries[3].category == legacyFamily.id && migratedBook.entries[3].child == nil)
+precondition(migratedBook.name(migratedBook.entries[0].category) == "Digital" &&
+  migratedBook.name(migratedBook.entries[0].child) == "Software")
+precondition(migratedBook.name(migratedBook.entries[2].category) == "Digital" &&
+  migratedBook.name(migratedBook.entries[2].child) == "Hosting & domains")
+precondition(migratedBook.name(migratedBook.entries[4].category) == "Giving")
+precondition(migratedBook.name(migratedBook.entries[5].child) == "Bank charges")
+precondition(migratedBook.name(migratedBook.entries[6].child) == "Electricity")
+precondition(migratedBook.options().first { $0.name == "Food" }?.id == legacyFood.id)
+precondition(migratedBook.options().first { $0.name == "Home" }?.id == legacyHome.id)
+precondition(migratedBook.groups.first { $0.id == legacyTravel.id }?.archived == true)
+precondition(migratedBook.groups.first { $0.id == legacyHosting.id }?.archived == true)
+precondition(migratedBook.groups.first { $0.id == legacyFamily.id }?.archived == false)
+let pinTargets = Set([migratedBook.entries[0].child!, legacyCustom.id, legacyFamily.id,
+  migratedBook.entries[5].child!, migratedBook.entries[6].child!])
+precondition(migratedBook.pinnedCategories == pinTargets)
+precondition(migratedBook.savedActions?.first?.id == legacyBook.savedActions?.first?.id)
+precondition(migratedBook.savedActions?.first?.child == migratedBook.entries[0].child)
+precondition(migratedBook.pins?.contains("action|MTN MoMo|\(migratedBook.entries[0].category!.uuidString)|\(migratedBook.entries[0].child!.uuidString)|software renewal") == true)
+let olderBackup = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(legacyBook))
+precondition(olderBackup.categoryCatalogVersion == nil)
+let recoveredCatalog = olderBackup.migratingStarterCategories()!
+precondition(recoveredCatalog.valid && recoveredCatalog.entries.map(\.id) == legacyBook.entries.map(\.id))
+let secondMigration = migratedBook.migratingStarterCategories()!
+precondition(secondMigration.groups.map(\.id) == migratedBook.groups.map(\.id))
+precondition(secondMigration.entries.map(\.category) == migratedBook.entries.map(\.category))
+precondition(secondMigration.pinnedCategories == migratedBook.pinnedCategories)
+print("Starter category migration, record and tag preservation, pin transfer and idempotency checks passed")

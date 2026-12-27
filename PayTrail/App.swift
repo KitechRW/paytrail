@@ -25,6 +25,15 @@ import SwiftUI
         let value = try JSONDecoder().decode(Ledger.self, from: snapshot.data)
         guard value.valid else { throw CocoaError(.fileReadCorruptFile) }
         book = value
+        if (value.categoryCatalogVersion ?? 0) < Ledger.starterCategoryVersion {
+          if let migrated = value.migratingStarterCategories() {
+            // Atomic SwiftData save. A failure retains the original snapshot and
+            // in-memory ledger; do not proceed with a partially migrated copy.
+            _ = save(migrated)
+          } else {
+            error = "Could not update default categories. Your existing records are unchanged."
+          }
+        }
       }
       UserDefaults.standard.removeObject(forKey: "sendingLine")
       ready = true

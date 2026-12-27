@@ -224,10 +224,35 @@ struct Ledger: Codable {
   var usdRate: Int?
   var exchangeRate: Int { usdRate ?? Self.defaultRate }
   var version = 1
-  var groups = [
-    "Food", "Transport", "Home", "Family", "Health", "Bills", "Hosting & domains", "Software",
-    "Business travel", "Fees", "Other",
-  ].map { Grouping(name: $0) }
+  static let starterCategoryVersion = 2
+  static let starterCatalog: [(String, [String])] = [
+    ("Food", ["Groceries", "Restaurants", "Drinks", "Snacks"]),
+    ("Transport", ["Moto", "Bus", "Taxi", "Fuel", "Parking", "Maintenance"]),
+    ("Home", ["Rent", "Electricity", "Water", "Cooking fuel", "Household supplies", "Furniture", "Maintenance"]),
+    ("Health", ["Consultation", "Medication", "Laboratory", "Dental", "Hospital"]),
+    ("Insurance", ["Health", "Vehicle", "Property", "Life"]),
+    ("Education", ["School fees", "Supplies", "Courses", "Books"]),
+    ("Giving", ["Tithes", "Offerings", "Gifts", "Family support", "Charity", "Social funds"]),
+    ("Personal", ["Clothing", "Footwear", "Hair & beauty", "Hygiene", "Laundry"]),
+    ("Care", ["Childcare", "Baby supplies", "Caregiving"]),
+    ("Digital", ["Airtime", "Data", "Internet", "Software", "Hosting & domains", "Subscriptions"]),
+    ("Leisure", ["Entertainment", "Sports", "Outings", "Holidays"]),
+    ("Work", ["Equipment", "Professional fees", "Office supplies"]),
+    ("Finance", ["Bank charges", "MoMo fees", "Loan interest", "Taxes", "Government services"]),
+    ("Other", ["Miscellaneous"]),
+  ]
+
+  static func makeStarterGroups() -> [Grouping] {
+    let roots = starterCatalog.map { Grouping(name: $0.0) }
+    let children = zip(roots, starterCatalog).flatMap { root, definition in
+      definition.1.map { Grouping(name: $0, parent: root.id) }
+    }
+    return roots + children
+  }
+
+  var groups = Ledger.makeStarterGroups()
+  // Missing in old backups. A migration is run once, never on each selection.
+  var categoryCatalogVersion: Int? = Ledger.starterCategoryVersion
   var entries = [Entry]()
   var templates = [String: String]()
   var extraTemplates: [NamedTemplate]?
@@ -1103,8 +1128,8 @@ struct PaymentPreset: Codable {
   let method: String
   let templateKey: String?
   let purpose: String
-  let category: UUID?
-  let child: UUID?
+  var category: UUID?
+  var child: UUID?
   let date: Date
   init(_ source: Entry) {
     id = UUID()
@@ -1752,5 +1777,152 @@ extension Ledger {
     guard Entry.validBKPin(pin), pinPreview(entry) == preview else { return nil }
     if entry.shortcutID == nil { return entry.bkPaymentURL(pin: pin) }
     return Self.shortcutURL(preview.replacingOccurrences(of: "{pin}", with: pin))
+  }
+}
+
+
+// Migrate only clearly equivalent legacy categories. Never infer an expense's
+// purpose from a broad legacy label or remove user-created categories.
+extension Ledger {
+  func migratingStarterCategories() -> Ledger? {
+    guard valid else { return nil }
+    guard (categoryCatalogVersion ?? 0) < Self.starterCategoryVersion else { return self }
+    var next = self
+    let originalPins = pinnedCategories
+
+    func find(_ name: String, parent: UUID?) -> Grouping? {
+      next.groups.first { $0.parent == parent && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+    @discardableResult func ensure(_ name: String, parent: UUID?) -> Grouping {
+      if let group = find(name, parent: parent) { return group }
+      let group = Grouping(name: name, parent: parent)
+      next.groups.append(group)
+      return group
+    }
+    for (name, children) in Self.starterCatalog {
+      let root = ensure(name, parent: nil)
+      if !root.archived {
+        for child in children { ensure(child, parent: root.id) }
+      }
+    }
+
+    typealias Destination = (root: UUID, child: UUID?)
+    var mapping = [UUID: Destination]()
+    func destination(_ rootName: String, _ childName: String? = nil) -> Destination? {
+      guard let root = find(rootName, parent: nil), !root.archived else { return nil }
+      if let childName {
+        guard let child = find(childName, parent: root.id), !child.archived else { return nil }
+        return (root.id, child.id)
+      }
+      return (root.id, nil)
+    }
+    func mapRoot(_ group: Grouping, to root: String, child: String? = nil) {
+      if let target = destination(root, child) { mapping[group.id] = target }
+    }
+    func mapChildren(_ group: Grouping, equivalents: [String: (String, String)]) {
+      for child in options(group.id) where !child.archived {
+        if let (rootName, childName) = equivalents[child.name.lowercased()],
+           let target = destination(rootName, childName) {
+          mapping[child.id] = target
+        }
+      }
+    }
+
+    let oldRoots = options().filter { !$0.archived }
+    for root in oldRoots {
+      switch root.name.lowercased() {
+      case "hosting & domains":
+        mapRoot(root, to: "Digital", child: "Hosting & domains")
+      case "software":
+        mapRoot(root, to: "Digital", child: "Software")
+      case "fees":
+        mapRoot(root, to: "Finance")
+        mapChildren(root, equivalents: [
+          "bank fees": ("Finance", "Bank charges"), "bank charges": ("Finance", "Bank charges"),
+          "momo fees": ("Finance", "MoMo fees"), "mobile money fees": ("Finance", "MoMo fees"),
+          "loan interest": ("Finance", "Loan interest"), "taxes": ("Finance", "Taxes"),
+          "government services": ("Finance", "Government services")
+        ])
+      case "family":
+        mapChildren(root, equivalents: [
+          "family support": ("Giving", "Family support"), "gifts": ("Giving", "Gifts"),
+          "tithes": ("Giving", "Tithes"), "offerings": ("Giving", "Offerings"),
+          "charity": ("Giving", "Charity"), "social funds": ("Giving", "Social funds")
+        ])
+      case "bills":
+        mapChildren(root, equivalents: [
+          "electricity": ("Home", "Electricity"), "water": ("Home", "Water"),
+          "rent": ("Home", "Rent"), "cooking fuel": ("Home", "Cooking fuel"),
+          "internet": ("Digital", "Internet"), "airtime": ("Digital", "Airtime"),
+          "data": ("Digital", "Data"), "subscriptions": ("Digital", "Subscriptions")
+        ])
+      default: break
+      }
+    }
+
+    // A root-only record maps only the root. Records linked to custom children
+    // do not accidentally lose their child even if the parent's name maps.
+    for index in next.entries.indices {
+      let entry = next.entries[index]
+      if let id = entry.child ?? entry.category, let target = mapping[id] {
+        next.entries[index].category = target.root
+        next.entries[index].child = target.child
+      }
+    }
+
+    func mappedPin(_ id: UUID) -> UUID {
+      guard let target = mapping[id] else { return id }
+      return target.child ?? target.root
+    }
+    next.categoryPins = Set(originalPins.map(mappedPin))
+    if let moto = next.motoCategoryID, let target = mapping[moto], let child = target.child {
+      next.motoCategoryID = child
+    }
+
+    // Old payment presets and pins may still exist in older backups.
+    next.savedActions = next.savedActions?.map { preset in
+      var value = preset
+      if let id = value.child ?? value.category, let target = mapping[id] {
+        value.category = target.root
+        value.child = target.child
+      }
+      return value
+    }
+    next.pins = next.pins.map { keys in
+      Set(keys.map { key in
+        var fields = key.split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 5, fields[0] == "action",
+          let id = UUID(uuidString: fields[3].isEmpty ? fields[2] : fields[3]),
+          let target = mapping[id] else { return key }
+        fields[2] = target.root.uuidString
+        fields[3] = target.child?.uuidString ?? ""
+        return fields.joined(separator: "|")
+      })
+    }
+
+    func hasReferences(_ id: UUID) -> Bool {
+      next.entries.contains { $0.category == id || $0.child == id } ||
+        next.pinnedCategories.contains(id) || next.motoCategoryID == id ||
+        (next.savedActions ?? []).contains { $0.category == id || $0.child == id }
+    }
+    // Archive (never delete) the superseded unused legacy nodes. Ambiguous
+    // categories with records or custom children remain available for review.
+    for index in next.groups.indices {
+      let group = next.groups[index]
+      if group.parent != nil && mapping[group.id] != nil && !hasReferences(group.id) {
+        next.groups[index].archived = true
+      }
+    }
+    let legacyNames: Set<String> = ["family", "bills", "hosting & domains", "software", "business travel", "fees"]
+    for index in next.groups.indices {
+      let group = next.groups[index]
+      if group.parent == nil && legacyNames.contains(group.name.lowercased()) &&
+          !hasReferences(group.id) &&
+          !next.groups.contains(where: { $0.parent == group.id && !$0.archived }) {
+        next.groups[index].archived = true
+      }
+    }
+    next.categoryCatalogVersion = Self.starterCategoryVersion
+    return next.valid ? next : nil
   }
 }
