@@ -15,6 +15,10 @@ final class PersonalCategoriesTests: XCTestCase {
     XCTAssertTrue(new.waitForExistence(timeout: 30))
     new.tap()
     let category = app.textFields["personal.category.search"]
+    let categoryToggle = app.buttons["personal.category.toggle"]
+    expose(categoryToggle, in: app)
+    XCTAssertFalse(category.exists)
+    categoryToggle.tap()
     expose(category, in: app)
     let addCategory = app.buttons["personal.category.inlineAdd"]
     XCTAssertFalse(addCategory.exists)
@@ -23,7 +27,11 @@ final class PersonalCategoriesTests: XCTestCase {
     category.typeText(String(name))
     XCTAssertTrue(addCategory.waitForExistence(timeout: 8))
     addCategory.tap()
+    XCTAssertFalse(category.exists)
     let subcategory = app.textFields["personal.subcategory.search"]
+    let subcategoryToggle = app.buttons["personal.subcategory.toggle"]
+    expose(subcategoryToggle, in: app)
+    subcategoryToggle.tap()
     expose(subcategory, in: app)
     let addSubcategory = app.buttons["personal.subcategory.inlineAdd"]
     XCTAssertFalse(addSubcategory.exists)
@@ -31,6 +39,7 @@ final class PersonalCategoriesTests: XCTestCase {
     subcategory.typeText("Test child")
     XCTAssertTrue(addSubcategory.waitForExistence(timeout: 8))
     addSubcategory.tap()
+    XCTAssertFalse(subcategory.exists)
 
     // The new category remains available in Quick Pay, without creating a sale.
     app.buttons["menu.0"].tap()
@@ -38,6 +47,10 @@ final class PersonalCategoriesTests: XCTestCase {
     expose(quickPay, in: app)
     quickPay.tap()
     XCTAssertTrue(app.navigationBars["Quick Pay"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["Customize"].exists)
+    expose(categoryToggle, in: app)
+    XCTAssertFalse(category.exists)
+    categoryToggle.tap()
     expose(category, in: app)
     category.tap()
     category.typeText(String(name))

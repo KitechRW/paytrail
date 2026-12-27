@@ -29,6 +29,7 @@ struct Editor: View {
   @Environment(\.dismiss) var dismiss
   @State private var classified = false
   @State private var timeKnown = false
+  @State private var detailPanel: PersonalDetailPanel?
   @State var item: Entry
   @State var amount: String
   @State var deleting = false
@@ -325,23 +326,24 @@ struct Editor: View {
         }
       }
       Section {
-        PersonalCategoryPicker(parent: nil, selected: item.category, allowsArchivedSelection: original != nil) { group in
+        PersonalCategoryPicker(parent: nil, selected: item.category,
+          expanded: panelBinding($detailPanel, .category), allowsArchivedSelection: original != nil) { group in
           field = nil
           if item.category != group?.id { item.child = nil }
           item.category = group?.id
         }
         if let c = item.category {
-          PersonalCategoryPicker(parent: c, selected: item.child, allowsNone: true,
+          PersonalCategoryPicker(parent: c, selected: item.child,
+            expanded: panelBinding($detailPanel, .subcategory), allowsNone: true,
             allowsArchivedSelection: original != nil) { group in
               field = nil
               item.child = group?.id
             }.id(c)
         }
+        PersonalTagPicker(tags: Binding(get: { item.tags ?? [] }, set: { item.tags = $0.isEmpty ? nil : $0 }),
+          expanded: panelBinding($detailPanel, .tags))
       } header: {
         Text("Categorize transaction")
-      }
-      Section {
-        PersonalTagPicker(tags: Binding(get: { item.tags ?? [] }, set: { item.tags = $0.isEmpty ? nil : $0 }))
       }
       Section("User-entered outcome") {
         Picker("Status", selection: $item.status) { ForEach(statuses, id: \.self) { Text($0) } }

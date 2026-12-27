@@ -12,6 +12,7 @@ struct QuickPayment: View {
   @State private var category: UUID?
   @State private var child: UUID?
   @State private var tags = [String]()
+  @State private var detailPanel: PersonalDetailPanel?
   @State private var selected = ""
   @State private var shortcutID: UUID?
   private var custom: PaymentShortcut? {
@@ -101,59 +102,58 @@ struct QuickPayment: View {
     return entry
   }
 
-  @State private var editingDetails = false
-
   private func selectCategory(_ group: Grouping) {
     if customPurpose?.clean.isEmpty == true { customPurpose = nil }
     category = group.parent ?? group.id
     child = group.parent == nil ? nil : group.id
   }
 
-  private func categoryRow(_ group: Grouping) -> some View {
+  private func pinnedShortcut(_ group: Grouping) -> some View {
     let active = (child ?? category) == group.id
-    return HStack(spacing: 4) {
+    return HStack(spacing: 0) {
       PersonalCategoryPinButton(group: group, identifier: "personal.shortcut.pin.\(group.id.uuidString)") {
         field = nil
       }
       Button {
         selectCategory(group)
         field = nil
+        detailPanel = nil
       } label: {
-        HStack(spacing: 4) {
-          Text(group.name).font(.subheadline.weight(active ? .bold : .regular))
-            .lineLimit(2)
-          Spacer(minLength: 2)
-          if active { Image(systemName: "checkmark").font(.caption.bold()) }
+        HStack(spacing: 6) {
+          VStack(alignment: .leading, spacing: 1) {
+            Text(group.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            if let parent = group.parent {
+              Text(store.book.name(parent)).font(.caption2)
+                .foregroundStyle(.secondary).lineLimit(1)
+            }
+          }
+          if active { Image(systemName: "checkmark.circle.fill").font(.caption.weight(.semibold)) }
         }
         .foregroundStyle(active ? brandAccent : Color.primary)
-        .frame(minHeight: 44).contentShape(Rectangle())
+        .padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
       }.buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
+    .background(active ? brandAccent.opacity(0.13) : Color(uiColor: .tertiarySystemGroupedBackground),
+                in: Capsule())
   }
 
   private var shortcuts: some View {
     let book = store.book
     let pinned = book.categoryShortcuts.filter { book.pinnedCategories.contains($0.id) }
-    return VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text("Purpose").font(.headline)
-        Text(purpose.isEmpty ? "Choose a category" : purpose)
-          .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-        Spacer()
-        Button(editingDetails ? "Done" : "Customize") {
-          field = nil
-          editingDetails.toggle()
-        }.font(.subheadline.bold()).frame(minHeight: 44)
-      }
+    return VStack(alignment: .leading, spacing: 5) {
+      Text("Payment details").font(.headline).padding(.vertical, 5)
       if !pinned.isEmpty {
-        Text("Pinned shortcuts").font(.caption.bold()).foregroundStyle(.secondary)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 0) {
-          ForEach(pinned) { group in categoryRow(group) }
-        }
+        Text("Pinned shortcuts").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(pinned) { group in pinnedShortcut(group) }
+          }
+        }.padding(.bottom, 5)
         Divider()
       }
-      PersonalCategoryPicker(parent: nil, selected: category, allowsPinning: true) { group in
+      PersonalCategoryPicker(parent: nil, selected: category,
+        expanded: panelBinding($detailPanel, .category), allowsPinning: true) { group in
         field = nil
         if let group {
           selectCategory(group)
@@ -164,27 +164,46 @@ struct QuickPayment: View {
       }
       if let selectedRoot = category, let root = book.options().first(where: { $0.id == selectedRoot && !$0.archived }) {
         Divider()
-        PersonalCategoryPicker(parent: root.id, selected: child, allowsNone: true, allowsPinning: true) { group in
+        PersonalCategoryPicker(parent: root.id, selected: child,
+          expanded: panelBinding($detailPanel, .subcategory), allowsNone: true, allowsPinning: true) { group in
           field = nil
           selectCategory(group ?? root)
         }.id(root.id)
       }
-      if editingDetails { presetControls }
       Divider()
-      PersonalTagPicker(tags: $tags)
+      purposeField
+      Divider()
+      PersonalTagPicker(tags: $tags, expanded: panelBinding($detailPanel, .tags))
     }.padding(.horizontal, 14).padding(.vertical, 8).tint(brandAccent)
       .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+      .onChange(of: field) { _, next in
+        if next == .purpose { detailPanel = nil }
+      }
   }
 
-  private var presetControls: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Divider()
-      LabeledContent("Purpose") {
-        TextField("Purpose", text: Binding(get: { purpose }, set: { customPurpose = $0 }))
-          .multilineTextAlignment(.trailing).focused($field, equals: .purpose)
-          .submitLabel(.done).accessibilityIdentifier("personal.quickPay.purpose")
+  private var purposeField: some View {
+    HStack(spacing: 10) {
+      Text("Purpose").font(.subheadline.weight(.semibold))
+      Spacer(minLength: 4)
+      TextField("Payment purpose", text: Binding(get: { purpose }, set: { customPurpose = $0 }))
+        .font(.subheadline).multilineTextAlignment(.trailing)
+        .focused($field, equals: .purpose).submitLabel(.done)
+        .accessibilityIdentifier("personal.quickPay.purpose")
+      if customPurpose != nil {
+        Button {
+          customPurpose = nil
+          field = nil
+        } label: {
+          Image(systemName: "arrow.uturn.backward.circle").font(.body)
+            .foregroundStyle(brandAccent).frame(width: 44, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel("Use category as purpose")
+      } else {
+        Button { field = .purpose } label: {
+          Image(systemName: "pencil").font(.body).foregroundStyle(brandAccent)
+            .frame(width: 44, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel("Edit purpose")
       }
-    }
+    }.frame(minHeight: 44)
   }
 
   private var recipientCard: some View {

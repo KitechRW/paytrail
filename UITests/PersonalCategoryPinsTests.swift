@@ -25,6 +25,10 @@ final class PersonalCategoryPinsTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Quick Pay"].waitForExistence(timeout: 8))
 
     let name = "PinTest" + String(UUID().uuidString.prefix(8))
+    XCTAssertFalse(app.buttons["Customize"].exists)
+    let categoryToggle = app.buttons["personal.category.toggle"]
+    expose(categoryToggle, in: app)
+    categoryToggle.tap()
     let category = app.textFields["personal.category.search"]
     expose(category, in: app)
     category.tap()
@@ -45,6 +49,9 @@ final class PersonalCategoryPinsTests: XCTestCase {
     unpin.tap()
     XCTAssertTrue(pin.waitForExistence(timeout: 8))
 
+    let subcategoryToggle = app.buttons["personal.subcategory.toggle"]
+    expose(subcategoryToggle, in: app)
+    subcategoryToggle.tap()
     let subcategory = app.textFields["personal.subcategory.search"]
     expose(subcategory, in: app)
     subcategory.tap()
@@ -52,6 +59,10 @@ final class PersonalCategoryPinsTests: XCTestCase {
     let addSubcategory = app.buttons["personal.subcategory.inlineAdd"]
     XCTAssertTrue(addSubcategory.waitForExistence(timeout: 8))
     addSubcategory.tap()
+    XCTAssertFalse(subcategory.exists)
+    let purpose = app.textFields["personal.quickPay.purpose"]
+    expose(purpose, in: app)
+    XCTAssertEqual(purpose.value as? String, "Cab")
 
     let subPin = inlinePin("Pin Cab", key: "subcategory", in: app)
     expose(subPin, in: app)

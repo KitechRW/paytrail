@@ -1,11 +1,22 @@
 import SwiftUI
 
+// Only one contextual panel is open within a Personal details card.
+enum PersonalDetailPanel: Equatable { case category, subcategory, tags }
+
+func panelBinding(_ selection: Binding<PersonalDetailPanel?>, _ panel: PersonalDetailPanel) -> Binding<Bool> {
+  Binding(get: { selection.wrappedValue == panel }, set: { open in
+    if open { selection.wrappedValue = panel }
+    else if selection.wrappedValue == panel { selection.wrappedValue = nil }
+  })
+}
+
 /// Personal-only contextual category selection. Search and browse use the same
 /// catalog, so the inline add action is shown only when there is no match.
 struct PersonalCategoryPicker: View {
   @EnvironmentObject private var store: Store
   let parent: UUID?
   let selected: UUID?
+  @Binding var expanded: Bool
   var allowsNone = false
   var allowsArchivedSelection = false
   var allowsPinning = false
@@ -35,42 +46,85 @@ struct PersonalCategoryPicker: View {
     return recent
   }
 
+  private var selectionLabel: String {
+    options.first(where: { $0.id == selected })?.name ?? (allowsNone ? "None" : "Choose")
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(title).font(.subheadline.weight(.semibold))
-        Spacer()
-        Text(selected.map { store.book.name($0) } ?? (allowsNone ? "None" : "Choose"))
-          .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+    VStack(alignment: .leading, spacing: 6) {
+      selectionHeader
+      if expanded {
+        searchBar
+        selectionResults
       }
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass")
-          .foregroundStyle(.secondary)
-        TextField("Search \(title.lowercased())", text: $query)
-          .textInputAutocapitalization(.words)
-          .autocorrectionDisabled()
-          .focused($searching).submitLabel(.done)
-          .onSubmit { searching = false }
-          .accessibilityIdentifier("personal.\(key).search")
-        if canAdd {
-          Button(action: add) {
-            Image(systemName: "plus.circle.fill").font(.title2.weight(.semibold))
-              .foregroundStyle(brandAccent).frame(width: 44, height: 44)
-          }.buttonStyle(.plain)
-            .accessibilityLabel("Add \(query.clean)")
-            .accessibilityIdentifier("personal.\(key).inlineAdd")
-        } else if !query.isEmpty {
-          Button {
-            query = ""
-          } label: {
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-              .frame(width: 44, height: 44)
-          }.buttonStyle(.plain).accessibilityLabel("Clear \(title.lowercased()) search")
+    }
+    .onChange(of: expanded) { _, open in
+      if !open { searching = false; query = ""; browsing = false }
+    }
+    .sheet(item: $editing, onDismiss: validateSelection) { group in
+      NavigationStack {
+        GroupForm(group: group) { _ in }
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Cancel") { editing = nil }
+            }
+          }
+      }
+    }
+  }
+
+  private var selectionHeader: some View {
+    HStack(spacing: 5) {
+      Button {
+        searching = false
+        withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+      } label: {
+        HStack(spacing: 10) {
+          Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+          Spacer(minLength: 6)
+          Text(selectionLabel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+          Image(systemName: expanded ? "chevron.up" : "chevron.down")
+            .font(.caption.weight(.semibold)).foregroundStyle(brandAccent)
+        }.frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+        .accessibilityLabel(title + ", " + selectionLabel)
+        .accessibilityIdentifier("personal.\(key).toggle")
+      if !expanded && allowsPinning && activeParent,
+         let group = options.first(where: { $0.id == selected && !$0.archived }) {
+        PersonalCategoryPinButton(group: group, identifier: "personal.\(key).pin.\(group.id.uuidString)") {
+          searching = false
         }
       }
-      .padding(.horizontal, 12).frame(minHeight: 44)
-      .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+  }
 
+  private var searchBar: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("Search \(title.lowercased())", text: $query)
+        .textInputAutocapitalization(.words).autocorrectionDisabled()
+        .focused($searching).submitLabel(.done)
+        .onSubmit { searching = false }
+        .accessibilityIdentifier("personal.\(key).search")
+      if canAdd {
+        Button(action: add) {
+          Image(systemName: "plus.circle.fill").font(.title2.weight(.semibold))
+            .foregroundStyle(brandAccent).frame(width: 44, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel("Add \(query.clean)")
+          .accessibilityIdentifier("personal.\(key).inlineAdd")
+      } else if !query.isEmpty {
+        Button { query = "" } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            .frame(width: 44, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel("Clear \(title.lowercased()) search")
+      }
+    }
+    .padding(.horizontal, 12).frame(minHeight: 44)
+    .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private var selectionResults: some View {
+    VStack(alignment: .leading, spacing: 6) {
       if query.clean.isEmpty {
         HStack {
           Text(browsing ? "All \(parent == nil ? "categories" : "subcategories")" : "Recent")
@@ -104,16 +158,6 @@ struct PersonalCategoryPicker: View {
       }
       if !query.clean.isEmpty && visible.count > 8 {
         Text("Refine your search to see more matches.").font(.caption).foregroundStyle(.secondary)
-      }
-    }
-    .sheet(item: $editing, onDismiss: validateSelection) { group in
-      NavigationStack {
-        GroupForm(group: group) { _ in }
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel") { editing = nil }
-            }
-          }
       }
     }
   }
@@ -158,6 +202,7 @@ struct PersonalCategoryPicker: View {
     searching = false
     query = ""
     browsing = false
+    expanded = false
     choose(group)
   }
 

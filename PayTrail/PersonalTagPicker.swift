@@ -4,7 +4,7 @@ import SwiftUI
 struct PersonalTagPicker: View {
   @EnvironmentObject private var store: Store
   @Binding var tags: [String]
-  @State private var expanded = false
+  @Binding var expanded: Bool
   @State private var browsing = false
   @State private var query = ""
   @FocusState private var searching: Bool
@@ -46,18 +46,20 @@ struct PersonalTagPicker: View {
         }.frame(minHeight: 40).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityIdentifier("personal.tags.toggle")
       if !tags.isEmpty {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], alignment: .leading, spacing: 8) {
-          ForEach(tags, id: \.self) { tag in
-            Button {
-              tags.removeAll { $0 == tag }
-            } label: {
-              HStack(spacing: 5) {
-                Text("#" + tag).font(.caption.weight(.medium)).lineLimit(1)
-                Image(systemName: "xmark.circle.fill").font(.caption2)
-              }.foregroundStyle(brandAccent).padding(.horizontal, 10)
-                .frame(minHeight: 36)
-                .background(brandAccent.opacity(0.11), in: Capsule())
-            }.buttonStyle(.plain).accessibilityLabel("Remove tag " + tag)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(tags, id: \.self) { tag in
+              Button {
+                tags.removeAll { $0 == tag }
+              } label: {
+                HStack(spacing: 5) {
+                  Text("#" + tag).font(.caption.weight(.medium)).lineLimit(1)
+                  Image(systemName: "xmark.circle.fill").font(.caption2)
+                }.foregroundStyle(brandAccent).padding(.horizontal, 10)
+                  .frame(minHeight: 36)
+                  .background(brandAccent.opacity(0.11), in: Capsule())
+              }.buttonStyle(.plain).accessibilityLabel("Remove tag " + tag)
+            }
           }
         }
       }
@@ -92,6 +94,9 @@ struct PersonalTagPicker: View {
             .font(.caption).foregroundStyle(.secondary)
         }
       }
+    }
+    .onChange(of: expanded) { _, open in
+      if !open { searching = false; query = ""; browsing = false }
     }
   }
 
