@@ -57,7 +57,7 @@ enum Statement {
         ink.setFill()
         ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 595, height: 78))
         line("PayTrail", 36, 24, 250, 24, true, .white)
-        line("Expense report   /   " + date, 340, 32, 230, 12, true, .white)
+        line("Personal report   /   " + date, 340, 32, 230, 12, true, .white)
         line(
           "PayTrail-generated record • User entered • No provider verification", 36, 803, 455, 10,
           false, gray)
@@ -85,14 +85,18 @@ enum Statement {
       let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(
         \.cost
       ).reduce(0, +)
-      let total = rows.map(\.spending).reduce(0, +)
-      for (x, label, value) in [
-        (36, "NET SPENDING", rows.map(\.netSpending).reduce(0, +)), (305, "PENDING EXPENSES", pending),
+      let insights = PersonalCashflowTotals(rows: rows)
+      let total = insights.grossSpending
+      for (leftLabel, leftValue, rightLabel, rightValue) in [
+        ("INCOME", insights.income, "GROSS SPENDING", total),
+        ("NET SPENDING", insights.netSpending, "PENDING EXPENSES", pending),
       ] {
-        line(label, CGFloat(x), y, 253, 10, true, gray)
-        line(money(value), CGFloat(x), y + 17, 253, 17, true, ink)
+        line(leftLabel, 36, y, 253, 10, true, gray)
+        line(money(leftValue), 36, y + 17, 253, 17, true, ink)
+        line(rightLabel, 305, y, 253, 10, true, gray)
+        line(money(rightValue), 305, y + 17, 253, 17, true, ink)
+        y += 49
       }
-      y += 49
       line(
         "Includes " + money(rows.map(\.expenseFees).reduce(0, +))
           + " in fees. Returned " + money(rows.map(\.moneyBack).reduce(0, +)), 36, y, 520, 11, false, gray)

@@ -6,9 +6,9 @@ Development happens on [develop](https://github.com/KitechRW/paytrail/tree/devel
 
 ## Use the ledger
 
-PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Net spending includes successful expenses and transfer fees, less refunds and reversals. Tap a category to inspect the supporting entries.
+PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Net spending includes successful expenses and transfer fees, less refunds and reversals. Tap a category or subcategory in Insights to inspect its supporting transactions.
 
-No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. Use Export PDF in Overview or Transactions to save the filtered report. Reports abbreviate long labels and omit receipts, references and notes. JSON is reserved for backup and restore in Settings. Choose On My iPhone for offline access.
+No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. Use Export PDF in Overview, Transactions or Insights to save the filtered report, including income and spending totals. Reports abbreviate long labels and omit receipts, references and notes. JSON is reserved for backup and restore in Settings. Choose On My iPhone for offline access.
 
 ### Privacy and accounting
 
@@ -74,7 +74,7 @@ The parser runs locally and does not authenticate the sender. Never pass PINs, p
 
 ## Moto transactions
 
-Select Transport → Moto under Quick Pay → Customize if you have created that subcategory. Check the selected method, enter the driver’s phone number or merchant code and choose a fare. Pay saves a pending expense before opening Phone. If you cancel the call, mark the ride Cancelled or leave it Pending for reconciliation.
+Select Transport → Moto using Quick Pay’s category and subcategory pickers; create Moto inline if needed. Check the selected method, enter the driver’s phone number or merchant code and choose a fare. Pay saves a pending expense before opening Phone. If you cancel the call, mark the ride Cancelled or leave it Pending for reconciliation.
 
 
 Paste a confirmation on the pending Moto screen, from New or through Shortcuts. A matching pending or successful ride can be updated after review. The payment method, outgoing amount and normalized recipient must agree, and the SMS timestamp must be within two minutes before or thirty minutes after the ride record. Check the suggested ride before confirming. The ledger keeps its original ID, receipt and classification. Choose a different transaction only for a genuinely separate payment.
@@ -133,9 +133,9 @@ Under the balances, tap Paste SMS to review a copied confirmation or Quick Pay t
 
 Quick Pay shows compatible payment methods as you enter a recipient. Choose a method to use its default template or tap Change template for alternatives. Set defaults in Settings → Payment templates.
 
-Quick Pay lists pinned categories separately from frequently used categories. Tap Customize to pin or unpin the selected category, or swipe right on a transaction. Choosing a category preserves the payment method, funding source, template, recipient, amount and any custom purpose. Old template-specific pins for the same category appear once. JSON backups include category pins.
+Quick Pay and New transaction use contextual category and subcategory pickers. Recent choices come first; use Browse all or search within the selected category. If the search has no match, tap the inline plus to create and select the new name. The plus stays hidden for matching names, including archived ones; use the pencil in search or Browse all to rename, archive, restore or remove categories. Subcategories belong to the selected category. Quick Pay keeps pinned shortcuts; tap Customize to pin or unpin the selected category, or swipe right on a transaction. Choosing a category preserves the payment method, funding source, template, recipient, amount and any custom purpose. Old template-specific pins for the same category appear once. JSON backups include categories and pins.
 
-Today and Yesterday follow device-local dates. This week and Last week start on Monday. Touch the spending chart to inspect a time interval. PDF reports use the selected period and filters.
+Today and Yesterday follow device-local dates. This week and Last week start on Monday. Overview keeps the account and spending snapshot, payment actions and recent records. Open Insights for the interactive gross-spending chart, income versus expenses, category/subcategory breakdown and six-month comparison. Monthly comparison uses the same non-period filters; the current month is through today and previous months are complete. Touch the trend chart to inspect a time interval. PDF reports use the selected period and filters.
 
 ### Payment references
 

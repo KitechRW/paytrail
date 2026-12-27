@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: swiftc PayTrail/Ledger.swift Tests/main.swift -o /tmp/check && /tmp/check
+      - run: swiftc PayTrail/Ledger.swift PayTrail/PersonalInsightsData.swift Tests/main.swift -o /tmp/check && /tmp/check
   build:
     concurrency:
       group: ios-package-${{ github.ref }}
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: swiftc PayTrail/Ledger.swift Tests/main.swift -o /tmp/check && /tmp/check
+      - run: swiftc PayTrail/Ledger.swift PayTrail/PersonalInsightsData.swift Tests/main.swift -o /tmp/check && /tmp/check
       - name: Verify password-protected backup round trip
         run: swiftc PayTrail/ProtectedBackup.swift Tests/BackupCheck.swift -o /tmp/backup-check && /tmp/backup-check
       - name: Generate project with verified universal XcodeGen

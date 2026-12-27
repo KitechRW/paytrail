@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 
 struct RecentRecipients: View {
   @AppStorage("maskNumbers") private var mask = true
@@ -30,7 +31,6 @@ struct Editor: View {
   @State private var timeKnown = false
   @State var item: Entry
   @State var amount: String
-  @State var adding: Grouping?
   @State var deleting = false
   @State var photo: PhotosPickerItem?
   @State var problem = ""
@@ -54,24 +54,6 @@ struct Editor: View {
     return store.book.eKashDirection(item.reference)
   }
   var original: Entry? { store.book.entries.first { $0.id == item.id } }
-
-  func selection(_ parent: UUID?, _ id: Binding<UUID?>) -> some View {
-    let title = parent == nil ? "Category" : "Subcategory"
-    return Group {
-      Picker(title, selection: id) {
-        Text(parent == nil ? "Choose" : "None").tag(UUID?.none)
-        ForEach(store.book.options(parent).filter { !$0.archived || $0.id == id.wrappedValue }) {
-          g in
-          Text(g.name).tag(Optional(g.id))
-        }
-      }
-      Button {
-        adding = Grouping(name: "", parent: parent)
-      } label: {
-        Label("Create " + title.lowercased(), systemImage: "plus")
-      }
-    }
-  }
 
   private func convertedEntry(_ rate: Int) -> String {
     var preview = item
@@ -343,8 +325,20 @@ struct Editor: View {
         }
       }
       Section {
-        selection(nil, $item.category)
-        if let c = item.category { selection(c, $item.child) }
+        PersonalCategoryPicker(parent: nil, selected: item.category, allowsArchivedSelection: original != nil) { group in
+          field = nil
+          if item.category != group?.id { item.child = nil }
+          item.category = group?.id
+        }
+        if let c = item.category {
+          PersonalCategoryPicker(parent: c, selected: item.child, allowsNone: true,
+            allowsArchivedSelection: original != nil) { group in
+              field = nil
+              item.child = group?.id
+            }.id(c)
+        }
+      } header: {
+        Text("Categorize transaction")
       }
       Section("User-entered outcome") {
         Picker("Status", selection: $item.status) { ForEach(statuses, id: \.self) { Text($0) } }
@@ -402,7 +396,10 @@ struct Editor: View {
           Image(systemName: "chevron.down")
         }.disabled(field == .notes).accessibilityLabel("Next field")
         Spacer()
-        Button("Done") { field = nil }.bold().accessibilityIdentifier("editorDone")
+        Button("Done") {
+          field = nil
+          UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }.bold().accessibilityIdentifier("editorDone")
       }
     }
     .onAppear {
@@ -417,7 +414,6 @@ struct Editor: View {
     }
     .onChange(of: item.reference) { if original == nil { item.direction = defaultDirection } }
     .onChange(of: item.method) { if original == nil { item.direction = defaultDirection } }
-    .onChange(of: item.category) { item.child = nil }
     .task(id: photo) {
       guard let photo else { return }
       guard let bytes = try? await photo.loadTransferable(type: Data.self),
@@ -428,11 +424,6 @@ struct Editor: View {
         return
       }
       if !Task.isCancelled { item.receipt = data }
-    }
-    .editorDestination($adding) { g in
-      GroupForm(group: g) { created in
-        if created.parent == nil { item.category = created.id } else { item.child = created.id }
-      }
     }
     .alert(
       "Check transaction",
@@ -454,48 +445,6 @@ struct Editor: View {
   }
 }
 
-struct Categories: View {
-  @EnvironmentObject var store: Store
-  let parent: UUID?
-  @State var editing: Grouping?
-  var body: some View {
-    let groups = store.book.options(parent)
-    List {
-      ForEach(groups) { g in
-        HStack {
-          if parent == nil {
-            NavigationLink(g.name + (g.archived ? " (archived)" : "")) { Categories(parent: g.id) }
-          } else {
-            Text(g.name + (g.archived ? " (archived)" : ""))
-            Spacer()
-          }
-          Button {
-            editing = g
-          } label: {
-            Image(systemName: "pencil.circle").frame(width: 44, height: 44)
-          }
-          .buttonStyle(.borderless).accessibilityLabel("Edit " + g.name)
-        }
-      }.onMove { from, to in
-        var b = store.book
-        var ordered = groups
-        ordered.move(fromOffsets: from, toOffset: to)
-        b.groups.removeAll { $0.parent == parent }
-        b.groups += ordered
-        store.save(b)
-      }
-      Button {
-        editing = Grouping(name: "", parent: parent)
-      } label: {
-        Label(parent == nil ? "Add category" : "Add subcategory", systemImage: "plus")
-      }
-    }.navigationTitle(parent == nil ? "Categories" : store.book.name(parent))
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { EditButton() }
-      .editorDestination($editing) { g in GroupForm(group: g) { _ in } }
-  }
-}
-
 struct GroupForm: View {
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
@@ -508,8 +457,9 @@ struct GroupForm: View {
     _group = State(initialValue: group)
     self.selected = selected
   }
-  func apply(_ b: Ledger) {
+  func apply(_ b: Ledger, selecting: Bool = false) {
     if store.save(b) {
+      if selecting { selected(group) }
       dismiss()
     } else {
       issue = "Check for blank or duplicate names, including moved subcategories."
@@ -534,8 +484,7 @@ struct GroupForm: View {
           } else {
             next.groups.append(group)
           }
-          if next.valid { selected(group) }
-          apply(next)
+          apply(next, selecting: true)
         }
         if exists {
           Section {

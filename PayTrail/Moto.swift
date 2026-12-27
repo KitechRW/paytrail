@@ -128,14 +128,12 @@ struct QuickPayment: View {
 
   private var shortcuts: some View {
     let book = store.book
-    let ids = book.pinnedCategories
-    let groups = book.categoryShortcuts
-    let pinned = groups.filter { ids.contains($0.id) }
-    let frequent = groups.filter { !ids.contains($0.id) }
-    return VStack(alignment: .leading, spacing: 4) {
+    let pinned = book.categoryShortcuts.filter { book.pinnedCategories.contains($0.id) }
+    return VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("Category").font(.headline)
-        Text(book.name(child ?? category)).font(.subheadline).foregroundStyle(.secondary)
+        Text("Purpose").font(.headline)
+        Text(purpose.isEmpty ? "Choose a category" : purpose)
+          .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         Spacer()
         Button(editingDetails ? "Done" : "Customize") {
           field = nil
@@ -143,53 +141,44 @@ struct QuickPayment: View {
         }.font(.subheadline.bold()).frame(minHeight: 44)
       }
       if !pinned.isEmpty {
-        Divider()
-        Text("Pinned").font(.caption.bold()).foregroundStyle(.secondary)
+        Text("Pinned shortcuts").font(.caption.bold()).foregroundStyle(.secondary)
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 16)], spacing: 0) {
           ForEach(pinned) { group in categoryRow(group, pinned: true) }
         }
-      }
-      if !frequent.isEmpty {
         Divider()
-        Text("Frequently used").font(.caption.bold()).foregroundStyle(.secondary)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 16)], spacing: 0) {
-          ForEach(Array(frequent.prefix(editingDetails ? frequent.count : 4))) { group in
-            categoryRow(group, pinned: false)
-          }
+      }
+      PersonalCategoryPicker(parent: nil, selected: category) { group in
+        field = nil
+        if let group {
+          selectCategory(group)
+        } else {
+          let previous = store.book.name(child ?? category)
+          if purpose == previous { purpose = "" }
+          category = nil
+          child = nil
         }
       }
+      if let selectedRoot = category, let root = book.options().first(where: { $0.id == selectedRoot && !$0.archived }) {
+        Divider()
+        PersonalCategoryPicker(parent: root.id, selected: child, allowsNone: true) { group in
+          field = nil
+          selectCategory(group ?? root)
+        }.id(root.id)
+      }
       if editingDetails { presetControls }
-    }.padding(.horizontal, 14).padding(.vertical, 6).tint(brandAccent)
+    }.padding(.horizontal, 14).padding(.vertical, 8).tint(brandAccent)
       .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
   }
 
   private var presetControls: some View {
     let book = store.book
     return VStack(alignment: .leading, spacing: 12) {
+      Divider()
       LabeledContent("Purpose") {
         TextField("Purpose", text: $purpose).multilineTextAlignment(.trailing).focused(
           $field, equals: .purpose
         ).submitLabel(.done)
       }
-      LabeledContent("Category") {
-        Menu {
-          ForEach(book.options().filter { !$0.archived }) { group in
-            Button(group.name) {
-              selectCategory(group)
-            }
-            ForEach(book.options(group.id).filter { !$0.archived }) { sub in
-              Button(group.name + " · " + sub.name) {
-                selectCategory(sub)
-              }
-            }
-          }
-        } label: {
-          Text(
-            [book.name(category), book.name(child)].filter { !$0.isEmpty }.joined(separator: " · ")
-              + " ⌄")
-        }
-      }
-      Divider()
       if let id = child ?? category {
         let saved = book.pinnedCategories.contains(id)
         Button {

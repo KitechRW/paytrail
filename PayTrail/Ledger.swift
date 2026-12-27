@@ -233,6 +233,41 @@ struct Ledger: Codable {
   var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
+
+  // Contextual category selection never offers archived groups as new choices.
+  func categoryMatches(parent: UUID?, query: String) -> [Grouping] {
+    let term = query.clean
+    return options(parent).filter { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) }
+  }
+
+  func recentCategories(parent: UUID?, limit: Int = 4) -> [Grouping] {
+    guard limit > 0 else { return [] }
+    if let parent, !options().contains(where: { $0.id == parent && !$0.archived }) { return [] }
+    let available = options(parent).filter { !$0.archived }
+    let lookup = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
+    var seen = Set<UUID>()
+    var result = [Grouping]()
+    for entry in trackedEntries.sorted(by: { $0.date > $1.date }) {
+      guard ["Successful", "Pending"].contains(entry.status),
+        parent == nil || entry.category == parent,
+        let id = parent == nil ? entry.category : entry.child,
+        let group = lookup[id], seen.insert(id).inserted else { continue }
+      result.append(group)
+      if result.count >= limit { break }
+    }
+    return result
+  }
+
+  @discardableResult mutating func createCategory(_ name: String, parent: UUID?) -> Grouping? {
+    let cleaned = name.clean
+    guard !cleaned.isEmpty,
+      !options(parent).contains(where: { $0.name.localizedCaseInsensitiveCompare(cleaned) == .orderedSame }),
+      parent == nil || options().contains(where: { $0.id == parent && !$0.archived }) else { return nil }
+    let group = Grouping(name: cleaned, parent: parent)
+    groups.append(group)
+    return group
+  }
+
   static func phoneURL(_ code: String) -> URL? {
     if code == "*334#" { return URL(string: "tel:*334%23") }
     guard code.hasPrefix("*182*"), code.count <= 182, code == code.clean,

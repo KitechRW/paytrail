@@ -6,7 +6,7 @@ struct BottomMenu: View {
   @Environment(\.colorScheme) private var scheme
   private let items = [
     ("Overview", "chart.pie.fill"), ("Transactions", "list.bullet"),
-    ("New", "plus"), ("Categories", "square.grid.2x2.fill"), ("Settings", "gearshape.fill"),
+    ("New", "plus"), ("Insights", "chart.bar.xaxis"), ("Settings", "gearshape.fill"),
   ]
 
   var body: some View {

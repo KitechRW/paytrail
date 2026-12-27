@@ -869,3 +869,70 @@ let customBK = pinItem.payment("0700000000", amount: "900")!
 precondition(customBK.isBKQuick && pinBook.quickDial(customBK)?.url == nil)
 precondition(pinBook.confirmedURL(customBK, preview: pinBook.pinPreview(customBK)!, pin: testBKPin) == bkPending.bkPaymentURL(pin: testBKPin))
 print("PIN placeholder, confirmation, template changes and backup checks passed")
+
+
+// Personal category search, creation, scoping, and recency.
+var categoryBook = Ledger()
+let categoryFood = categoryBook.options().first { $0.name == "Food" }!
+let categoryTransport = categoryBook.options().first { $0.name == "Transport" }!
+precondition(categoryBook.createCategory(" food ", parent: nil) == nil)
+precondition(categoryBook.createCategory("   ", parent: nil) == nil)
+precondition(categoryBook.createCategory("Invalid", parent: UUID()) == nil)
+let dining = categoryBook.createCategory(" Dining out ", parent: categoryFood.id)!
+let commute = categoryBook.createCategory("Dining out", parent: categoryTransport.id)!
+precondition(dining.name == "Dining out" && dining.id != commute.id)
+precondition(categoryBook.createCategory("dining out", parent: categoryFood.id) == nil)
+precondition(categoryBook.categoryMatches(parent: categoryFood.id, query: "DINING").map(\.id) == [dining.id])
+precondition(categoryBook.categoryMatches(parent: categoryTransport.id, query: "dining").map(\.id) == [commute.id])
+let newer = categoryBook.createCategory("Groceries", parent: categoryFood.id)!
+let oldDate = Date(timeIntervalSince1970: 1000)
+categoryBook.entries = [
+  Entry(amount: 1000, date: oldDate.addingTimeInterval(100), status: "Successful",
+    payee: "Test", purpose: "Groceries", category: categoryFood.id, child: newer.id),
+  Entry(amount: 1000, date: oldDate, status: "Successful",
+    payee: "Test", purpose: "Dining", category: categoryFood.id, child: dining.id),
+  Entry(amount: 1000, date: oldDate.addingTimeInterval(200), status: "Pending",
+    payee: "Test", purpose: "Commute", category: categoryTransport.id, child: commute.id)
+]
+precondition(categoryBook.recentCategories(parent: nil).map(\.id) == [categoryTransport.id, categoryFood.id])
+precondition(categoryBook.recentCategories(parent: categoryFood.id).map(\.id) == [newer.id, dining.id])
+precondition(categoryBook.recentCategories(parent: categoryFood.id, limit: 1).map(\.id) == [newer.id])
+categoryBook.groups[categoryBook.groups.firstIndex(where: { $0.id == categoryFood.id })!].archived = true
+precondition(categoryBook.createCategory("Other food", parent: categoryFood.id) == nil)
+precondition(categoryBook.recentCategories(parent: categoryFood.id).isEmpty)
+precondition(categoryBook.categoryMatches(parent: nil, query: "food").first?.archived == true)
+precondition(categoryBook.valid)
+let categoryRestored = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(categoryBook))
+precondition(categoryRestored.valid && categoryRestored.name(dining.id) == "Dining out")
+print("Contextual category search, recency, duplicate prevention and backup checks passed")
+
+let cashflowRows = [
+  Entry(amount: 10_000, status: "Successful", direction: "Income"),
+  Entry(amount: 5_000, status: "Successful", direction: "Transfer in"),
+  Entry(amount: 3_000, status: "Successful", direction: "Transfer", fee: 100),
+  Entry(amount: 2_000, status: "Successful", direction: "Expense", fee: 50),
+  Entry(amount: 500, status: "Successful", direction: "Refund"),
+  Entry(amount: 250, status: "Successful", direction: "Reversal"),
+  Entry(amount: 60_000, status: "Pending", direction: "Income")
+]
+let cashflow = PersonalCashflowTotals(rows: cashflowRows)
+precondition(cashflow.income == 10_000 && cashflow.grossSpending == 2_150)
+precondition(cashflow.returned == 750 && cashflow.netSpending == 1_400)
+var insightCalendar = Calendar(identifier: .gregorian)
+insightCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+func insightDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
+  insightCalendar.date(from: DateComponents(year: year, month: month, day: day))!
+}
+let insightNow = insightDate(2026, 1, 15)
+let monthEntries = [
+  Entry(amount: 600, date: insightDate(2025, 8, 2), status: "Successful"),
+  Entry(amount: 3000, date: insightDate(2025, 12, 31), status: "Successful", direction: "Income"),
+  Entry(amount: 800, date: insightNow, status: "Successful"),
+  Entry(amount: 900, date: insightDate(2026, 1, 16), status: "Successful")
+]
+let monthPoints = PersonalInsightsData.monthlyComparison(monthEntries, through: insightNow,
+  now: insightNow, calendar: insightCalendar)
+precondition(monthPoints.map { $0.totals.grossSpending } == [600, 0, 0, 0, 0, 800])
+precondition(monthPoints.map { $0.totals.income } == [0, 0, 0, 0, 3000, 0])
+precondition(monthPoints.last?.isCurrentMonth == true)
+print("Personal insights income, spending and monthly comparison checks passed")
