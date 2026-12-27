@@ -936,3 +936,47 @@ precondition(monthPoints.map { $0.totals.grossSpending } == [600, 0, 0, 0, 0, 80
 precondition(monthPoints.map { $0.totals.income } == [0, 0, 0, 0, 3000, 0])
 precondition(monthPoints.last?.isCurrentMonth == true)
 print("Personal insights income, spending and monthly comparison checks passed")
+
+
+// Reusable Personal tags remain independent of category IDs and payment routes.
+precondition(PersonalTag.normalized(" #Family ") == "family")
+precondition(PersonalTag.normalized("Airport ride") == "airport-ride")
+precondition(PersonalTag.normalized("##invalid") == nil)
+precondition(PersonalTag.normalized(String(repeating: "a", count: 33)) == nil)
+precondition(!PersonalTag.valid(["family", "family"]))
+precondition(!PersonalTag.valid(["Family"]))
+var tagBook = Ledger()
+let tagFood = tagBook.groups[0].id
+let tagTransport = tagBook.groups[1].id
+let tagNow = Date()
+tagBook.entries = [
+  Entry(amount: 500, date: tagNow, payee: "Market", purpose: "Groceries",
+    category: tagFood, tags: ["family", "monthly"]),
+  Entry(amount: 1000, date: tagNow.addingTimeInterval(-60), payee: "Taxi", purpose: "Taxi",
+    category: tagTransport, tags: ["family", "work"]),
+  Entry(amount: 1000, date: tagNow.addingTimeInterval(-120), payee: "Cafe", purpose: "Food",
+    category: tagFood)
+]
+precondition(tagBook.valid)
+precondition(tagBook.availableTags == ["family", "monthly", "work"])
+precondition(tagBook.recentTags == ["family", "monthly", "work"])
+var tagFilter = Filters(period: "All time")
+tagFilter.tag = "family"
+precondition(tagFilter.select(tagBook.entries).count == 2)
+tagFilter.category = tagTransport
+precondition(tagFilter.select(tagBook.entries).count == 1)
+tagFilter.tag = ""; tagFilter.category = nil; tagFilter.query = "#monthly"
+precondition(tagFilter.select(tagBook.entries).map(\.id) == [tagBook.entries[0].id])
+let tagRestored = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(tagBook))
+precondition(tagRestored.valid && tagRestored.entries[0].tags == ["family", "monthly"])
+precondition(tagRestored.entries[2].tags == nil)
+var tagInvalid = tagRestored
+tagInvalid.entries[0].tags = ["#invalid"]
+precondition(!tagInvalid.valid)
+var tagPayment = candidate
+tagPayment.id = UUID()
+tagPayment.tags = ["work", "monthly"]
+let tagPending = correctedBook.startingQuick(tagPayment)!
+let tagLinked = tagPending.linkingRide(tagPayment.id, to: outgoingReceipt)!
+precondition(tagLinked.entries.first(where: { $0.id == tagPayment.id })?.tags == ["work", "monthly"])
+print("Tag normalization, filters, search, backup and receipt reconciliation checks passed")

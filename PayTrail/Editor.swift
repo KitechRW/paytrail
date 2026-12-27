@@ -340,6 +340,9 @@ struct Editor: View {
       } header: {
         Text("Categorize transaction")
       }
+      Section {
+        PersonalTagPicker(tags: Binding(get: { item.tags ?? [] }, set: { item.tags = $0.isEmpty ? nil : $0 }))
+      }
       Section("User-entered outcome") {
         Picker("Status", selection: $item.status) { ForEach(statuses, id: \.self) { Text($0) } }
         TextField("Notes", text: $item.notes, axis: .vertical).focused($field, equals: .notes)

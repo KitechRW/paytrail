@@ -10,6 +10,7 @@ struct QuickPayment: View {
   @State private var purpose = ""
   @State private var category: UUID?
   @State private var child: UUID?
+  @State private var tags = [String]()
   @State private var selected = ""
   @State private var shortcutID: UUID?
   private var custom: PaymentShortcut? {
@@ -95,6 +96,7 @@ struct QuickPayment: View {
     entry.payee = entry.reference
     entry.category = category
     entry.child = child
+    entry.tags = tags.isEmpty ? nil : tags
     return entry
   }
 
@@ -166,6 +168,8 @@ struct QuickPayment: View {
         }.id(root.id)
       }
       if editingDetails { presetControls }
+      Divider()
+      PersonalTagPicker(tags: $tags)
     }.padding(.horizontal, 14).padding(.vertical, 8).tint(brandAccent)
       .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
   }

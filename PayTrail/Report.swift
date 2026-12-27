@@ -78,7 +78,7 @@ enum Statement {
       let scope = [
         range, filters.account, filters.direction, paymentLabel(filters.method), filters.status,
         book.name(filters.category),
-        book.name(filters.child), filters.query,
+        book.name(filters.child), filters.tag.isEmpty ? "" : "#" + filters.tag, filters.query,
       ].filter { !$0.isEmpty }
       line(scope.joined(separator: " · "), 36, y, 523, 12, true, gray)
       y += 35
@@ -136,6 +136,7 @@ enum Statement {
           [
             entry.fee.map { "Fee " + money($0) } ?? "", book.name(entry.category),
             book.name(entry.child), entry.purpose,
+            (entry.tags ?? []).map { "#" + $0 }.joined(separator: " "),
           ].filter { !$0.isEmpty }
             .joined(separator: "  /  "), 36, y + 37, 523, 11, false, gray)
         y += 55

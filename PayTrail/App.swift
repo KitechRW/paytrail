@@ -285,7 +285,7 @@ struct Controls: View {
       }
       DisclosureGroup(
         "Filters"
-          + (f.account + f.method + f.status + f.direction + store.book.name(f.category) == ""
+          + (f.account + f.method + f.status + f.direction + f.tag + store.book.name(f.category) == ""
             ? "" : " • Active")
       ) {
         Picker("Account", selection: Binding(get: { f.account }, set: { f.selectAccount($0) })) {
@@ -317,6 +317,17 @@ struct Controls: View {
             ForEach(store.book.options(c)) { Text($0.name).tag(Optional($0.id)) }
           }
         }
+        if !store.book.availableTags.isEmpty || !f.tag.isEmpty {
+          Picker("Tag", selection: $f.tag) {
+            Text("All").tag("")
+            ForEach(store.book.availableTags, id: \.self) { tag in
+              Text("#" + tag).tag(tag)
+            }
+            if !f.tag.isEmpty && !store.book.availableTags.contains(f.tag) {
+              Text("#" + f.tag).tag(f.tag)
+            }
+          }.accessibilityIdentifier("personal.filters.tag")
+        }
         Button("Reset filters") { f = Filters() }
       }
     }
@@ -342,6 +353,10 @@ struct EntryRow: View {
         [store.book.name(entry.category), store.book.name(entry.child), entry.paymentTitle].filter {
           !$0.isEmpty
         }.joined(separator: " · "))
+      if let tags = entry.tags, !tags.isEmpty {
+        Text(tags.map { "#" + $0 }.joined(separator: "  "))
+          .font(.caption.weight(.medium)).foregroundStyle(brandAccent).lineLimit(2)
+      }
       HStack {
         Text(entry.date, style: .date)
         Spacer()
@@ -387,7 +402,7 @@ struct History: View {
         }
       }
     }.navigationTitle("Transactions").navigationBarTitleDisplayMode(.inline).toolbar { ReportButton(filters: filters) }.searchable(
-      text: $filters.query, prompt: "Payee, reference, ID or MoMo code")
+      text: $filters.query, prompt: "Payee, reference, code or tag")
   }
 }
 

@@ -9,6 +9,26 @@ extension String {
   var clean: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
+enum PersonalTag {
+  static let maxCount = 12
+  // Tags are case insensitive and stored without a leading #.
+  static func normalized(_ input: String) -> String? {
+    let trimmed = input.clean
+    let body = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()).clean : trimmed
+    let value = body.split(whereSeparator: \.isWhitespace).joined(separator: "-").lowercased()
+    guard !value.isEmpty, value.count <= 32,
+      value.contains(where: { $0.isLetter || $0.isNumber }),
+      value.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+    else { return nil }
+    return value
+  }
+
+  static func valid(_ tags: [String]) -> Bool {
+    tags.count <= maxCount && Set(tags).count == tags.count &&
+      tags.allSatisfy { normalized($0) == $0 }
+  }
+}
+
 struct Grouping: Codable, Identifiable {
   var id = UUID()
   var name: String
@@ -161,6 +181,8 @@ struct Entry: Codable, Identifiable {
   }
   var fee: Int?
   var confirmationDate: Date?
+  // Optional for existing ledgers and backups; tags are local record labels.
+  var tags: [String]? = nil
   var paidFees: Int { status == "Successful" ? fee ?? 0 : 0 }
   var cost: Int { amount + (fee ?? 0) }
   var spending: Int { status == "Successful" && direction == "Expense" ? cost : expenseFees }
@@ -233,6 +255,18 @@ struct Ledger: Codable {
   var motoCategoryID: UUID?
   func name(_ id: UUID?) -> String { groups.first { $0.id == id }?.name ?? "" }
   func options(_ parent: UUID? = nil) -> [Grouping] { groups.filter { $0.parent == parent } }
+
+  var availableTags: [String] {
+    Set(trackedEntries.flatMap { $0.tags ?? [] }).sorted {
+      $0.localizedStandardCompare($1) == .orderedAscending
+    }
+  }
+
+  var recentTags: [String] {
+    var seen = Set<String>()
+    return trackedEntries.sorted { $0.date > $1.date }.flatMap { $0.tags ?? [] }
+      .filter { seen.insert($0).inserted }
+  }
 
   // Contextual category selection never offers archived groups as new choices.
   func categoryMatches(parent: UUID?, query: String) -> [Grouping] {
@@ -341,6 +375,7 @@ struct Ledger: Codable {
         directions.contains(e.direction),
         let c = e.category, roots.contains(c),
         e.child == nil || groups.contains(where: { $0.id == e.child && $0.parent == c }),
+        PersonalTag.valid(e.tags ?? []),
         (e.receipt?.count ?? 0) <= 2_000_000,
         abs(e.date.timeIntervalSince1970) < 253_402_300_800
       else { return false }
@@ -388,6 +423,7 @@ struct Filters: Equatable {
   var period = "Today", method = "", status = "", direction = "", query = ""
   var category: UUID?, child: UUID?
   var account = ""
+  var tag = ""
   var start = Date(), end = Date()
   func select(_ entries: [Entry], now: Date = Date()) -> [Entry] {
     let cal = Calendar.current
@@ -402,8 +438,10 @@ struct Filters: Equatable {
         && (method.isEmpty || e.filterMethod == method)
         && (status.isEmpty || status == e.status) && (direction.isEmpty || direction == e.direction)
         && (category == nil || category == e.category) && (child == nil || child == e.child)
+        && (tag.isEmpty || (e.tags ?? []).contains(tag))
         && (query.isEmpty
-          || ([e.payee, e.purpose, e.notes, e.reference] + e.receiptDetails).joined(separator: " ")
+          || ([e.payee, e.purpose, e.notes, e.reference] + e.receiptDetails
+            + (e.tags ?? []).flatMap { [$0, "#" + $0] }).joined(separator: " ")
             .localizedCaseInsensitiveContains(query))
     }.sorted { $0.date > $1.date }
   }
