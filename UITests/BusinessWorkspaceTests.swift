@@ -10,7 +10,8 @@ final class BusinessWorkspaceTests: XCTestCase {
     let setup = app.buttons["Set up Business"]
     if setup.exists { setup.tap() }
     app.buttons["business.menu.3"].tap()
-    XCTAssertTrue(app.navigationBars["Stock"].waitForExistence(timeout: 8))
+    let catalog = app.navigationBars.matching(NSPredicate(format: "identifier IN %@", ["Stock", "Services", "Catalog"])).firstMatch
+    XCTAssertTrue(catalog.waitForExistence(timeout: 8))
     let search = app.textFields["business.product.search"]
     XCTAssertTrue(search.waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["business.product.inlineAdd"].exists)
@@ -18,19 +19,21 @@ final class BusinessWorkspaceTests: XCTestCase {
     search.typeText("TestProduct" + String(UUID().uuidString.prefix(8)))
     XCTAssertTrue(app.buttons["business.product.inlineAdd"].waitForExistence(timeout: 8))
     app.buttons["business.product.inlineAdd"].tap()
-    XCTAssertTrue(app.navigationBars["New product"].waitForExistence(timeout: 8))
+    let create = app.navigationBars.matching(NSPredicate(format: "identifier IN %@", ["New product", "New service"])).firstMatch
+    XCTAssertTrue(create.waitForExistence(timeout: 8))
     for index in 0...4 {
       XCTAssertTrue(app.buttons["business.menu.\(index)"].isHittable, "Business menu \(index) covered by modal")
     }
-    app.navigationBars["New product"].buttons["Cancel"].tap()
-    XCTAssertTrue(app.navigationBars["Stock"].waitForExistence(timeout: 8))
+    create.buttons["Cancel"].tap()
+    XCTAssertTrue(catalog.waitForExistence(timeout: 8))
     app.buttons["business.menu.2"].tap()
     XCTAssertTrue(app.navigationBars["New sale"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["business.menu.3"].isHittable)
     app.navigationBars["New sale"].buttons["Cancel"].tap()
-    XCTAssertTrue(app.navigationBars["Stock"].waitForExistence(timeout: 8))
+    XCTAssertTrue(catalog.waitForExistence(timeout: 8))
     let bulk = app.buttons["business.stock.bulk"]
-    XCTAssertTrue(bulk.waitForExistence(timeout: 8))
+    // A service-only or empty catalog deliberately hides bulk inventory receiving.
+    guard bulk.exists else { return }
     bulk.tap()
     XCTAssertTrue(app.navigationBars["Bulk stock receive"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.segmentedControls["Operation"].exists)

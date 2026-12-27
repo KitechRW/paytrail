@@ -244,4 +244,78 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertTrue(book.stockToCount.isEmpty)
   }
 
+  func testAdaptiveCatalogModesAndServiceDurationPreserveLegacyProducts() throws {
+    let product = ShopProduct(name: "Shampoo", quantity: 4, price: 3_000)
+    let service = ShopProduct(name: "Haircut", unit: "service", price: 5_000,
+                              isService: true, durationMinutes: 30)
+    let actor = ShopTeamMember(name: "Owner")
+    var book = BusinessBook()
+    XCTAssertEqual(book.catalogMode, .empty)
+    XCTAssertTrue(book.saveProduct(service, actor: actor, editing: false))
+    XCTAssertEqual(book.catalogMode, .services)
+    XCTAssertEqual(book.catalogMode.title, "Services")
+    XCTAssertTrue(book.saveProduct(product, actor: actor, editing: false))
+    XCTAssertEqual(book.catalogMode, .mixed)
+    XCTAssertEqual(BusinessBook(products: [product]).catalogMode, .products)
+    XCTAssertTrue(BusinessCatalogFilter.services.includes(service))
+    XCTAssertFalse(BusinessCatalogFilter.services.includes(product))
+    var edited = service
+    edited.durationMinutes = 45
+    XCTAssertTrue(book.saveProduct(edited, actor: actor, editing: true))
+    XCTAssertEqual(book.services.first?.durationMinutes, 45)
+    edited.durationMinutes = -1
+    XCTAssertFalse(book.saveProduct(edited, actor: actor, editing: true))
+    XCTAssertEqual(book.services.first?.durationMinutes, 45)
+    let legacy = try JSONDecoder().decode(ShopProduct.self, from: JSONEncoder().encode(product))
+    XCTAssertTrue(legacy.tracksStock)
+    XCTAssertNil(legacy.durationMinutes)
+  }
+
+  func testMixedReportWithoutServiceQuantityAndPerformerHistory() throws {
+    let haircut = ShopProduct(name: "Haircut", unit: "service", price: 5_000, isService: true)
+    let manicure = ShopProduct(name: "Manicure", unit: "service", price: 8_000, isService: true)
+    let shampoo = ShopProduct(name: "Shampoo", quantity: 4, price: 3_000)
+    let actor = ShopTeamMember(name: "Jean")
+    let other = ShopTeamMember(name: "Aline")
+    let report = try XCTUnwrap(StaffSaleReport.parse("""
+    SALE REPORT
+    Seller: Jean
+    Items: Haircut @ 5000; Manicure @ 8000; Shampoo x 1 @ 3000
+    Total: RWF 16000
+    Payment: Cash
+    """))
+    var items = report.items
+    XCTAssertEqual(items.map(\.quantity), [1, 1, 1])
+    XCTAssertEqual(items.map(\.productName), ["Haircut", "Manicure", "Shampoo"])
+    items[0].productID = haircut.id
+    items[0].performerID = actor.id
+    items[0].performerName = actor.name
+    items[1].productID = manicure.id
+    items[1].performerID = other.id
+    items[1].performerName = other.name
+    items[2].productID = shampoo.id
+    let saleID = UUID()
+    var book = BusinessBook(products: [haircut, manicure, shampoo])
+    XCTAssertEqual(BusinessSaleMath.total(items), 16_000)
+    XCTAssertTrue(book.recordSaleStock(&items, stagedProducts: [], corrections: [:],
+      actor: actor, saleID: saleID))
+    XCTAssertEqual(book.products.map(\.quantity), [0, 0, 3])
+    XCTAssertEqual(book.products[1].activity?.last?.actorName, "Jean")
+    XCTAssertEqual(book.products[1].activity?.last?.detail, "Service recorded · Aline")
+    book.sales.append(ShopSale(id: saleID, seller: actor.name, total: 16_000, paid: 16_000, items: items))
+    XCTAssertEqual(book.revenue(for: haircut.id), 5_000)
+    XCTAssertEqual(book.revenue(for: manicure.id), 8_000)
+    XCTAssertEqual(book.sales(for: manicure.id).map(\.id), [saleID])
+    let restored = try JSONDecoder().decode(BusinessBook.self, from: JSONEncoder().encode(book))
+    XCTAssertEqual(restored.sales, book.sales)
+    XCTAssertEqual(restored.products, book.products)
+    XCTAssertNil(StaffSaleReport.parse("""
+    SALE REPORT
+    Seller: Jean
+    Items: Haircut @ 5000; invalid line
+    Total: RWF 5000
+    Payment: Cash
+    """))
+  }
+
 }

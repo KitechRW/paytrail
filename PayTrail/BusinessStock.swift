@@ -93,6 +93,7 @@ extension BusinessBook {
     guard !value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           !value.unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           value.cost >= 0, value.price > 0, value.lowStock.isFinite, value.lowStock >= 0,
+          value.durationMinutes.map({ (1...1440).contains($0) && !value.tracksStock }) ?? true,
           !products.contains(where: { $0.id != value.id &&
             $0.name.localizedCaseInsensitiveCompare(value.name) == .orderedSame })
     else { return false }
@@ -104,11 +105,15 @@ extension BusinessBook {
       var updated = old
       updated.name = value.name; updated.unit = value.unit; updated.cost = value.cost
       updated.price = value.price; updated.lowStock = old.tracksStock ? value.lowStock : 0
+      updated.durationMinutes = old.tracksStock ? nil : value.durationMinutes
       var changes = [String]()
       if old.name != updated.name { changes.append("Name: \(old.name) → \(updated.name)") }
       if old.unit != updated.unit { changes.append("Unit: \(old.unit) → \(updated.unit)") }
       if old.cost != updated.cost { changes.append("Cost: \(old.cost) → \(updated.cost) RWF") }
       if old.price != updated.price { changes.append("Price: \(old.price) → \(updated.price) RWF") }
+      if old.durationMinutes != updated.durationMinutes {
+        changes.append("Duration: \(old.durationMinutes.map(String.init) ?? "Not set") → \(updated.durationMinutes.map(String.init) ?? "Not set") min")
+      }
       if old.lowStock != updated.lowStock { changes.append("Low stock: \(old.lowStock.formatted()) → \(updated.lowStock.formatted())") }
       if !changes.isEmpty { updated.log(.edited, before: old.quantity, actor: actor, detail: changes.joined(separator: " · ")) }
       products[index] = updated
@@ -187,8 +192,13 @@ extension BusinessBook {
       let pending = prepared.contains { $0.productID == id && $0.stockPending == true }
       let amount = prepared.filter { $0.productID == id }.reduce(0) { $0 + $1.quantity }
       if !original.tracksStock {
+        // Keep the recording actor and performer distinct; preserve reported multi-session quantities.
+        let serviceLines = prepared.filter { $0.productID == id }
+        let performers = Array(Set(serviceLines.compactMap(\.performerName))).sorted()
+        let detail = (amount == 1 ? "Service recorded" : "\(amount.formatted()) sessions recorded")
+          + (performers.isEmpty ? "" : " · " + performers.joined(separator: ", "))
         next.products[index].log(.serviceSold, before: original.quantity, actor: actor,
-          detail: "Sold \(amount.formatted()) \(original.unit)", saleID: saleID, date: date)
+          detail: detail, saleID: saleID, date: date)
         continue
       }
       if let corrected = corrections[id] {
@@ -216,7 +226,7 @@ enum BusinessRoute: Hashable {
 }
 enum BusinessModal: Hashable {
   case sale
-  case newProduct(String)
+  case newProduct(String, Bool)
   case editProduct(UUID)
   case stock(UUID, BusinessStockMode)
   case bulk
@@ -251,11 +261,12 @@ struct BusinessProductSearch: View {
   @Binding var query: String
   let canAdd: Bool
   var productsOnly = false
+  var prompt: String? = nil
   let add: () -> Void
   var body: some View {
     HStack(spacing: 10) {
       Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-      TextField(productsOnly ? "Search products" : "Search products or services", text: $query)
+      TextField(prompt ?? (productsOnly ? "Search products" : "Search products or services"), text: $query)
         .textInputAutocapitalization(.words)
         .accessibilityIdentifier("business.product.search")
       if canAdd {
@@ -284,13 +295,18 @@ struct BusinessProductRow: View {
       HStack(alignment: .firstTextBaseline) {
         Text(product.name).font(.headline)
         Spacer()
-        Text(!product.tracksStock ? "Service" : product.stockNeedsCount == true ? "Needs count" :
+        Text(!product.tracksStock ? money(product.price) : product.stockNeedsCount == true ? "Needs count" :
           "\(product.quantity.formatted()) \(product.unit)")
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(product.tracksStock && product.stockNeedsCount == true ? Color.orange : Color.primary)
       }
-      Text("Cost \(money(product.cost)) · Sell \(money(product.price))")
-        .font(.subheadline).foregroundStyle(.secondary)
+      if product.tracksStock {
+        Text("Cost \(money(product.cost)) · Sell \(money(product.price))")
+          .font(.subheadline).foregroundStyle(.secondary)
+      } else {
+        Label(product.durationMinutes.map { "\($0) min" } ?? "Service", systemImage: "sparkles")
+          .font(.caption).foregroundStyle(.secondary)
+      }
       if product.tracksStock && product.quantity <= product.lowStock && product.stockNeedsCount != true {
         Label("Low stock", systemImage: "exclamationmark.circle.fill")
           .font(.caption).foregroundStyle(.orange)
@@ -319,7 +335,8 @@ struct BusinessProductDetail: View {
               .font(.largeTitle.bold()).foregroundStyle(.white)
               .minimumScaleFactor(0.6)
             if !product.tracksStock {
-              Text("Service · no inventory").font(.caption).foregroundStyle(.white.opacity(0.85))
+              Label(product.durationMinutes.map { "\($0) min" } ?? "Service", systemImage: "sparkles")
+                .font(.caption).foregroundStyle(.white.opacity(0.85))
             } else if let latest = product.latestStockActivity {
               Text("Last stock update: \(latest.date.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption).foregroundStyle(.white.opacity(0.85))
@@ -346,10 +363,14 @@ struct BusinessProductDetail: View {
           }
         }
         Section(product.tracksStock ? "Product details" : "Service details") {
-          LabeledContent("Unit", value: product.unit)
-          LabeledContent(product.tracksStock ? "Purchase cost" : "Service cost", value: money(product.cost))
+          if product.tracksStock {
+            LabeledContent("Unit", value: product.unit)
+            LabeledContent("Purchase cost", value: money(product.cost))
+            LabeledContent("Low stock alert", value: product.lowStock.formatted())
+          } else if let duration = product.durationMinutes {
+            LabeledContent("Duration", value: "\(duration) min")
+          }
           LabeledContent("Selling price", value: money(product.price))
-          if product.tracksStock { LabeledContent("Low stock alert", value: product.lowStock.formatted()) }
           Button { open(.editProduct(product.id)) } label: {
             HStack(spacing: 10) {
               Image(systemName: "pencil").foregroundStyle(pine)
@@ -360,6 +381,9 @@ struct BusinessProductDetail: View {
               Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
             }.contentShape(Rectangle())
           }.buttonStyle(.plain)
+        }
+        if !product.tracksStock {
+          serviceSales(product)
         }
         Section("Activity") {
           if (product.activity ?? []).isEmpty {
@@ -396,6 +420,32 @@ struct BusinessProductDetail: View {
       }.navigationTitle(product.typeLabel).navigationBarTitleDisplayMode(.inline)
     } else {
       ContentUnavailableView("Product not found", systemImage: "shippingbox")
+    }
+  }
+
+  private func serviceSales(_ product: ShopProduct) -> some View {
+    let sales = store.book.sales(for: product.id)
+    return Section("Service sales") {
+      LabeledContent("Recorded revenue", value: money(store.book.revenue(for: product.id)))
+      if sales.isEmpty {
+        Text("No sales recorded yet.").font(.subheadline).foregroundStyle(.secondary)
+      }
+      ForEach(sales) { sale in
+        NavigationLink(value: BusinessRoute.sale(sale.id)) {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack {
+              Text(sale.customer).font(.headline)
+              Spacer()
+              Text(money(store.book.revenue(for: product.id, in: sale))).font(.subheadline.bold())
+            }
+            let names = Array(Set((sale.items ?? []).filter { $0.productID == product.id }
+              .compactMap(\.performerName))).sorted()
+            Text(sale.date.formatted(date: .abbreviated, time: .shortened)
+              + (names.isEmpty ? "" : " · " + names.joined(separator: ", ")))
+              .font(.caption).foregroundStyle(.secondary)
+          }.padding(.vertical, 3)
+        }
+      }
     }
   }
 
@@ -447,10 +497,15 @@ struct BusinessSaleDetail: View {
                   Text(money(amount)).bold()
                 }
               }
-              Text("\(item.quantity.formatted()) × \(item.unitPrice.map(money) ?? "Price not recorded")")
-                .font(.caption).foregroundStyle(.secondary)
-              if item.isService == true { Text("Service").font(.caption).foregroundStyle(.secondary) }
-              else if item.stockPending == true { Text("Stock needs count").font(.caption).foregroundStyle(.orange) }
+              if item.isService == true {
+                let sessions = item.quantity == 1 ? "Service" : "\(item.quantity.formatted()) sessions"
+                Text(sessions + (item.performerName.map { " · " + $0 } ?? ""))
+                  .font(.caption).foregroundStyle(.secondary)
+              } else {
+                Text("\(item.quantity.formatted()) × \(item.unitPrice.map(money) ?? "Price not recorded")")
+                  .font(.caption).foregroundStyle(.secondary)
+                if item.stockPending == true { Text("Stock needs count").font(.caption).foregroundStyle(.orange) }
+              }
             }
           }
         }
@@ -481,16 +536,25 @@ struct BusinessProductDraft {
   var price: String
   var cost: String
   var low: String
+  var duration: String
   init(product: ShopProduct, new: Bool) {
     self.product = product
     price = new ? "" : String(product.price)
     cost = new ? "" : String(product.cost)
     low = new ? "0" : String(product.lowStock)
+    duration = product.durationMinutes.map(String.init) ?? ""
   }
   func validated(against products: [ShopProduct]) -> ShopProduct? {
     var value = product
     value.name = product.name.clean; value.unit = product.unit.clean
-    let parsedCost = !product.tracksStock && cost.clean.isEmpty ? 0 : BusinessSaleMath.parseRWF(cost)
+    let parsedCost = product.tracksStock ? BusinessSaleMath.parseRWF(cost) : product.cost
+    if !product.tracksStock {
+      if !duration.clean.isEmpty {
+        guard let minutes = Int(duration.clean), (1...1440).contains(minutes) else { return nil }
+        value.durationMinutes = minutes
+      } else { value.durationMinutes = nil }
+      if value.unit.isEmpty { value.unit = "service" }
+    } else { value.durationMinutes = nil }
     let parsedLow = product.tracksStock ? Double(low.replacingOccurrences(of: ",", with: ".")) : 0
     guard !value.name.isEmpty, !value.unit.isEmpty, let p = BusinessSaleMath.parseRWF(price), p > 0,
           let c = parsedCost,
@@ -521,23 +585,31 @@ struct BusinessProductFields: View {
     }
     TextField(draft.product.tracksStock ? "Product name" : "Service name", text: $draft.product.name).textInputAutocapitalization(.words)
       .accessibilityIdentifier("business.product.name")
-    LabeledContent("Unit") {
-      TextField(draft.product.tracksStock ? "piece, bag or kg" : "service, hour or session", text: $draft.product.unit).multilineTextAlignment(.trailing)
+    if draft.product.tracksStock {
+      LabeledContent("Unit") {
+        TextField("piece, bag or kg", text: $draft.product.unit).multilineTextAlignment(.trailing)
+      }
     }
     LabeledContent("Selling price · RWF") {
       TextField("Amount", text: $draft.price).keyboardType(.numberPad)
         .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
         .accessibilityIdentifier("business.product.price")
     }
-    LabeledContent(draft.product.tracksStock ? "Purchase cost · RWF" : "Service cost · optional") {
-      TextField(draft.product.tracksStock ? "Amount" : "0", text: $draft.cost).keyboardType(.numberPad)
-        .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
-        .accessibilityIdentifier("business.product.cost")
-    }
     if draft.product.tracksStock {
+      LabeledContent("Purchase cost · RWF") {
+        TextField("Amount", text: $draft.cost).keyboardType(.numberPad)
+          .multilineTextAlignment(.trailing).font(.title3.weight(.semibold)).monospacedDigit()
+          .accessibilityIdentifier("business.product.cost")
+      }
       LabeledContent("Low stock alert") {
         TextField("0", text: $draft.low).keyboardType(.decimalPad)
           .multilineTextAlignment(.trailing)
+      }
+    } else {
+      LabeledContent("Duration · optional") {
+        TextField("Minutes", text: $draft.duration).keyboardType(.numberPad)
+          .multilineTextAlignment(.trailing)
+          .accessibilityIdentifier("business.service.duration")
       }
     }
   }
@@ -550,12 +622,13 @@ struct ProductForm: View {
   let onSaved: ((UUID) -> Void)?
   @State private var draft: BusinessProductDraft
   @State private var actorID: UUID
-  init(store: BusinessStore, name: String = "", productID: UUID? = nil,
+  init(store: BusinessStore, name: String = "", productID: UUID? = nil, service: Bool = false,
        close: @escaping () -> Void, onSaved: ((UUID) -> Void)? = nil) {
     self.store = store; self.close = close; self.onSaved = onSaved
     let isEditing = productID != nil
     editing = isEditing
-    let product = store.book.products.first(where: { $0.id == productID }) ?? ShopProduct(name: name)
+    let product = store.book.products.first(where: { $0.id == productID }) ?? ShopProduct(name: name,
+      unit: service ? "service" : "piece", isService: service ? true : nil)
     _draft = State(initialValue: BusinessProductDraft(product: product, new: !isEditing))
     _actorID = State(initialValue: store.book.defaultTeamMemberID)
   }

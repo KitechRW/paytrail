@@ -30,9 +30,9 @@ struct StaffSaleReport: Identifiable, Equatable {
       let total = parseAmount(fields["total"] ?? ""), total > 0
     else { return nil }
 
-    let items = itemText.split(whereSeparator: { $0 == ";" || $0 == "|" })
-      .compactMap { parseItem(String($0).clean) }
-    guard !items.isEmpty, items.count <= 50 else { return nil }
+    let parts = itemText.split(whereSeparator: { $0 == ";" || $0 == "|" })
+    let items = parts.compactMap { parseItem(String($0).clean) }
+    guard !items.isEmpty, items.count == parts.count, items.count <= 50 else { return nil }
     return StaffSaleReport(
       customer: fields["customer"]?.clean.isEmpty == false ? fields["customer"]!.clean : "Walk-in",
       seller: seller,
@@ -51,6 +51,17 @@ struct StaffSaleReport: Identifiable, Equatable {
   }
 
   private static func parseItem(_ text: String) -> ShopSaleItem? {
+    // One service may be sent as "Haircut @ 5000"; existing quantity reports still work.
+    let singlePattern = #"^([^@]+?)\s*@\s*([0-9,]+)$"#
+    if let regex = try? NSRegularExpression(pattern: singlePattern),
+      let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let nameRange = Range(match.range(at: 1), in: text),
+      let priceRange = Range(match.range(at: 2), in: text),
+      String(text[nameRange]).range(of: #"\s+[x×]\s+"#, options: [.regularExpression, .caseInsensitive]) == nil,
+      let price = parseAmount(String(text[priceRange])), price >= 0 {
+      let name = String(text[nameRange]).clean
+      if !name.isEmpty { return ShopSaleItem(productName: name, quantity: 1, unitPrice: price) }
+    }
     let pattern = #"^(.+?)\s+[x×]\s*([0-9]+(?:\.[0-9]+)?)(?:\s*@\s*([0-9,]+))?$"#
     guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
       let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
@@ -223,63 +234,7 @@ struct SaleReportReview: View {
               .font(.footnote).foregroundStyle(.orange)
           }
         }
-        Section("Products & services") {
-          ForEach(report.items.indices, id: \.self) { index in
-            let item = report.items[index]
-            VStack(alignment: .leading, spacing: 8) {
-              Text(item.productName).font(.headline)
-              Picker("Item", selection: $report.items[index].productID) {
-                Text("Choose an item").tag(UUID?.none)
-                ForEach(products) { product in
-                  Text(product.tracksStock ? product.name : "\(product.name) · Service").tag(Optional(product.id))
-                }
-              }
-              if item.productID == nil {
-                Button("Add \(item.productName) to catalog") {
-                  addingIndex = index
-                  newItem = BusinessProductDraft(product: ShopProduct(name: item.productName), new: true)
-                  newItem.price = prices[item.id] ?? ""
-                }
-              }
-              LabeledContent("Quantity") {
-                TextField("1", value: $report.items[index].quantity, format: .number)
-                  .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-              }
-              LabeledContent("Unit price · RWF") {
-                TextField("Price", text: Binding(
-                  get: { prices[item.id] ?? "" },
-                  set: { prices[item.id] = $0 }
-                )).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-              }
-              if let selected = product(item.productID), !selected.tracksStock {
-                Text("Service · no stock").font(.caption).foregroundStyle(.secondary)
-              } else if let product = product(item.productID) {
-                let count = quantity(product.id)
-                let short = product.stockNeedsCount == true || count > product.quantity
-                if short {
-                  Text("Stock needs update").font(.caption).foregroundStyle(.orange)
-                  Button(expandedStock.contains(product.id) ? "Hide stock update" :
-                    "Update stock now") {
-                    if expandedStock.contains(product.id) {
-                      expandedStock.remove(product.id)
-                      stockCorrections[product.id] = nil
-                    } else { expandedStock.insert(product.id) }
-                  }
-                  if expandedStock.contains(product.id) {
-                    LabeledContent("Available before sale") {
-                      TextField("Quantity", text: Binding(
-                        get: { stockCorrections[product.id] ?? "" },
-                        set: { stockCorrections[product.id] = $0 }
-                      )).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                    }
-                    Text("At least \(count.formatted()) \(product.unit) before this sale.")
-                      .font(.caption).foregroundStyle(.secondary)
-                  }
-                }
-              }
-            }.padding(.vertical, 3)
-          }
-        }
+        reportedItemsSection
         if addingIndex != nil {
           Section("Add item") {
             BusinessProductFields(draft: $newItem, allowsTypeSelection: true)
@@ -336,6 +291,83 @@ struct SaleReportReview: View {
     }.presentationDetents([.large])
   }
 
+  private var reportedItemsSection: some View {
+        Section("Reported items") {
+          ForEach(report.items.indices, id: \.self) { index in
+            let item = report.items[index]
+            VStack(alignment: .leading, spacing: 8) {
+              Text(item.productName).font(.headline)
+              Picker("Item", selection: $report.items[index].productID) {
+                Text("Choose an item").tag(UUID?.none)
+                ForEach(products) { product in
+                  Text(product.tracksStock ? product.name : "\(product.name) · Service").tag(Optional(product.id))
+                }
+              }
+              if item.productID == nil {
+                Button("Add \(item.productName) to catalog") {
+                  addingIndex = index
+                  let service = store.book.catalogMode.prefersService
+                  newItem = BusinessProductDraft(product: ShopProduct(name: item.productName,
+                    unit: service ? "service" : "piece", isService: service ? true : nil), new: true)
+                  newItem.price = prices[item.id] ?? ""
+                }
+              }
+              if product(item.productID)?.tracksStock != false {
+                LabeledContent("Quantity") {
+                  TextField("1", value: $report.items[index].quantity, format: .number)
+                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                }
+              } else if item.quantity != 1 {
+                Text("\(item.quantity.formatted()) sessions reported")
+                  .font(.caption).foregroundStyle(.secondary)
+              }
+              LabeledContent(product(item.productID)?.tracksStock == false ? "Service price · RWF" : "Unit price · RWF") {
+                TextField("Price", text: Binding(
+                  get: { prices[item.id] ?? "" },
+                  set: { prices[item.id] = $0 }
+                )).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+              }
+              if let selected = product(item.productID), !selected.tracksStock {
+                if let duration = selected.durationMinutes {
+                  Label("\(duration) min", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+                }
+                if store.book.teamMembers.count > 1 {
+                  Picker("Performed by", selection: $report.items[index].performerID) {
+                    Text("Report seller").tag(UUID?.none)
+                    ForEach(store.book.teamMembers) { member in
+                      Text(member.name).tag(Optional(member.id))
+                    }
+                  }
+                }
+              } else if let product = product(item.productID) {
+                let count = quantity(product.id)
+                let short = product.stockNeedsCount == true || count > product.quantity
+                if short {
+                  Text("Stock needs update").font(.caption).foregroundStyle(.orange)
+                  Button(expandedStock.contains(product.id) ? "Hide stock update" :
+                    "Update stock now") {
+                    if expandedStock.contains(product.id) {
+                      expandedStock.remove(product.id)
+                      stockCorrections[product.id] = nil
+                    } else { expandedStock.insert(product.id) }
+                  }
+                  if expandedStock.contains(product.id) {
+                    LabeledContent("Available before sale") {
+                      TextField("Quantity", text: Binding(
+                        get: { stockCorrections[product.id] ?? "" },
+                        set: { stockCorrections[product.id] = $0 }
+                      )).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                    Text("At least \(count.formatted()) \(product.unit) before this sale.")
+                      .font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }
+            }.padding(.vertical, 3)
+          }
+        }
+  }
+
   private func addProduct() {
     guard let index = addingIndex, let created = newItem.validated(against: products) else { return }
     stagedProducts.append(created)
@@ -353,6 +385,14 @@ struct SaleReportReview: View {
     for index in items.indices {
       guard let price = BusinessSaleMath.parseRWF(prices[items[index].id] ?? "") else { return }
       items[index].unitPrice = price
+      if product(items[index].productID)?.tracksStock == false {
+        let performer = store.book.teamMembers.first { $0.id == items[index].performerID } ?? seller
+        items[index].performerID = performer.id
+        items[index].performerName = performer.name
+      } else {
+        items[index].performerID = nil
+        items[index].performerName = nil
+      }
     }
     var corrections = [UUID: Double]()
     for (id, text) in stockCorrections where !text.isEmpty && activeStockIDs.contains(id) {

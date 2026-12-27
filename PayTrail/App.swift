@@ -174,7 +174,7 @@ struct Root: View {
             .frame(maxHeight: .infinity)
             }
             if workspace == "Business" {
-              BusinessMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+              BusinessMenu(tab: $tab, catalogMode: businessStore.book.catalogMode).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             } else {
               BottomMenu(tab: $tab).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             }
