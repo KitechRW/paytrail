@@ -149,7 +149,7 @@ struct Root: View {
                     }
                   }
               }.toolbar(.hidden, for: .tabBar).tag(2)
-              NavigationStack { Categories(parent: nil) }
+              NavigationStack { PersonalInsightsPage(historyFilters: $filters, tab: $tab) }
                 .toolbar(.hidden, for: .tabBar).tag(3)
               NavigationStack { SettingsPage() }
                 .toolbar(.hidden, for: .tabBar).tag(4)
@@ -275,7 +275,7 @@ struct Controls: View {
         ) {
           Text($0)
         }
-      }
+      }.accessibilityIdentifier("personal.filters.period")
       if f.period == "Custom" {
         DatePicker("From", selection: $f.start, in: ...f.end, displayedComponents: .date)
         DatePicker("Through", selection: $f.end, in: f.start..., displayedComponents: .date)
@@ -393,7 +393,6 @@ struct History: View {
 
 struct Dashboard: View {
   @State private var allRecent = false
-  @State private var allCategories = false
   @ObservedObject private var smsInbox = MoneyInbox.shared
   @Binding var hidden: Bool
   @EnvironmentObject var store: Store
@@ -447,14 +446,24 @@ struct Dashboard: View {
       } else if rows.isEmpty {
         Text("No records in this selection")
       }
-      if spent > 0 {
-        SpendingTrend(rows: rows, filters: filters)
-        Breakdown(rows: rows, total: spent, expanded: $allCategories) { group in
-          filters.category = group.parent ?? group.id
-          filters.child = group.parent == nil ? nil : group.id
-          filters.status = "Successful"
-          tab = 1
-        }
+      Section {
+        Button {
+          tab = 3
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "chart.bar.xaxis").font(.title3.weight(.semibold))
+              .foregroundStyle(brandAccent).frame(width: 42, height: 42)
+              .background(brandAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Explore insights").font(.headline).foregroundStyle(.primary)
+              Text("See your spending, income and trends").font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+          }.contentShape(Rectangle()).padding(.vertical, 3)
+        }.buttonStyle(.plain).accessibilityIdentifier("overview.openInsights")
       }
       Section("Recent · \(rows.count) records") {
         ForEach(allRecent ? rows : Array(rows.prefix(5))) { e in
@@ -471,12 +480,11 @@ struct Dashboard: View {
         }
       }
       Text(
-        "Charts show gross expenses and fees. Net spending subtracts successful refunds and reversals. Pending payments are separate."
+        "Net spending subtracts successful refunds and reversals. Pending payments are separate."
       ).font(.footnote).foregroundStyle(.secondary)
     }
       .onChange(of: filters) {
         allRecent = false
-        allCategories = false
       }
       .navigationTitle("Overview")
       .navigationBarTitleDisplayMode(.inline)

@@ -6,9 +6,9 @@ Development happens on [develop](https://github.com/KitechRW/paytrail/tree/devel
 
 ## Use the ledger
 
-PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Net spending includes successful expenses and transfer fees, less refunds and reversals. Tap a category to inspect the supporting entries.
+PayTrail runs on iPhone with iOS 17 or later. Add an expense from New, enter a whole RWF amount, payee, purpose and category, then save as Pending. Review the saved entry, complete payment independently and save the outcome manually. Net spending includes successful expenses and transfer fees, less refunds and reversals. Tap a category or subcategory in Insights to inspect its supporting transactions.
 
-No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. Use Export PDF in Overview or Transactions to save the filtered report. Reports abbreviate long labels and omit receipts, references and notes. JSON is reserved for backup and restore in Settings. Choose On My iPhone for offline access.
+No backend or remote analytics. SwiftData stores one local ledger snapshot, including receipt images (2 MB each). Saving rewrites the snapshot, so large collections of receipts may slow down saves. Device backups can include this data. Keep an encrypted copy of your exports before reinstalling. JSON restore replaces everything after confirmation. Use Export PDF in Overview, Transactions or Insights to save the filtered report, including income and spending totals. Reports abbreviate long labels and omit receipts, references and notes. JSON is reserved for backup and restore in Settings. Choose On My iPhone for offline access.
 
 ### Privacy and accounting
 
@@ -135,7 +135,7 @@ Quick Pay shows compatible payment methods as you enter a recipient. Choose a me
 
 Quick Pay lists pinned categories separately from frequently used categories. Tap Customize to pin or unpin the selected category, or swipe right on a transaction. Choosing a category preserves the payment method, funding source, template, recipient, amount and any custom purpose. Old template-specific pins for the same category appear once. JSON backups include category pins.
 
-Today and Yesterday follow device-local dates. This week and Last week start on Monday. Touch the spending chart to inspect a time interval. PDF reports use the selected period and filters.
+Today and Yesterday follow device-local dates. This week and Last week start on Monday. Overview keeps the account and spending snapshot, payment actions and recent records. Open Insights for the interactive gross-spending chart, income versus expenses, category/subcategory breakdown and six-month comparison. Monthly comparison uses the same non-period filters; the current month is through today and previous months are complete. Touch the trend chart to inspect a time interval. PDF reports use the selected period and filters.
 
 ### Payment references
 
