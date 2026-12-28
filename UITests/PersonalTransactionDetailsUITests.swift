@@ -36,6 +36,8 @@ final class PersonalTransactionDetailsUITests: XCTestCase {
     XCTAssertTrue(edit.waitForExistence(timeout: 8))
     XCTAssertTrue(app.navigationBars["Transaction"].exists)
     XCTAssertFalse(app.textFields["amount"].exists, "Viewing a record must not enter edit mode")
+    reveal(app.buttons["personal.transaction.pdf.save"], app)
+    reveal(app.buttons["personal.transaction.pdf.share"], app)
     edit.tap()
     XCTAssertTrue(app.navigationBars["Edit transaction"].waitForExistence(timeout: 8))
     let editingAmount = app.textFields["amount"]

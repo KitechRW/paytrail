@@ -110,6 +110,9 @@ struct PersonalTransactionDetail: View {
             .font(.subheadline.weight(.medium)).foregroundStyle(brandAccent)
         }
       }
+      Section("Record PDF") {
+        TransactionRecordActions(entryID: entry.id)
+      }
       Section("Receipt and notes") {
         LabeledContent("Source", value: entry.importedMessage == true ? "SMS" : "Manual")
         if let destination = entry.destinationInstitution { LabeledContent("Destination", value: destination) }
