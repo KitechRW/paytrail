@@ -66,16 +66,15 @@ enum BusinessPaymentStatus: String, Hashable {
   }
 }
 
-struct BusinessPaymentStatusBadge: View {
-  let status: BusinessPaymentStatus
-  private var tint: Color { status == .paid ? pine : status == .partial ? .orange : .red }
+struct BusinessCreditBadge: View {
+  @Environment(\.colorScheme) private var scheme
+  private var tint: Color { scheme == .dark ? .mint : pine }
   var body: some View {
-    Label(status.rawValue, systemImage: status.icon)
+    Text("Credit")
       .font(.caption2.weight(.semibold))
       .foregroundStyle(tint)
-      .padding(.horizontal, 8).padding(.vertical, 4)
+      .padding(.horizontal, 8).padding(.vertical, 3)
       .background(tint.opacity(0.12), in: Capsule())
-      .accessibilityLabel(status.rawValue)
   }
 }
 
@@ -613,19 +612,29 @@ struct BusinessWorkspace: View {
     let left = sale.balanceDue
     let confirmed = sale.paymentReceipts?.contains(where: { $0.method == "MTN MoMo" ||
       $0.transactionID != nil }) == true
-    return (left == 0 ? "Paid" : "Paid \(money(sale.paid)) · Due \(money(left))")
-      + (confirmed ? " · MTN SMS matched" : "")
+    var parts = [String]()
+    if sale.payment == "Credit" || left > 0 {
+      parts.append("Paid \(money(sale.paid)) · Due \(money(left))")
+    }
+    if confirmed { parts.append("MTN SMS matched") }
+    return parts.joined(separator: " · ")
   }
 
   private func saleRow(_ sale: ShopSale) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
-      Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
-        .font(.subheadline).foregroundStyle(.secondary)
-      HStack {
-        BusinessPaymentStatusBadge(status: sale.paymentStatus)
-        Spacer(minLength: 4)
-        Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
+      HStack(spacing: 6) {
+        if sale.payment == "Credit" {
+          BusinessCreditBadge()
+        } else {
+          Text(sale.payment).font(.subheadline).foregroundStyle(.secondary)
+        }
+        Text("· " + (sale.seller.isEmpty ? "Shop" : sale.seller))
+          .font(.subheadline).foregroundStyle(.secondary)
+      }
+      let payment = paymentLine(sale)
+      if !payment.isEmpty {
+        Text(payment).font(.caption).foregroundStyle(.secondary)
       }
       if sale.items?.contains(where: { $0.stockPending == true }) == true {
         Text("Stock needs update").font(.caption).foregroundStyle(.orange)

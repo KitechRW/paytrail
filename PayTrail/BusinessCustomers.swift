@@ -154,7 +154,6 @@ struct CustomerCreditHistory: View {
             HStack { Text(sale.date, format: .dateTime.day().month().year()); Spacer(); Text(money(sale.total)).bold() }
             Text("Paid \(money(sale.paid)) · Due \(money(sale.balanceDue))")
               .font(.subheadline).foregroundStyle(.secondary)
-            BusinessPaymentStatusBadge(status: sale.paymentStatus)
             let initial = max(0, sale.paid - (sale.paymentReceipts ?? []).reduce(0) { $0 + $1.amount })
             if initial > 0 {
               Text("Initial payment · \(money(initial)) · \(sale.date.formatted(date: .abbreviated, time: .omitted))")
@@ -245,12 +244,8 @@ struct BusinessCreditList: View {
     } label: {
       VStack(alignment: .leading, spacing: 3) {
         HStack { Text(sale.customer); Spacer(); Text(sale.balanceDue > 0 ? money(sale.balanceDue) : "Settled").bold() }
-        HStack {
-          Text("Earlier credit · " + sale.date.formatted(date: .abbreviated, time: .omitted))
-            .font(.caption).foregroundStyle(.secondary)
-          Spacer()
-          BusinessPaymentStatusBadge(status: sale.paymentStatus)
-        }
+        Text("Earlier credit · " + sale.date.formatted(date: .abbreviated, time: .omitted))
+          .font(.caption).foregroundStyle(.secondary)
       }
     }
   }

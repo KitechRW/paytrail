@@ -485,8 +485,10 @@ struct BusinessSaleDetail: View {
         Section("Sale details") {
           LabeledContent("Date", value: sale.date.formatted(date: .abbreviated, time: .shortened))
           LabeledContent("Recorded by", value: sale.seller.isEmpty ? "Not recorded" : sale.seller)
-          LabeledContent("Payment status") { BusinessPaymentStatusBadge(status: sale.paymentStatus) }
-          LabeledContent("Payment", value: sale.payment)
+          LabeledContent("Payment") {
+            if sale.payment == "Credit" { BusinessCreditBadge() }
+            else { Text(sale.payment).foregroundStyle(.secondary) }
+          }
           if let phone = sale.customerPhone, !phone.isEmpty { LabeledContent("Phone", value: phone) }
           if sale.payment == "Credit" {
             NavigationLink("Credit and repayments") {
