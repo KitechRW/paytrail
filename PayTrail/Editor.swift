@@ -81,7 +81,11 @@ struct PersonalTransactionDetail: View {
         }.padding(.vertical, 8)
       }.listRowBackground(pine)
       Section("Transaction details") {
-        LabeledContent("Date", value: entry.date.formatted(date: .abbreviated, time: .shortened))
+        LabeledContent("Date", value: entry.date.formatted(date: .abbreviated,
+          time: entry.balance?.dayOnly == true ? .omitted : .shortened))
+        if entry.balance?.dayOnly == true {
+          Text("Receipt time was not recorded. Edit to add it if known.").font(.caption).foregroundStyle(.secondary)
+        }
         LabeledContent("Method", value: entry.paymentTitle)
         LabeledContent("Account", value: entry.accountLabel)
         if let fee = entry.fee {
