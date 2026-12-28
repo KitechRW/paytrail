@@ -103,9 +103,11 @@ struct Root: View {
         // Reserve menu space inside the keyboard-adjusted safe area.
         GeometryReader { viewport in
           VStack(spacing: 0) {
-            PayTrailHeader()
+            PayTrailHeader(workspace: workspace)
             if workspace == "Business" {
               BusinessWorkspace(store: businessStore, tab: $tab, hideBalances: financialVisibility)
+                .id(businessStore.resetID)
+                .onChange(of: businessStore.resetID) { _, _ in tab = 0 }
                 .frame(maxHeight: .infinity)
             } else {
             TabView(selection: $tab) {
@@ -183,7 +185,7 @@ struct Root: View {
         }
       } else {
         VStack {
-          PayTrailHeader()
+          PayTrailHeader(workspace: workspace)
           Spacer()
           Button("Retry opening ledger") { store.load(context) }
           Spacer()
@@ -253,6 +255,7 @@ struct Root: View {
 }
 
 struct PayTrailHeader: View {
+  let workspace: String
   var body: some View {
     HStack(spacing: 7) {
       Image("HeaderLogo").renderingMode(.original).resizable()
@@ -261,6 +264,11 @@ struct PayTrailHeader: View {
         .accessibilityHidden(true)
       Text("PayTrail").font(.headline).accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("brand.title")
+      Text(workspace == "Business" ? "Business" : "Personal")
+        .font(.caption2.weight(.semibold)).foregroundStyle(brandAccent)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(brandAccent.opacity(0.12), in: Capsule())
+        .accessibilityIdentifier("workspace.indicator")
     }
     .frame(maxWidth: .infinity)
     .frame(maxWidth: .infinity, minHeight: 40)

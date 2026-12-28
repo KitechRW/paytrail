@@ -57,28 +57,6 @@ private struct BusinessSystemContactPicker: UIViewControllerRepresentable {
   }
 }
 
-extension BusinessBook {
-  // Credit repayments are ledger changes, not sales or inventory movements.
-  @discardableResult mutating func repayCreditCash(saleIDs: [UUID], amount: Int,
-    date: Date = Date()) -> Bool {
-    guard amount > 0, !saleIDs.isEmpty, Set(saleIDs).count == saleIDs.count else { return false }
-    var next = self
-    var left = amount
-    for id in saleIDs where left > 0 {
-      guard let index = next.sales.firstIndex(where: { $0.id == id && $0.payment == "Credit" }),
-        next.sales[index].balanceDue > 0 else { return false }
-      let applied = min(left, next.sales[index].balanceDue)
-      next.sales[index].paid += applied
-      next.sales[index].paymentReceipts = (next.sales[index].paymentReceipts ?? [])
-        + [SalePaymentReceipt(amount: applied, date: date, method: "Cash")]
-      left -= applied
-    }
-    guard left == 0 else { return false }
-    self = next
-    return true
-  }
-}
-
 struct CustomerCreditHistory: View {
   @ObservedObject var store: BusinessStore
   private let customer: ShopCustomer?

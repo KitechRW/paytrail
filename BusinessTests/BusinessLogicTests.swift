@@ -1,4 +1,5 @@
 import XCTest
+import SwiftData
 @testable import PayTrail
 
 final class BusinessLogicTests: XCTestCase {
@@ -395,6 +396,45 @@ final class BusinessLogicTests: XCTestCase {
     """))
     XCTAssertEqual(report.seller, "Jean")
     XCTAssertEqual(report.servedBy, "Aline")
+  }
+
+
+  @MainActor func testBusinessRestoreAndClearDoNotReplacePersonalSnapshot() throws {
+    let config = ModelConfiguration(isStoredInMemoryOnly: true)
+    let container = try ModelContainer(for: Snapshot.self, configurations: config)
+    let context = container.mainContext
+    let personal = Store()
+    personal.load(context)
+    var ledger = personal.book
+    ledger.exchangeRate = 1234
+    XCTAssertTrue(personal.save(ledger))
+    let business = BusinessStore()
+    business.load(context)
+    let old = BusinessBook(shopName: "Old workspace", products: [ShopProduct(name: "Old product", price: 1000)],
+      ready: true)
+    XCTAssertTrue(business.save(old))
+    let next = BusinessBook(shopName: "Restored shop", sales: [ShopSale(customer: "Legacy",
+      payment: "Credit", total: 5000)], ready: true, sellsProducts: false, sellsServices: true)
+    XCTAssertTrue(business.replaceData(next))
+    XCTAssertEqual(business.book.shopName, next.shopName)
+    XCTAssertEqual(business.book.creditDue, 5000)
+    var invalid = next
+    invalid.sales[0].paid = 6000
+    XCTAssertFalse(business.replaceData(invalid))
+    XCTAssertEqual(business.book.creditDue, 5000)
+    XCTAssertTrue(business.clearData())
+    XCTAssertTrue(business.book.products.isEmpty)
+    XCTAssertTrue(business.book.sales.isEmpty)
+    XCTAssertFalse(business.book.productsEnabled)
+    XCTAssertFalse(business.book.servicesEnabled)
+    let rereadPersonal = Store()
+    rereadPersonal.load(context)
+    XCTAssertEqual(rereadPersonal.book.exchangeRate, 1234)
+    XCTAssertEqual(personal.book.exchangeRate, 1234)
+    let rereadBusiness = BusinessStore()
+    rereadBusiness.load(context)
+    XCTAssertTrue(rereadBusiness.book.sales.isEmpty)
+    XCTAssertEqual(try context.fetch(FetchDescriptor<Snapshot>()).count, 2)
   }
 
 }

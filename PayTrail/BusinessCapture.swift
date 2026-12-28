@@ -84,6 +84,10 @@ struct StaffSaleReport: Identifiable, Equatable {
   @Published var pendingPayment: Entry?
   @Published var issue: String?
 
+  func resetQueue() {
+    pendingReport = nil; pendingPayment = nil; issue = nil
+  }
+
   func receive(_ message: String) {
     if StaffSaleReport.parse(message) != nil {
       receiveReport(message)

@@ -3,69 +3,6 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-struct ShopProduct: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var name = ""
-  var unit = "piece"
-  var quantity = 0.0
-  var cost = 0
-  var price = 0
-  var lowStock = 0.0
-  // A shortage leaves the last count unverified until a physical count is entered.
-  var stockNeedsCount: Bool? = nil
-  // Older snapshots have no activity history; do not invent historical events.
-  var activity: [ShopProductActivity]? = nil
-  // Older products remain stock-tracked when this field is absent.
-  var isService: Bool? = nil
-  // Optional for both legacy records and services with no specified duration.
-  var durationMinutes: Int? = nil
-  var tracksStock: Bool { isService != true }
-  var typeLabel: String { tracksStock ? "Product" : "Service" }
-}
-
-struct ShopCustomer: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var name = ""
-  var phone = ""
-}
-
-struct ShopTeamMember: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var name = ""
-  var role = "Staff"
-}
-
-struct ShopSale: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var date = Date()
-  var customer = "Walk-in"
-  var seller = ""
-  var payment = "Cash"
-  var total = 0
-  var paid = 0
-  // Optional for older Business snapshots.
-  var items: [ShopSaleItem]? = nil
-  var paymentReceipts: [SalePaymentReceipt]? = nil
-  var customerID: UUID? = nil
-  var customerPhone: String? = nil
-
-  var balanceDue: Int { max(0, total - paid) }
-  var paymentStatus: BusinessPaymentStatus { balanceDue == 0 ? .paid : paid > 0 ? .partial : .unpaid }
-}
-
-enum BusinessPaymentStatus: String, Hashable {
-  case unpaid = "Unpaid"
-  case partial = "Partially paid"
-  case paid = "Paid"
-  var icon: String {
-    switch self {
-    case .unpaid: return "exclamationmark.circle.fill"
-    case .partial: return "clock.fill"
-    case .paid: return "checkmark.circle.fill"
-    }
-  }
-}
-
 struct BusinessCreditBadge: View {
   @Environment(\.colorScheme) private var scheme
   private var tint: Color { scheme == .dark ? .mint : pine }
@@ -78,254 +15,10 @@ struct BusinessCreditBadge: View {
   }
 }
 
-struct ShopSaleItem: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var productID: UUID?
-  var productName = ""
-  var quantity = 1.0
-  var unitPrice: Int?
-  var stockPending: Bool? = nil
-  // Snapshot the type and optional performer at the time of sale.
-  var isService: Bool? = nil
-  var performerID: UUID? = nil
-  var performerName: String? = nil
-}
-
-struct SalePaymentReceipt: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var amount = 0
-  var date = Date()
-  var transactionID: String?
-  var reference: String?
-  var method: String? = nil
-  var payerName: String? = nil
-  var sourceAmount: Int? = nil
-}
-
-enum BusinessCatalogMode: String, Hashable {
-  case empty, products, services, mixed
-  var title: String { "Catalog" }
-  var icon: String { "square.grid.2x2.fill" }
-  var searchPrompt: String {
-    switch self {
-    case .products: return "Search products"
-    case .services: return "Search services"
-    case .empty, .mixed: return "Search products or services"
-    }
-  }
-  var prefersService: Bool { self == .services }
-}
-
-enum BusinessCatalogFilter: String, CaseIterable, Hashable {
-  case products = "Products"
-  case services = "Services"
-  func includes(_ item: ShopProduct) -> Bool {
-    self == .products ? item.tracksStock : !item.tracksStock
-  }
-}
-
-struct BusinessBook: Codable {
-  var shopName = ""
-  var products = [ShopProduct]()
-  var sales = [ShopSale]()
-  // Optional so existing Business snapshots remain readable.
-  var team: [ShopTeamMember]? = nil
-  var defaultSellerID: UUID? = nil
-  var customers: [ShopCustomer]? = nil
-  var unassignedPayments: [Entry]? = nil
-  var ready = false
-  // Nil means a legacy snapshot: infer activation from existing item types.
-  var sellsProducts: Bool? = nil
-  var sellsServices: Bool? = nil
-  private static let originalOwner = ShopTeamMember(
-    id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
-    name: "Owner", role: "Owner")
-  var teamMembers: [ShopTeamMember] {
-    if let team, !team.isEmpty { return team }
-    return [Self.originalOwner]
-  }
-  var defaultTeamMemberID: UUID {
-    let members = teamMembers
-    return members.first(where: { $0.id == defaultSellerID })?.id ?? members[0].id
-  }
-  var salesToday: Int { salesTotal(in: Filters()) }
-  var inventoryProducts: [ShopProduct] { products.filter(\.tracksStock) }
-  var services: [ShopProduct] { products.filter { !$0.tracksStock } }
-  var productsEnabled: Bool { sellsProducts ?? !inventoryProducts.isEmpty }
-  var servicesEnabled: Bool { sellsServices ?? !services.isEmpty }
-  var enabledCatalogItems: [ShopProduct] { products.filter { $0.tracksStock ? productsEnabled : servicesEnabled } }
-  var catalogMode: BusinessCatalogMode {
-    if !productsEnabled { return servicesEnabled ? .services : .empty }
-    return servicesEnabled ? .mixed : .products
-  }
-  mutating func setCatalogEnabled(_ enabled: Bool, service: Bool) {
-    let currentProducts = productsEnabled, currentServices = servicesEnabled
-    sellsProducts = service ? currentProducts : enabled
-    sellsServices = service ? enabled : currentServices
-  }
-  // Old snapshots allow migration and direct model operations; explicit disabled types reject new transactions.
-  func permitsNewItem(_ item: ShopProduct) -> Bool {
-    item.tracksStock ? sellsProducts != false : sellsServices != false
-  }
-  func isUnlinkedCredit(_ sale: ShopSale) -> Bool {
-    sale.payment == "Credit" && !(customers ?? []).contains { $0.id == sale.customerID }
-  }
-  func sales(for itemID: UUID) -> [ShopSale] {
-    sales.filter { sale in (sale.items ?? []).contains { $0.productID == itemID } }
-      .sorted { $0.date > $1.date }
-  }
-  func revenue(for itemID: UUID, in sale: ShopSale) -> Int {
-    (sale.items ?? []).filter { $0.productID == itemID }.reduce(0) { total, item in
-      guard let price = item.unitPrice,
-        let amount = BusinessSaleMath.amount(quantity: item.quantity, price: price)
-      else { return total }
-      return total <= Int.max - amount ? total + amount : Int.max
-    }
-  }
-  func revenue(for itemID: UUID) -> Int {
-    sales(for: itemID).reduce(0) { total, sale in
-      let value = revenue(for: itemID, in: sale)
-      return total <= Int.max - value ? total + value : Int.max
-    }
-  }
-  var lowStock: [ShopProduct] { inventoryProducts.filter { $0.quantity <= $0.lowStock } }
-  var stockToCount: [ShopProduct] { inventoryProducts.filter { $0.stockNeedsCount == true } }
-  var recentCustomers: [ShopCustomer] {
-    (customers ?? []).sorted { left, right in
-      let leftDate = sales.filter { $0.customerID == left.id }.map(\.date).max() ?? .distantPast
-      let rightDate = sales.filter { $0.customerID == right.id }.map(\.date).max() ?? .distantPast
-      return leftDate > rightDate
-    }
-  }
-  var creditDue: Int { sales.filter { $0.payment == "Credit" }.reduce(0) { $0 + $1.balanceDue } }
-  var collectedToday: Int { collected(in: Filters()) }
-
-  func sales(in timeline: Filters, now: Date = Date()) -> [ShopSale] {
-    sales.filter { timeline.includesBusinessDate($0.date, now: now) }.sorted { $0.date > $1.date }
-  }
-  func salesTotal(in timeline: Filters, now: Date = Date()) -> Int {
-    sales(in: timeline, now: now).reduce(0) { $0 + $1.total }
-  }
-  // Repayments count when actually received, even if the sale is from an earlier period.
-  func collected(in timeline: Filters, now: Date = Date()) -> Int {
-    sales.reduce(0) { result, sale in
-      let receipts = sale.paymentReceipts ?? []
-      let initial = max(0, sale.paid - receipts.reduce(0) { $0 + $1.amount })
-      let initialInPeriod = timeline.includesBusinessDate(sale.date, now: now) ? initial : 0
-      let later = receipts.filter { timeline.includesBusinessDate($0.date, now: now) }
-        .reduce(0) { $0 + $1.amount }
-      return result + initialInPeriod + later
-    }
-  }
-  // This is the current outstanding balance of sales originating in the chosen period,
-  // not an as-of historical balance. The full credit register remains unfiltered.
-  func creditDue(in timeline: Filters, now: Date = Date()) -> Int {
-    sales(in: timeline, now: now).filter { $0.payment == "Credit" }.reduce(0) { $0 + $1.balanceDue }
-  }
-  func hasPaymentReceipt(transactionID: String?, reference: String?, amount: Int,
-                         date: Date, payerName: String) -> Bool {
-    sales.flatMap { $0.paymentReceipts ?? [] }.contains { linked in
-      if let transactionID { return linked.transactionID == transactionID }
-      if let reference {
-        return linked.reference == reference && (linked.sourceAmount ?? linked.amount) == amount
-      }
-      return (linked.sourceAmount ?? linked.amount) == amount && linked.payerName == payerName
-        && abs(linked.date.timeIntervalSince(date)) < 1
-    }
-  }
-
-  mutating func resolveStockFlags(for ids: Set<UUID>) {
-    for saleIndex in sales.indices {
-      guard var items = sales[saleIndex].items else { continue }
-      for itemIndex in items.indices where items[itemIndex].productID.map(ids.contains) == true {
-        items[itemIndex].stockPending = false
-      }
-      sales[saleIndex].items = items
-    }
-  }
-}
-
-extension Filters {
-  func includesBusinessDate(_ date: Date, now: Date = Date()) -> Bool {
-    if period == "All time" { return true }
-    let cal = Calendar.current
-    if period == "Custom" {
-      return date >= cal.startOfDay(for: start) && cal.startOfDay(for: date) <= end
-    }
-    let interval = window(now)
-    return date >= interval.start && date < interval.end
-  }
-}
-
-enum BusinessSaleMath {
-  static func parseRWF(_ text: String) -> Int? {
-    let cleaned = text.replacingOccurrences(of: ",", with: "")
-      .replacingOccurrences(of: " ", with: "")
-    guard !cleaned.isEmpty, cleaned.allSatisfy(\.isNumber) else { return nil }
-    return Int(cleaned)
-  }
-
-  static func amount(quantity: Double, price: Int) -> Int? {
-    guard quantity.isFinite, quantity > 0, price >= 0 else { return nil }
-    let value = (quantity * Double(price)).rounded()
-    guard value.isFinite, value >= 0, value < Double(Int.max) else { return nil }
-    return Int(value)
-  }
-
-  static func total(_ items: [ShopSaleItem]) -> Int? {
-    guard !items.isEmpty else { return nil }
-    var sum = 0
-    for item in items {
-      guard let price = item.unitPrice,
-        let amount = amount(quantity: item.quantity, price: price), sum <= Int.max - amount
-      else { return nil }
-      sum += amount
-    }
-    return sum > 0 ? sum : nil
-  }
-
-  static func applyStock(_ items: inout [ShopSaleItem], to products: inout [ShopProduct],
-                         correctedBeforeSale: [UUID: Double] = [:]) -> Bool {
-    var quantities = [UUID: Double]()
-    for item in items {
-      guard let id = item.productID, item.quantity.isFinite, item.quantity > 0,
-        products.contains(where: { $0.id == id }) else { return false }
-      quantities[id, default: 0] += item.quantity
-    }
-    // Validate all totals and corrections before changing stock or sale items.
-    guard quantities.values.allSatisfy(\.isFinite) else { return false }
-    for (id, corrected) in correctedBeforeSale {
-      guard let count = quantities[id], corrected.isFinite, corrected >= count,
-        products.first(where: { $0.id == id })?.tracksStock == true else { return false }
-    }
-    for (id, count) in quantities {
-      guard let index = products.firstIndex(where: { $0.id == id }) else { return false }
-      if !products[index].tracksStock {
-        for itemIndex in items.indices where items[itemIndex].productID == id {
-          items[itemIndex].isService = true
-          items[itemIndex].stockPending = false
-        }
-        continue
-      }
-      if let corrected = correctedBeforeSale[id] {
-        products[index].quantity = corrected
-        products[index].stockNeedsCount = false
-      }
-      let pending = products[index].stockNeedsCount == true || products[index].quantity < count
-      if pending { products[index].stockNeedsCount = true }
-      else { products[index].quantity -= count }
-      for itemIndex in items.indices where items[itemIndex].productID == id {
-        items[itemIndex].stockPending = pending
-        items[itemIndex].isService = false
-      }
-    }
-    return true
-  }
-}
-
 @MainActor final class BusinessStore: ObservableObject {
   @Published var book = BusinessBook()
   @Published var error: String?
+  @Published var resetID = UUID()
   private var context: ModelContext?
   private var snapshot: Snapshot?
 
@@ -339,6 +32,23 @@ enum BusinessSaleMath {
         book = decoded
       }
     } catch { self.error = "Could not open the saved Business workspace." }
+  }
+
+  // Only the Business snapshot and transient Business capture queue are replaced.
+  @discardableResult func replaceData(_ value: BusinessBook) -> Bool {
+    guard value.validBackup else { error = "Invalid Business records. Nothing was replaced."; return false }
+    guard save(value) else { return false }
+    BusinessCaptureInbox.shared.resetQueue()
+    resetID = UUID()
+    return true
+  }
+
+  @discardableResult func clearData() -> Bool {
+    var empty = BusinessBook()
+    empty.ready = true
+    empty.shopName = "My shop"
+    empty.sellsProducts = false; empty.sellsServices = false
+    return replaceData(empty)
   }
 
   @discardableResult func save(_ value: BusinessBook) -> Bool {
@@ -406,7 +116,7 @@ struct BusinessWorkspace: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(tab == 0 ? "Business" : tab == 1 ? "Sales" : tab == 3 ? "Catalog" : "Settings")
+        .navigationTitle(tab == 0 ? "Overview" : tab == 1 ? "Sales" : tab == 3 ? "Catalog" : "Settings")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: BusinessRoute.self) { route in
           switch route {
@@ -809,11 +519,7 @@ struct BusinessWorkspace: View {
       Section("Message capture") {
         NavigationLink("Staff report format") { StaffReportFormat() }
       }
-      Section("Data") {
-        Text("Business records are stored separately on this iPhone.")
-        Text("Business records are not yet included in the Personal encrypted backup.")
-          .foregroundStyle(.secondary)
-      }
+      BusinessBackupControls(store: store)
     }
   }
 }

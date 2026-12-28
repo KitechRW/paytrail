@@ -223,6 +223,10 @@ struct SettingsPage: View {
           password = ""
           repeatPassword = ""
           if let protected = try? JSONDecoder().decode(ProtectedBackup.self, from: data) {
+            guard !protected.isBusiness else {
+              store.error = "This is a Business backup. Import it from Business Settings."
+              return
+            }
             encrypted = protected
           } else { try restore(data) }
         } catch { store.error = error.localizedDescription }
