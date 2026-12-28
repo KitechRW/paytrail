@@ -4,10 +4,13 @@ import UIKit
 struct BottomMenu: View {
   @Binding var tab: Int
   @Environment(\.colorScheme) private var scheme
-  private let items = [
+  var items: [(String, String)] = [
     ("Overview", "chart.pie.fill"), ("Transactions", "list.bullet"),
     ("New", "plus"), ("Insights", "chart.bar.xaxis"), ("Settings", "gearshape.fill"),
   ]
+
+  var accessibilityPrefix = "menu"
+  var onSelect: ((Int) -> Void)? = nil
 
   var body: some View {
     let accent = scheme == .dark ? Color.mint : pine
@@ -17,7 +20,8 @@ struct BottomMenu: View {
         Button {
           UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-          tab = index
+          if let onSelect { onSelect(index) }
+          else { tab = index }
         } label: {
           VStack(spacing: 2) {
             Image(systemName: items[index].1)
@@ -41,7 +45,7 @@ struct BottomMenu: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(items[index].0)
-        .accessibilityIdentifier("menu.\(index)")
+        .accessibilityIdentifier("\(accessibilityPrefix).\(index)")
         .accessibilityAddTraits(selected ? .isSelected : [])
       }
     }
@@ -49,6 +53,27 @@ struct BottomMenu: View {
     .padding(.vertical, 5)
     .background(.regularMaterial)
     .overlay(alignment: .top) { Divider() }
+  }
+}
+
+// Shared primary action for dedicated create/edit forms in either workspace.
+struct WorkspaceFormButton: View {
+  let title: String
+  var enabled = true
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Text(title).font(.headline)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .foregroundStyle(.white)
+        .background(pine.opacity(enabled ? 1 : 0.45), in: RoundedRectangle(cornerRadius: 14))
+    }
+    .buttonStyle(.plain)
+    .disabled(!enabled)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .background(.regularMaterial)
   }
 }
 
