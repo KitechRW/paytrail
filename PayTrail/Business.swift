@@ -192,7 +192,7 @@ struct BusinessWorkspace: View {
     case .editSale(let id):
       BusinessSaleEdit(store: store, saleID: id, close: closeForm, cancel: cancelForm)
     case .insights:
-      BusinessInsightsPage(store: store, initialTimeline: timeline) { period, filter in
+      BusinessInsightsPage(store: store, period: $timeline) { period, filter in
         timeline = period
         salesFilters = filter
         path.removeAll()
@@ -258,7 +258,7 @@ struct BusinessWorkspace: View {
     return List {
       Section { PeriodControls(f: $timeline, accessibilityID: "business.filters.period") }
       Section { financialCard(now: now) }.listRowBackground(pine)
-      Section { BusinessSalesTrend(sales: rows, timeline: timeline, now: now) }
+      Section { BusinessSalesTrend(trend: BusinessInsightsData.trend(book: store.book, period: timeline, now: now), timeline: timeline) }
       Section {
         Button { path.append(.insights) } label: {
           HStack(spacing: 12) {
@@ -722,116 +722,105 @@ private struct TeamMemberForm: View {
   }
 }
 
-private struct BusinessSalesPoint: Identifiable {
-  let id: Date
-  let amount: Int
-}
-
 struct BusinessSalesTrend: View {
-  let sales: [ShopSale]
+  let trend: BusinessTrend
   let timeline: Filters
-  let now: Date
   @State private var selection: Date?
   @Environment(\.colorScheme) private var scheme
+  private var accent: Color { scheme == .dark ? .mint : pine }
+  private var collectedColor: Color { scheme == .dark ? Color(red: 0.67, green: 0.78, blue: 0.76) : Color(red: 0.34, green: 0.48, blue: 0.46) }
 
-  private var calendar: Calendar { .current }
-  private var interval: DateInterval {
-    if timeline.period == "Custom" {
-      let lower = calendar.startOfDay(for: timeline.start)
-      let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: timeline.end)) ?? lower
-      return DateInterval(start: lower, end: max(lower, upper))
+  func pointLabel(_ date: Date) -> String {
+    switch trend.bucket {
+    case .hour: return date.formatted(.dateTime.hour().minute())
+    case .month: return date.formatted(.dateTime.month(.abbreviated).year())
+    case .year: return date.formatted(.dateTime.year())
+    default: return date.formatted(.dateTime.day().month(.abbreviated))
     }
-    if timeline.period == "All time", let first = sales.map(\.date).min(), let last = sales.map(\.date).max() {
-      let lower = calendar.startOfDay(for: first)
-      let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) ?? last
-      return DateInterval(start: lower, end: max(lower, upper))
-    }
-    return timeline.window(now)
-  }
-  private var bucket: Calendar.Component {
-    let days = calendar.dateComponents([.day], from: interval.start, to: interval.end).day ?? 0
-    return days <= 1 ? .hour : days <= 62 ? .day : days <= 1461 ? .month : .year
-  }
-  private var points: [BusinessSalesPoint] {
-    var totals = [Date: Int]()
-    for sale in sales {
-      if let key = calendar.dateInterval(of: bucket, for: sale.date)?.start {
-        totals[key, default: 0] += sale.total
-      }
-    }
-    var cursor = calendar.dateInterval(of: bucket, for: interval.start)?.start ?? interval.start
-    var result = [BusinessSalesPoint]()
-    while cursor < interval.end && result.count < 100 {
-      result.append(BusinessSalesPoint(id: cursor, amount: totals[cursor] ?? 0))
-      guard let next = calendar.date(byAdding: bucket, value: 1, to: cursor), next > cursor else { break }
-      cursor = next
-    }
-    if cursor < interval.end {
-      return totals.keys.sorted().map { BusinessSalesPoint(id: $0, amount: totals[$0] ?? 0) }
-    }
-    return result
   }
 
   var body: some View {
-    let values = points
-    let total = values.reduce(0) { $0 + $1.amount }
-    let accent = scheme == .dark ? Color.mint : pine
+    let values = trend.points
+    let hasAmounts = values.contains { $0.sales > 0 || $0.collected > 0 }
     let selected = selection.flatMap { date in
       values.min { abs($0.id.timeIntervalSince(date)) < abs($1.id.timeIntervalSince(date)) }
     }
-    let peak = values.max { $0.amount < $1.amount }
+    let latestActive = values.last(where: { $0.sales > 0 || $0.collected > 0 })
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Label { Text("Sales over time") } icon: {
+        Label { Text("Sales & collections") } icon: {
           Image(systemName: "chart.line.uptrend.xyaxis").foregroundStyle(accent)
         }.font(.headline)
         Spacer()
         Text(timeline.period).font(.caption).foregroundStyle(.secondary)
       }
-      if let point = selected ?? peak, total > 0 {
+      if let point = selected ?? latestActive, hasAmounts {
+        Text(pointLabel(point.id)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         HStack {
-          Text(selected == nil ? "Peak" : "Selected")
-            .font(.caption.bold()).foregroundStyle(accent)
-          Text(point.id, format: bucket == .hour ? .dateTime.hour().minute()
-            : .dateTime.day().month().year()).font(.caption)
-          Spacer()
-          Text(money(point.amount)).bold().monospacedDigit()
+          legend("Sales", amount: point.sales, color: accent)
+          Spacer(minLength: 8)
+          legend("Collected", amount: point.collected, color: collectedColor)
         }
       }
-      if total == 0 {
-        Text("Sales recorded in this period will appear here.")
+      if hasAmounts {
+        chart(values, selected: selected)
+      } else {
+        Text("Sales and payments recorded in this period will appear here.")
           .font(.subheadline).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, minHeight: 105)
-      } else {
-        Chart {
-          ForEach(values) { point in
-            AreaMark(x: .value("Date", point.id), y: .value("RWF", point.amount))
-              .foregroundStyle(LinearGradient(
-                colors: [accent.opacity(0.28), accent.opacity(0.015)],
-                startPoint: .top, endPoint: .bottom))
-            LineMark(x: .value("Date", point.id), y: .value("RWF", point.amount))
-              .foregroundStyle(accent)
-              .lineStyle(StrokeStyle(lineWidth: 2.5, lineJoin: .round))
-            if point.amount > 0 {
-              PointMark(x: .value("Date", point.id), y: .value("RWF", point.amount))
-                .foregroundStyle(accent).symbolSize(24)
-            }
-          }
-          if let selected {
-            RuleMark(x: .value("Selected", selected.id))
-              .foregroundStyle(accent.opacity(0.5))
-            PointMark(x: .value("Date", selected.id), y: .value("RWF", selected.amount))
-              .foregroundStyle(accent).symbolSize(85)
-          }
-        }
-        .chartXSelection(value: $selection)
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
-        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-        .frame(height: 175)
       }
-      Text("Touch the chart for amounts in RWF.").font(.caption).foregroundStyle(.secondary)
+      Text("Touch any point to see sales and payments received during that interval.")
+        .font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical, 8)
       .onChange(of: timeline) { _, _ in selection = nil }
+  }
+
+  private func legend(_ title: String, amount: Int, color: Color) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 5) {
+        Circle().fill(color).frame(width: 8, height: 8)
+        Text(title).font(.caption).foregroundStyle(.secondary)
+      }
+      Text(money(amount)).font(.subheadline.bold()).monospacedDigit()
+        .minimumScaleFactor(0.65).lineLimit(1)
+    }.accessibilityElement(children: .combine)
+  }
+
+  private func chart(_ values: [BusinessTrendPoint], selected: BusinessTrendPoint?) -> some View {
+    Chart {
+      ForEach(values) { point in
+        LineMark(x: .value("Date", point.id), y: .value("RWF", point.sales),
+          series: .value("Series", "Sales"))
+          .foregroundStyle(accent)
+          .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [2, 4]))
+        LineMark(x: .value("Date", point.id), y: .value("RWF", point.collected),
+          series: .value("Series", "Collected"))
+          .foregroundStyle(collectedColor)
+          .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [1, 5]))
+        if point.sales > 0 || values.count <= 24 {
+          PointMark(x: .value("Date", point.id), y: .value("Sales", point.sales))
+            .foregroundStyle(accent).symbolSize(24)
+        }
+        if point.collected > 0 || values.count <= 24 {
+          PointMark(x: .value("Date", point.id), y: .value("Collected", point.collected))
+            .foregroundStyle(collectedColor).symbol(.diamond).symbolSize(24)
+        }
+      }
+      if let selected {
+        RuleMark(x: .value("Selected", selected.id))
+          .foregroundStyle(accent.opacity(0.35))
+        PointMark(x: .value("Date", selected.id), y: .value("Sales", selected.sales))
+          .foregroundStyle(accent).symbolSize(75)
+        PointMark(x: .value("Date", selected.id), y: .value("Collected", selected.collected))
+          .foregroundStyle(collectedColor).symbol(.diamond).symbolSize(75)
+      }
+    }
+    .chartXSelection(value: $selection)
+    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
+    .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
+    .chartYScale(domain: 0...max(1, values.map { max($0.sales, $0.collected) }.max() ?? 1))
+    .frame(height: 180)
+    .accessibilityIdentifier("business.trend.chart")
   }
 }
 

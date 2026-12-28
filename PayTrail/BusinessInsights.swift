@@ -59,20 +59,13 @@ struct BusinessSalesControls: View {
 
 struct BusinessInsightsPage: View {
   @ObservedObject var store: BusinessStore
-  @State private var period: Filters
+  @Binding var period: Filters
   let openSales: (Filters, BusinessSalesFilters) -> Void
-
-  init(store: BusinessStore, initialTimeline: Filters,
-       openSales: @escaping (Filters, BusinessSalesFilters) -> Void) {
-    self.store = store
-    _period = State(initialValue: initialTimeline)
-    self.openSales = openSales
-  }
 
   var body: some View {
     let now = Date()
     let rows = store.book.sales(in: period, now: now)
-    let months = BusinessInsightsData.months(book: store.book, period: period, now: now)
+    let trend = BusinessInsightsData.trend(book: store.book, period: period, now: now)
     List {
       Section { PeriodControls(f: $period, accessibilityID: "business.insights.period") }
       Section {
@@ -81,7 +74,7 @@ struct BusinessInsightsPage: View {
         Text("Sales use their original date. Collected uses payment dates, including repayments from earlier sales. Credit is the current outstanding amount on sales from the selected period.")
       }
       Section {
-        BusinessSalesTrend(sales: rows, timeline: period, now: now)
+        BusinessSalesTrend(trend: trend, timeline: period)
       }
       if rows.isEmpty {
         ContentUnavailableView("No sales in this period", systemImage: "chart.bar.xaxis",
@@ -101,9 +94,9 @@ struct BusinessInsightsPage: View {
         }
       }
       Section {
-        BusinessMonthlyComparison(months: months)
-      } header: { Text("Monthly comparison") } footer: {
-        Text("Six calendar months ending in the selected period’s final month. Sales and collections are shown separately; the current month is through today.")
+        BusinessPeriodBreakdown(trend: trend)
+      } header: { Text(trend.title) } footer: {
+        Text("This breakdown follows the selected period. Sales use sale dates and collections use payment dates.")
       }
     }
     .navigationTitle("Insights").navigationBarTitleDisplayMode(.inline)
@@ -159,37 +152,40 @@ struct BusinessInsightsPage: View {
   }
 }
 
-private struct BusinessMonthlyComparison: View {
-  let months: [BusinessMonthPoint]
+private struct BusinessPeriodBreakdown: View {
+  let trend: BusinessTrend
+  @State private var expanded = false
+  private var rows: [BusinessTrendPoint] {
+    Array(trend.points.filter { $0.sales > 0 || $0.collected > 0 }.reversed())
+  }
+
+  private func label(_ date: Date) -> String {
+    switch trend.bucket {
+    case .hour: return date.formatted(.dateTime.hour().minute())
+    case .month: return date.formatted(.dateTime.month(.abbreviated).year())
+    case .year: return date.formatted(.dateTime.year())
+    default: return date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Chart(months) { point in
-        BarMark(x: .value("Month", point.id, unit: .month),
-          y: .value("RWF", point.sales))
-          .foregroundStyle(by: .value("Series", "Sales"))
-          .position(by: .value("Series", "Sales"))
-        BarMark(x: .value("Month", point.id, unit: .month),
-          y: .value("RWF", point.collected))
-          .foregroundStyle(by: .value("Series", "Collected"))
-          .position(by: .value("Series", "Collected"))
-      }
-      .chartForegroundStyleScale(["Sales": pine, "Collected": Color.gray])
-      .chartXAxis { AxisMarks(values: .stride(by: .month)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated)) } }
-      .frame(height: 180)
-      ForEach(months.reversed()) { month in
+    if rows.isEmpty {
+      Text("No recorded sales or collections in this period.").foregroundStyle(.secondary)
+    } else {
+      ForEach(expanded ? rows : Array(rows.prefix(10))) { point in
         HStack(alignment: .firstTextBaseline) {
-          Text(month.id.formatted(.dateTime.month(.abbreviated).year())).font(.caption.weight(.semibold))
-          if month.toDate {
-            Text("To date").font(.caption2).foregroundStyle(.secondary)
-          }
+          Text(label(point.id)).font(.subheadline.weight(.semibold))
           Spacer()
           VStack(alignment: .trailing, spacing: 3) {
-            Text(money(month.sales)).font(.subheadline.weight(.semibold))
-            Text("Collected " + money(month.collected)).font(.caption).foregroundStyle(.secondary)
+            Text("Sales " + money(point.sales)).font(.subheadline.weight(.semibold))
+            Text("Collected " + money(point.collected)).font(.caption).foregroundStyle(.secondary)
           }.monospacedDigit()
         }.padding(.vertical, 3)
       }
-    }.padding(.vertical, 8)
+      if rows.count > 10 {
+        Button(expanded ? "Show less" : "View all intervals") { expanded.toggle() }.tint(brandAccent)
+      }
+    }
   }
 }
 
