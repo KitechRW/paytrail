@@ -437,4 +437,103 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(try context.fetch(FetchDescriptor<Snapshot>()).count, 2)
   }
 
+  func testUnpaidSaleCancellationRestoresOnlyAuditedStockAndPreservesHistory() throws {
+    let actor = ShopTeamMember(name: "Owner")
+    let shampoo = ShopProduct(name: "Shampoo", quantity: 5, price: 3000)
+    let haircut = ShopProduct(name: "Haircut", unit: "service", price: 5000, isService: true)
+    var book = BusinessBook(products: [shampoo, haircut])
+    let sale = ShopSale(customer: "Aline", seller: actor.name, payment: "Credit", total: 8000,
+      paid: 0, items: [
+        ShopSaleItem(productID: shampoo.id, productName: shampoo.name, quantity: 1, unitPrice: 3000),
+        ShopSaleItem(productID: haircut.id, productName: haircut.name, quantity: 1, unitPrice: 5000)
+      ], staffReportReference: "report-42")
+    XCTAssertTrue(book.recordStaffSale(sale, stagedProducts: [], corrections: [:], actor: actor))
+    XCTAssertEqual(book.products[0].quantity, 4)
+    XCTAssertEqual(book.creditDue, 8000)
+    XCTAssertFalse(book.removeCatalogItem(haircut.id, actor: actor))
+    XCTAssertTrue(book.cancelSale(sale.id, reason: "Customer cancelled before payment", actor: actor))
+    XCTAssertEqual(book.products[0].quantity, 5)
+    XCTAssertEqual(book.products[1].quantity, 0)
+    XCTAssertEqual(book.products[0].activity?.last?.kind, .saleCancelled)
+    XCTAssertEqual(book.products[1].activity?.last?.kind, .serviceCancelled)
+    XCTAssertTrue(book.sales[0].isCancelled)
+    XCTAssertEqual(book.sales[0].date, sale.date)
+    XCTAssertEqual(book.sales[0].total, 8000)
+    XCTAssertEqual(book.creditDue, 0)
+    XCTAssertEqual(book.salesTotal(in: Filters(period: "All time")), 0)
+    XCTAssertEqual(book.saleHistory(in: Filters(period: "All time")).count, 1)
+    XCTAssertEqual(book.revenue(for: haircut.id), 0)
+    XCTAssertFalse(book.cancelSale(sale.id, reason: "Repeat", actor: actor))
+    XCTAssertFalse(book.repayCreditCash(saleIDs: [sale.id], amount: 1))
+    XCTAssertTrue(book.hasStaffReportReference("REPORT-42"))
+    XCTAssertTrue(book.removeCatalogItem(haircut.id, actor: actor))
+    XCTAssertTrue(book.products[1].isArchived)
+    XCTAssertFalse(book.enabledCatalogItems.contains { $0.id == haircut.id })
+    XCTAssertFalse(book.removeCatalogItem(shampoo.id, actor: actor))
+    let roundTrip = try JSONDecoder().decode(BusinessBook.self, from: JSONEncoder().encode(book))
+    XCTAssertEqual(roundTrip.sales, book.sales)
+    XCTAssertEqual(roundTrip.products, book.products)
+    XCTAssertTrue(book.restoreCatalogItem(haircut.id, actor: actor))
+    XCTAssertEqual(book.products[1].id, haircut.id)
+    XCTAssertTrue(book.enabledCatalogItems.contains { $0.id == haircut.id })
+  }
+
+  func testCancellationDoesNotInventStockAndRejectsLaterCountOrPayment() {
+    let actor = ShopTeamMember(name: "Owner")
+    let product = ShopProduct(name: "Widget", quantity: 0, price: 1000)
+    var book = BusinessBook(products: [product])
+    func sale() -> ShopSale {
+      ShopSale(customer: "Customer", payment: "Credit", total: 1000, items: [
+        ShopSaleItem(productID: product.id, productName: product.name, quantity: 1, unitPrice: 1000)
+      ])
+    }
+    let pending = sale()
+    XCTAssertTrue(book.recordStaffSale(pending, stagedProducts: [], corrections: [:], actor: actor))
+    XCTAssertEqual(book.products[0].quantity, 0)
+    XCTAssertTrue(book.cancelSale(pending.id, reason: "Not sold", actor: actor))
+    XCTAssertEqual(book.products[0].quantity, 0)
+    XCTAssertEqual(book.products[0].stockNeedsCount, true)
+    XCTAssertTrue(book.applyStockBatch([BusinessStockInput(productID: product.id, quantity: 5)],
+      mode: .count, actor: actor, reason: .physicalCount))
+    let counted = sale()
+    XCTAssertTrue(book.recordStaffSale(counted, stagedProducts: [], corrections: [:], actor: actor))
+    XCTAssertTrue(book.applyStockBatch([BusinessStockInput(productID: product.id, quantity: 4)],
+      mode: .count, actor: actor, reason: .physicalCount))
+    XCTAssertFalse(book.cancelSale(counted.id, reason: "Too late", actor: actor))
+    XCTAssertEqual(book.products[0].quantity, 4)
+    let partial = sale()
+    XCTAssertTrue(book.recordStaffSale(partial, stagedProducts: [], corrections: [:], actor: actor))
+    XCTAssertTrue(book.repayCreditCash(saleIDs: [partial.id], amount: 500))
+    XCTAssertFalse(book.cancelSale(partial.id, reason: "Paid", actor: actor))
+    XCTAssertFalse(book.editUnpaidSale(partial.id, saleDate: partial.date, customer: "New name",
+      phone: "1234", recordedBy: actor.name, actor: actor))
+    XCTAssertEqual(book.products[0].quantity, 3)
+  }
+
+  func testUnpaidSaleMetadataEditingAndUnusedCatalogDeletion() throws {
+    let actor = ShopTeamMember(name: "Owner")
+    let unused = ShopProduct(name: "Unused service", unit: "service", price: 100, isService: true)
+    let used = ShopProduct(name: "Product", quantity: 3, price: 900)
+    var book = BusinessBook(products: [unused, used])
+    XCTAssertTrue(book.removeCatalogItem(unused.id, actor: actor))
+    XCTAssertEqual(book.products.map(\.id), [used.id])
+    XCTAssertTrue(book.servicesEnabled)
+    let sale = ShopSale(customer: "Old customer", payment: "Credit", total: 900, items: [
+      ShopSaleItem(productID: used.id, productName: used.name, quantity: 1, unitPrice: 900)
+    ])
+    XCTAssertTrue(book.recordStaffSale(sale, stagedProducts: [], corrections: [:], actor: actor))
+    let original = book.sales[0]
+    XCTAssertTrue(book.editUnpaidSale(sale.id, saleDate: sale.date.addingTimeInterval(-60),
+      customer: "New customer", phone: "0781234567", recordedBy: actor.name, actor: actor))
+    XCTAssertEqual(book.sales[0].customer, "New customer")
+    XCTAssertEqual(book.sales[0].items, original.items)
+    XCTAssertEqual(book.sales[0].total, original.total)
+    XCTAssertEqual(book.sales[0].edits?.count, 1)
+    XCTAssertEqual(book.products[0].quantity, 2)
+    XCTAssertFalse(book.removeCatalogItem(used.id, actor: actor))
+    var changedUnit = used
+    changedUnit.unit = "box"
+    XCTAssertFalse(book.saveProduct(changedUnit, actor: actor, editing: true))
+  }
+
 }

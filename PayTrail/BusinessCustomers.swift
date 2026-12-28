@@ -1,11 +1,6 @@
-import Contacts
-import ContactsUI
 import SwiftUI
 
-struct BusinessContactChoice {
-  var name: String
-  var phone: String
-}
+typealias BusinessContactChoice = SelectedPhoneContact
 
 struct BusinessContactButton: View {
   let select: (BusinessContactChoice) -> Void
@@ -19,7 +14,7 @@ struct BusinessContactButton: View {
     .sheet(isPresented: $showing, onDismiss: {
       if let chosen { select(chosen); self.chosen = nil }
     }) {
-      BusinessSystemContactPicker { choice in
+      SystemPhoneContactPicker { choice in
         chosen = choice
         showing = false
       }
@@ -27,37 +22,8 @@ struct BusinessContactButton: View {
   }
 }
 
-// The system picker exposes only the chosen contact; no address book upload or broad read access.
-private struct BusinessSystemContactPicker: UIViewControllerRepresentable {
-  let finish: (BusinessContactChoice?) -> Void
-
-  func makeCoordinator() -> Coordinator { Coordinator(finish) }
-
-  func makeUIViewController(context: Context) -> CNContactPickerViewController {
-    let picker = CNContactPickerViewController()
-    picker.delegate = context.coordinator
-    picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
-    picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
-    picker.predicateForSelectionOfContact = NSPredicate(value: false)
-    picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
-    return picker
-  }
-
-  func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
-
-  final class Coordinator: NSObject, CNContactPickerDelegate {
-    let finish: (BusinessContactChoice?) -> Void
-    init(_ finish: @escaping (BusinessContactChoice?) -> Void) { self.finish = finish }
-    func contactPickerDidCancel(_ picker: CNContactPickerViewController) { finish(nil) }
-    func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
-      let name = CNContactFormatter.string(from: property.contact, style: .fullName) ?? ""
-      finish(BusinessContactChoice(name: name.clean,
-                                   phone: (property.value as? CNPhoneNumber)?.stringValue.clean ?? ""))
-    }
-  }
-}
-
 struct CustomerCreditHistory: View {
+  @AppStorage("maskNumbers") private var mask = true
   @ObservedObject var store: BusinessStore
   private let customer: ShopCustomer?
   private let legacySaleID: UUID?
@@ -75,7 +41,7 @@ struct CustomerCreditHistory: View {
 
   private var creditSales: [ShopSale] {
     store.book.sales.filter {
-      guard $0.payment == "Credit" else { return false }
+      guard !$0.isCancelled && $0.payment == "Credit" else { return false }
       if let legacySaleID { return $0.id == legacySaleID }
       return $0.customerID == customer?.id
     }.sorted { $0.date > $1.date }
@@ -99,7 +65,7 @@ struct CustomerCreditHistory: View {
     Form {
       Section("Customer") {
         LabeledContent("Name", value: name)
-        if !phone.isEmpty { LabeledContent("Phone", value: phone) }
+        if !phone.isEmpty { LabeledContent("Phone", value: privateLabel(phone, masked: mask)) }
         LabeledContent("Outstanding", value: money(balance))
         LabeledContent("Status", value: balance > 0 ? "Outstanding" : "Settled")
       }
@@ -167,15 +133,16 @@ struct CustomerCreditHistory: View {
 }
 
 struct BusinessCreditList: View {
+  @AppStorage("maskNumbers") private var mask = true
   @ObservedObject var store: BusinessStore
 
   private var creditCustomers: [ShopCustomer] {
     (store.book.customers ?? []).filter { customer in
-      store.book.sales.contains { $0.customerID == customer.id && $0.payment == "Credit" }
+      store.book.sales.contains { $0.customerID == customer.id && !$0.isCancelled && $0.payment == "Credit" }
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
   }
   private func due(_ customer: ShopCustomer) -> Int {
-    store.book.sales.filter { $0.customerID == customer.id && $0.payment == "Credit" }
+    store.book.sales.filter { $0.customerID == customer.id && !$0.isCancelled && $0.payment == "Credit" }
       .reduce(0) { $0 + $1.balanceDue }
   }
   private var earlierCredits: [ShopSale] {
@@ -212,7 +179,7 @@ struct BusinessCreditList: View {
     } label: {
       VStack(alignment: .leading, spacing: 3) {
         HStack { Text(customer.name); Spacer(); Text(due(customer) > 0 ? money(due(customer)) : "Settled").bold() }
-        if !customer.phone.isEmpty { Text(customer.phone).font(.caption).foregroundStyle(.secondary) }
+        if !customer.phone.isEmpty { Text(privateLabel(customer.phone, masked: mask)).font(.caption).foregroundStyle(.secondary) }
       }
     }
   }

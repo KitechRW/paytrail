@@ -16,6 +16,8 @@ struct ShopProduct: Codable, Identifiable, Equatable {
   var isService: Bool? = nil
   // Optional for both legacy records and services with no specified duration.
   var durationMinutes: Int? = nil
+  var archivedAt: Date? = nil
+  var isArchived: Bool { archivedAt != nil }
   var tracksStock: Bool { isService != true }
   var typeLabel: String { tracksStock ? "Product" : "Service" }
 }
@@ -45,9 +47,33 @@ struct ShopSale: Codable, Identifiable, Equatable {
   var paymentReceipts: [SalePaymentReceipt]? = nil
   var customerID: UUID? = nil
   var customerPhone: String? = nil
+  var cancellation: ShopSaleCancellation? = nil
+  var edits: [ShopSaleEdit]? = nil
+  var staffReportReference: String? = nil
 
-  var balanceDue: Int { max(0, total - paid) }
+  var isCancelled: Bool { cancellation != nil }
+  // Only sales awaiting payment may change. A successful or partial payment is immutable.
+  var canEdit: Bool {
+    !isCancelled && total > 0 && paid == 0 && (paymentReceipts ?? []).isEmpty &&
+      (payment == "Credit" || payment == "MTN MoMo")
+  }
+  var balanceDue: Int { isCancelled ? 0 : max(0, total - paid) }
   var paymentStatus: BusinessPaymentStatus { balanceDue == 0 ? .paid : paid > 0 ? .partial : .unpaid }
+}
+
+struct ShopSaleCancellation: Codable, Equatable {
+  let date: Date
+  let actorID: UUID
+  let actorName: String
+  let reason: String
+}
+
+struct ShopSaleEdit: Codable, Identifiable, Equatable {
+  var id = UUID()
+  let date: Date
+  let actorID: UUID
+  let actorName: String
+  let detail: String
 }
 
 enum BusinessPaymentStatus: String, Hashable {
@@ -134,11 +160,11 @@ struct BusinessBook: Codable {
     return members.first(where: { $0.id == defaultSellerID })?.id ?? members[0].id
   }
   var salesToday: Int { salesTotal(in: Filters()) }
-  var inventoryProducts: [ShopProduct] { products.filter(\.tracksStock) }
-  var services: [ShopProduct] { products.filter { !$0.tracksStock } }
+  var inventoryProducts: [ShopProduct] { products.filter { $0.tracksStock && !$0.isArchived } }
+  var services: [ShopProduct] { products.filter { !$0.tracksStock && !$0.isArchived } }
   var productsEnabled: Bool { sellsProducts ?? !inventoryProducts.isEmpty }
   var servicesEnabled: Bool { sellsServices ?? !services.isEmpty }
-  var enabledCatalogItems: [ShopProduct] { products.filter { $0.tracksStock ? productsEnabled : servicesEnabled } }
+  var enabledCatalogItems: [ShopProduct] { products.filter { !$0.isArchived && ($0.tracksStock ? productsEnabled : servicesEnabled) } }
   var catalogMode: BusinessCatalogMode {
     if !productsEnabled { return servicesEnabled ? .services : .empty }
     return servicesEnabled ? .mixed : .products
@@ -150,17 +176,18 @@ struct BusinessBook: Codable {
   }
   // Old snapshots allow migration and direct model operations; explicit disabled types reject new transactions.
   func permitsNewItem(_ item: ShopProduct) -> Bool {
-    item.tracksStock ? sellsProducts != false : sellsServices != false
+    !item.isArchived && (item.tracksStock ? sellsProducts != false : sellsServices != false)
   }
   func isUnlinkedCredit(_ sale: ShopSale) -> Bool {
-    sale.payment == "Credit" && !(customers ?? []).contains { $0.id == sale.customerID }
+    !sale.isCancelled && sale.payment == "Credit" && !(customers ?? []).contains { $0.id == sale.customerID }
   }
   func sales(for itemID: UUID) -> [ShopSale] {
-    sales.filter { sale in (sale.items ?? []).contains { $0.productID == itemID } }
+    sales.filter { sale in !sale.isCancelled && (sale.items ?? []).contains { $0.productID == itemID } }
       .sorted { $0.date > $1.date }
   }
   func revenue(for itemID: UUID, in sale: ShopSale) -> Int {
-    (sale.items ?? []).filter { $0.productID == itemID }.reduce(0) { total, item in
+    guard !sale.isCancelled else { return 0 }
+    return (sale.items ?? []).filter { $0.productID == itemID }.reduce(0) { total, item in
       guard let price = item.unitPrice,
         let amount = BusinessSaleMath.amount(quantity: item.quantity, price: price)
       else { return total }
@@ -185,8 +212,11 @@ struct BusinessBook: Codable {
   var creditDue: Int { sales.filter { $0.payment == "Credit" }.reduce(0) { $0 + $1.balanceDue } }
   var collectedToday: Int { collected(in: Filters()) }
 
-  func sales(in timeline: Filters, now: Date = Date()) -> [ShopSale] {
+  func saleHistory(in timeline: Filters, now: Date = Date()) -> [ShopSale] {
     sales.filter { timeline.includesBusinessDate($0.date, now: now) }.sorted { $0.date > $1.date }
+  }
+  func sales(in timeline: Filters, now: Date = Date()) -> [ShopSale] {
+    saleHistory(in: timeline, now: now).filter { !$0.isCancelled }
   }
   func salesTotal(in timeline: Filters, now: Date = Date()) -> Int {
     sales(in: timeline, now: now).reduce(0) { $0 + $1.total }
@@ -194,6 +224,7 @@ struct BusinessBook: Codable {
   // Repayments count when actually received, even if the sale is from an earlier period.
   func collected(in timeline: Filters, now: Date = Date()) -> Int {
     sales.reduce(0) { result, sale in
+      guard !sale.isCancelled else { return result }
       let receipts = sale.paymentReceipts ?? []
       let initial = max(0, sale.paid - receipts.reduce(0) { $0 + $1.amount })
       let initialInPeriod = timeline.includesBusinessDate(sale.date, now: now) ? initial : 0
@@ -206,6 +237,12 @@ struct BusinessBook: Codable {
   // not an as-of historical balance. The full credit register remains unfiltered.
   func creditDue(in timeline: Filters, now: Date = Date()) -> Int {
     sales(in: timeline, now: now).filter { $0.payment == "Credit" }.reduce(0) { $0 + $1.balanceDue }
+  }
+  func hasStaffReportReference(_ reference: String) -> Bool {
+    let canonical = reference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return !canonical.isEmpty && sales.contains {
+      $0.staffReportReference?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == canonical
+    }
   }
   func hasPaymentReceipt(transactionID: String?, reference: String?, amount: Int,
                          date: Date, payerName: String) -> Bool {
@@ -221,7 +258,7 @@ struct BusinessBook: Codable {
 
   mutating func resolveStockFlags(for ids: Set<UUID>) {
     for saleIndex in sales.indices {
-      guard var items = sales[saleIndex].items else { continue }
+      guard !sales[saleIndex].isCancelled, var items = sales[saleIndex].items else { continue }
       for itemIndex in items.indices where items[itemIndex].productID.map(ids.contains) == true {
         items[itemIndex].stockPending = false
       }
@@ -274,7 +311,7 @@ enum BusinessSaleMath {
     var quantities = [UUID: Double]()
     for item in items {
       guard let id = item.productID, item.quantity.isFinite, item.quantity > 0,
-        products.contains(where: { $0.id == id }) else { return false }
+        products.contains(where: { $0.id == id && !$0.isArchived }) else { return false }
       quantities[id, default: 0] += item.quantity
     }
     // Validate all totals and corrections before changing stock or sale items.
@@ -311,7 +348,7 @@ enum BusinessSaleMath {
 // Optional on ShopProduct, so pre-history books decode without migration.
 struct ShopProductActivity: Codable, Identifiable, Equatable {
   enum Kind: String, Codable {
-    case created, edited, received, counted, sold, pending, serviceSold
+    case created, edited, received, counted, sold, pending, serviceSold, archived, reactivated, saleCancelled, serviceCancelled
     var label: String {
       switch self {
       case .created: return "Product created"
@@ -321,9 +358,13 @@ struct ShopProductActivity: Codable, Identifiable, Equatable {
       case .sold: return "Sale recorded"
       case .serviceSold: return "Service sold"
       case .pending: return "Stock needs count"
+      case .archived: return "Item archived"
+      case .reactivated: return "Item reactivated"
+      case .saleCancelled: return "Sale cancelled"
+      case .serviceCancelled: return "Service sale cancelled"
       }
     }
-    var affectsStock: Bool { self != .created && self != .edited && self != .serviceSold }
+    var affectsStock: Bool { self != .created && self != .edited && self != .serviceSold && self != .archived && self != .reactivated && self != .serviceCancelled }
     var icon: String {
       switch self {
       case .created: return "plus.circle.fill"
@@ -333,6 +374,9 @@ struct ShopProductActivity: Codable, Identifiable, Equatable {
       case .sold: return "cart.fill"
       case .serviceSold: return "checkmark.seal.fill"
       case .pending: return "exclamationmark.circle.fill"
+      case .archived: return "archivebox.fill"
+      case .reactivated: return "arrow.uturn.backward.circle.fill"
+      case .saleCancelled, .serviceCancelled: return "arrow.uturn.backward.circle.fill"
       }
     }
   }
@@ -408,7 +452,8 @@ extension BusinessBook {
       guard let index = products.firstIndex(where: { $0.id == value.id }) else { return false }
       let old = products[index]
       // Item type is immutable to preserve inventory and historical records.
-      guard old.tracksStock == value.tracksStock else { return false }
+      guard !old.isArchived, old.tracksStock == value.tracksStock,
+        (old.quantity == 0 && !removalPreservesHistory(old)) || old.unit == value.unit else { return false }
       var updated = old
       updated.name = value.name; updated.unit = value.unit; updated.cost = value.cost
       updated.price = value.price; updated.lowStock = old.tracksStock ? value.lowStock : 0
@@ -461,7 +506,7 @@ extension BusinessBook {
     for input in inputs {
       guard input.quantity.isFinite, input.quantity >= 0,
         let index = next.products.firstIndex(where: { $0.id == input.productID }),
-        next.products[index].tracksStock else { return false }
+        next.products[index].tracksStock, !next.products[index].isArchived else { return false }
       let before = next.products[index].quantity
       if mode == .receive {
         guard input.quantity > 0, next.products[index].stockNeedsCount != true,
@@ -537,7 +582,7 @@ extension BusinessBook {
     var next = self
     var left = amount
     for id in saleIDs where left > 0 {
-      guard let index = next.sales.firstIndex(where: { $0.id == id && $0.payment == "Credit" }),
+      guard let index = next.sales.firstIndex(where: { $0.id == id && !$0.isCancelled && $0.payment == "Credit" }),
         next.sales[index].balanceDue > 0 else { return false }
       let applied = min(left, next.sales[index].balanceDue)
       next.sales[index].paid += applied
@@ -551,3 +596,209 @@ extension BusinessBook {
   }
 }
 
+
+
+extension BusinessBook {
+  // A stocked product cannot silently disappear. Historical items retain their
+  // stable ID and all stock/activity/sale history, but no longer appear for sale.
+  func productRemovalBlock(_ product: ShopProduct) -> String? {
+    if product.isArchived { return "This item is already archived." }
+    if sales.contains(where: { $0.canEdit && ($0.items ?? []).contains { $0.productID == product.id } }) {
+      return "An unpaid sale uses this item. Resolve that sale before removing it."
+    }
+    if product.tracksStock && (product.quantity != 0 || product.stockNeedsCount == true) {
+      return "Confirm and adjust stock to zero before removing this product."
+    }
+    return nil
+  }
+
+  func removalPreservesHistory(_ product: ShopProduct) -> Bool {
+    sales.contains { sale in (sale.items ?? []).contains { $0.productID == product.id } } ||
+      (product.activity ?? []).contains { $0.kind.affectsStock || $0.saleID != nil }
+  }
+
+  @discardableResult mutating func removeCatalogItem(_ id: UUID,
+    actor: ShopTeamMember, date: Date = Date()) -> Bool {
+    guard let index = products.firstIndex(where: { $0.id == id }),
+      productRemovalBlock(products[index]) == nil else { return false }
+    // Keep activation independent of removing the last item in a legacy shop.
+    let hadProducts = productsEnabled, hadServices = servicesEnabled
+    if removalPreservesHistory(products[index]) {
+      let before = products[index].quantity
+      products[index].archivedAt = date
+      products[index].log(.archived, before: before, actor: actor,
+        detail: "Removed from active catalog", date: date)
+    } else {
+      products.remove(at: index)
+    }
+    sellsProducts = hadProducts; sellsServices = hadServices
+    return true
+  }
+
+  @discardableResult mutating func restoreCatalogItem(_ id: UUID,
+    actor: ShopTeamMember, date: Date = Date()) -> Bool {
+    guard let index = products.firstIndex(where: { $0.id == id && $0.isArchived }) else { return false }
+    var item = products[index]
+    item.archivedAt = nil
+    guard !products.contains(where: { $0.id != id && !$0.isArchived &&
+      $0.name.localizedCaseInsensitiveCompare(item.name) == .orderedSame }) else { return false }
+    item.log(.reactivated, before: item.quantity, actor: actor,
+      detail: "Restored to catalog", date: date)
+    // Explicitly activate this item type because a catalog restore is intentional.
+    setCatalogEnabled(true, service: !item.tracksStock)
+    products[index] = item
+    return true
+  }
+
+  // Use the original sale-linked stock audit, never today's item stockPending
+  // flag (a later count may clear that flag even when no stock was deducted).
+  // An authoritative physical count after the sale supersedes its movement.
+  private func cancellationPlan(_ sale: ShopSale) -> [UUID: Double]? {
+    guard sale.canEdit, let items = sale.items, !items.isEmpty else { return nil }
+    var restored = [UUID: Double]()
+    var grouped = [UUID: [ShopSaleItem]]()
+    for item in items {
+      guard let id = item.productID, item.quantity.isFinite, item.quantity > 0 else { return nil }
+      grouped[id, default: []].append(item)
+    }
+    for (id, lines) in grouped {
+      guard let product = products.first(where: { $0.id == id }), !product.isArchived else { return nil }
+      let amount = lines.reduce(0.0) { $0 + $1.quantity }
+      guard amount.isFinite else { return nil }
+      let history = product.activity ?? []
+      let movementIndices = history.indices.filter { index in
+        let event = history[index]
+        return event.saleID == sale.id &&
+          (event.kind == .sold || event.kind == .pending || event.kind == .serviceSold)
+      }
+      guard movementIndices.count == 1, let position = movementIndices.first else { return nil }
+      let event = history[position]
+      if !product.tracksStock {
+        guard event.kind == .serviceSold else { return nil }
+        restored[id] = 0
+      } else {
+        guard !history.dropFirst(position + 1).contains(where: { $0.kind == .counted }) else { return nil }
+        if event.kind == .sold {
+          let deduction = event.before - event.after
+          guard deduction >= 0, abs(deduction - amount) <= max(1e-9, amount * 1e-9),
+            (product.quantity + deduction).isFinite else { return nil }
+          restored[id] = deduction
+        } else if event.kind == .pending {
+          guard event.before == event.after else { return nil }
+          restored[id] = 0
+        } else { return nil }
+      }
+    }
+    return restored
+  }
+
+  func cancellationBlock(_ sale: ShopSale) -> String? {
+    if sale.isCancelled { return "This sale is cancelled." }
+    if !sale.canEdit { return "Paid, partially paid and successful sales cannot be cancelled." }
+    if cancellationPlan(sale) == nil {
+      return "Stock history cannot safely be reversed. A later stock count or missing legacy activity may require reconciliation first."
+    }
+    return nil
+  }
+
+  @discardableResult mutating func cancelSale(_ id: UUID, reason: String,
+    actor: ShopTeamMember, date: Date = Date()) -> Bool {
+    let detail = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !detail.isEmpty, let index = sales.firstIndex(where: { $0.id == id }),
+      let restore = cancellationPlan(sales[index]) else { return false }
+    var next = self
+    for (productID, amount) in restore {
+      guard let p = next.products.firstIndex(where: { $0.id == productID }) else { return false }
+      let before = next.products[p].quantity
+      next.products[p].quantity += amount
+      let kind: ShopProductActivity.Kind = next.products[p].tracksStock ? .saleCancelled : .serviceCancelled
+      next.products[p].log(kind,
+        before: before, actor: actor, detail: detail, saleID: id, date: date)
+    }
+    // If stock was already unverified, leave that independent warning intact.
+    next.sales[index].cancellation = ShopSaleCancellation(date: date, actorID: actor.id,
+      actorName: actor.name, reason: detail)
+    self = next
+    return true
+  }
+
+  // Edit only sale metadata before successful payment; snapshot financial
+  // and item details, payment references, stock movements, and original identity.
+  @discardableResult mutating func editUnpaidSale(_ id: UUID, saleDate: Date,
+    customer: String, phone: String, recordedBy: String,
+    actor: ShopTeamMember, date: Date = Date()) -> Bool {
+    let name = customer.trimmingCharacters(in: .whitespacesAndNewlines)
+    let number = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, saleDate <= date, saleDate.timeIntervalSince1970.isFinite,
+      let index = sales.firstIndex(where: { $0.id == id }), sales[index].canEdit else { return false }
+    let old = sales[index]
+    guard old.payment != "Credit" || name.localizedCaseInsensitiveCompare("Walk-in") != .orderedSame else { return false }
+    var next = self
+    var sale = old
+    var changes = [String]()
+    if old.date != saleDate { changes.append("Date: \(old.date.formatted()) → \(saleDate.formatted())") }
+    if old.customer != name { changes.append("Customer: \(old.customer) → \(name)") }
+    if (old.customerPhone ?? "") != number { changes.append("Customer phone updated") }
+    if old.seller != recordedBy { changes.append("Recorded by: \(old.seller) → \(recordedBy)") }
+    guard !changes.isEmpty else { return true }
+    sale.date = saleDate; sale.customer = name
+    sale.customerPhone = number.isEmpty ? nil : number
+    sale.seller = recordedBy
+    if old.customer != name || (old.customerPhone ?? "") != number {
+      // Never mutate a shared customer record or merge an ambiguous name.
+      let matches = (next.customers ?? []).filter {
+        !number.isEmpty && $0.name == name && $0.phone == number
+      }
+      if matches.count == 1 { sale.customerID = matches[0].id }
+      else if old.payment == "Credit" {
+        let new = ShopCustomer(name: name, phone: number)
+        next.customers = (next.customers ?? []) + [new]
+        sale.customerID = new.id
+      } else { sale.customerID = nil }
+    }
+    sale.edits = (old.edits ?? []) + [ShopSaleEdit(date: date, actorID: actor.id,
+      actorName: actor.name, detail: changes.joined(separator: " · "))]
+    next.sales[index] = sale
+    self = next
+    return true
+  }
+}
+
+
+extension BusinessBook {
+  static func validStaffReportReference(_ reference: String) -> Bool {
+    let value = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !value.isEmpty && value.utf8.count <= 80 &&
+      value.utf8.allSatisfy { byte in
+        (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) ||
+          [UInt8(45), 95, 46, 58, 47].contains(byte)
+      }
+  }
+  // Validate identity and accounting before touching inventory. Legacy reports
+  // without a reference are reviewed separately in the capture flow.
+  @discardableResult mutating func recordStaffSale(_ sale: ShopSale,
+    stagedProducts: [ShopProduct], corrections: [UUID: Double], actor: ShopTeamMember) -> Bool {
+    guard !sale.isCancelled, !sales.contains(where: { $0.id == sale.id }),
+      let input = sale.items, BusinessSaleMath.total(input) == sale.total,
+      sale.date.timeIntervalSince1970.isFinite, (sale.paymentReceipts ?? []).isEmpty
+    else { return false }
+    if let reference = sale.staffReportReference {
+      guard Self.validStaffReportReference(reference), !hasStaffReportReference(reference) else { return false }
+    }
+    switch sale.payment {
+    case "Cash": guard sale.paid == sale.total else { return false }
+    case "Credit", "MTN MoMo": guard sale.paid == 0 else { return false }
+    default: return false
+    }
+    var next = self
+    var prepared = input
+    guard next.recordSaleStock(&prepared, stagedProducts: stagedProducts, corrections: corrections,
+      actor: actor, saleID: sale.id) else { return false }
+    var accepted = sale
+    accepted.items = prepared
+    accepted.staffReportReference = sale.staffReportReference?.trimmingCharacters(in: .whitespacesAndNewlines)
+    next.sales.append(accepted)
+    self = next
+    return true
+  }
+}
