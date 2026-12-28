@@ -451,7 +451,7 @@ struct BusinessWorkspace: View {
       }
       if !catalogPrefersService {
         HStack(spacing: 10) {
-          Label("\(store.book.lowStock.count) low", systemImage: "exclamationmark.circle")
+          BusinessLowStockLabel(text: "\(store.book.lowStock.count) low")
           if !store.book.stockToCount.isEmpty {
             Label("\(store.book.stockToCount.count) to count", systemImage: "arrow.triangle.2.circlepath")
           }

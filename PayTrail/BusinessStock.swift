@@ -69,6 +69,17 @@ struct BusinessProductSearch: View {
   }
 }
 
+// Keep the status icon close to the label, in the app's existing green.
+struct BusinessLowStockLabel: View {
+  let text: String
+  var body: some View {
+    HStack(spacing: 2) {
+      Image(systemName: "exclamationmark.circle.fill").accessibilityHidden(true)
+      Text(text)
+    }.accessibilityElement(children: .combine)
+  }
+}
+
 struct BusinessProductRow: View {
   let product: ShopProduct
   var body: some View {
@@ -89,8 +100,8 @@ struct BusinessProductRow: View {
           .font(.caption).foregroundStyle(.secondary)
       }
       if product.tracksStock && product.quantity <= product.lowStock && product.stockNeedsCount != true {
-        Label("Low stock", systemImage: "exclamationmark.circle.fill")
-          .font(.caption).foregroundStyle(.orange)
+        BusinessLowStockLabel(text: "Low stock")
+          .font(.caption).foregroundStyle(brandAccent)
       }
       if let latest = product.latestStockActivity {
         Text("Updated \(latest.date.formatted(date: .abbreviated, time: .shortened)) · \(latest.actorName)")
