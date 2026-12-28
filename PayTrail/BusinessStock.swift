@@ -43,6 +43,7 @@ struct BusinessProductSearch: View {
   let canAdd: Bool
   var productsOnly = false
   var prompt: String? = nil
+  var addType: String? = nil
   let add: () -> Void
   var body: some View {
     HStack(spacing: 10) {
@@ -54,7 +55,7 @@ struct BusinessProductSearch: View {
         Button(action: add) {
           Image(systemName: "plus").font(.body.weight(.bold)).foregroundStyle(.white)
             .frame(width: 38, height: 38).background(pine, in: RoundedRectangle(cornerRadius: 11))
-        }.buttonStyle(.plain).accessibilityLabel("Add \(query)")
+        }.buttonStyle(.plain).accessibilityLabel("Add " + (addType.map { $0 + " " } ?? "") + query.clean)
           .accessibilityIdentifier("business.product.inlineAdd")
       } else if !query.isEmpty {
         Button { query = "" } label: {

@@ -374,7 +374,8 @@ struct BusinessWorkspace: View {
       !effectiveCatalogFilter.includes($0) && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
     }
   }
-  private var catalogSearchPrompt: String { catalogPrefersService ? "Search services" : "Search products" }
+  private var catalogItemType: String { catalogPrefersService ? "service" : "product" }
+  private var catalogSearchPrompt: String { "Search or add " + catalogItemType }
   private var stockList: some View {
     List {
       if store.book.catalogMode == .empty {
@@ -398,18 +399,18 @@ struct BusinessWorkspace: View {
         Section(effectiveCatalogFilter.rawValue) {
           BusinessProductSearch(query: catalogQuery,
             canAdd: !catalogQuery.wrappedValue.clean.isEmpty && stockMatches.isEmpty && !nameConflict,
-            prompt: catalogSearchPrompt) {
+            prompt: catalogSearchPrompt, addType: catalogItemType) {
             modal = .newProduct(catalogQuery.wrappedValue.clean, catalogPrefersService)
           }
           if stockMatches.isEmpty {
             if catalogQuery.wrappedValue.clean.isEmpty {
-              Text(catalogPrefersService ? "Search to add your first service." : "Search to add your first product.")
+              Text("Type a \(catalogItemType) name, then tap + to create it.")
                 .font(.subheadline).foregroundStyle(.secondary)
             } else if nameConflict {
               Text("That name already belongs to another catalog item.")
                 .font(.subheadline).foregroundStyle(.secondary)
             } else {
-              Text("No matching item. Tap + to add it.")
+              Text("No matching \(catalogItemType). Tap + to add it.")
                 .font(.subheadline).foregroundStyle(.secondary)
             }
           }
@@ -417,16 +418,6 @@ struct BusinessWorkspace: View {
             NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
               .accessibilityIdentifier("business.stock.product.\(product.name)")
           }
-        }
-      }
-    }
-    .toolbar {
-      if store.book.catalogMode != .empty {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button { modal = .newProduct("", catalogPrefersService) } label: {
-            Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(pine)
-          }.accessibilityLabel(catalogPrefersService ? "Add service" : "Add product")
-            .accessibilityIdentifier("business.catalog.add")
         }
       }
     }

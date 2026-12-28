@@ -17,6 +17,7 @@ final class BusinessWorkspaceTests: XCTestCase {
     app.buttons["business.menu.3"].tap()
     let catalog = app.navigationBars["Catalog"]
     XCTAssertTrue(catalog.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["business.catalog.add"].exists)
     let search = app.textFields["business.product.search"]
     XCTAssertTrue(search.waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["business.product.inlineAdd"].exists)
