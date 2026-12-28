@@ -2,82 +2,6 @@ import AppIntents
 import Foundation
 import SwiftUI
 
-struct StaffSaleReport: Identifiable, Equatable {
-  var id = UUID()
-  var date = Date()
-  var customer = "Walk-in"
-  var seller = ""
-  var payment = "Cash"
-  var total = 0
-  var items = [ShopSaleItem]()
-  var servedBy: String? = nil
-
-  static func parse(_ message: String) -> StaffSaleReport? {
-    guard message.count <= 4000 else { return nil }
-    let lines = message.components(separatedBy: .newlines).map(\.clean).filter { !$0.isEmpty }
-    guard let first = lines.first?.uppercased(), first == "SALE REPORT" || first == "SHOP SALE" else {
-      return nil
-    }
-
-    var fields = [String: String]()
-    for line in lines.dropFirst() {
-      guard let colon = line.firstIndex(of: ":") else { continue }
-      let key = String(line[..<colon]).clean.lowercased()
-      let value = String(line[line.index(after: colon)...]).clean
-      if !value.isEmpty { fields[key] = value }
-    }
-    guard let seller = (fields["recorded by"] ?? fields["cashier"] ?? fields["seller"] ?? fields["staff"])?.clean, !seller.isEmpty,
-      let itemText = fields["items"],
-      let total = parseAmount(fields["total"] ?? ""), total > 0
-    else { return nil }
-
-    let parts = itemText.split(whereSeparator: { $0 == ";" || $0 == "|" })
-    let items = parts.compactMap { parseItem(String($0).clean) }
-    guard !items.isEmpty, items.count == parts.count, items.count <= 50 else { return nil }
-    return StaffSaleReport(
-      customer: fields["customer"]?.clean.isEmpty == false ? fields["customer"]!.clean : "Walk-in",
-      seller: seller,
-      payment: fields["payment"]?.clean.isEmpty == false ? fields["payment"]!.clean : "Cash",
-      total: total,
-      items: items,
-      servedBy: fields["served by"]?.clean
-    )
-  }
-
-  private static func parseAmount(_ text: String) -> Int? {
-    let digits = text.replacingOccurrences(of: ",", with: "")
-      .replacingOccurrences(of: " ", with: "")
-      .replacingOccurrences(of: "RWF", with: "", options: .caseInsensitive)
-      .replacingOccurrences(of: "FRW", with: "", options: .caseInsensitive)
-    return Int(digits)
-  }
-
-  private static func parseItem(_ text: String) -> ShopSaleItem? {
-    // One service may be sent as "Haircut @ 5000"; existing quantity reports still work.
-    let singlePattern = #"^([^@]+?)\s*@\s*([0-9,]+)$"#
-    if let regex = try? NSRegularExpression(pattern: singlePattern),
-      let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-      let nameRange = Range(match.range(at: 1), in: text),
-      let priceRange = Range(match.range(at: 2), in: text),
-      String(text[nameRange]).range(of: #"\s+[x×]\s+"#, options: [.regularExpression, .caseInsensitive]) == nil,
-      let price = parseAmount(String(text[priceRange])), price >= 0 {
-      let name = String(text[nameRange]).clean
-      if !name.isEmpty { return ShopSaleItem(productName: name, quantity: 1, unitPrice: price) }
-    }
-    let pattern = #"^(.+?)\s+[x×]\s*([0-9]+(?:\.[0-9]+)?)(?:\s*@\s*([0-9,]+))?$"#
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-      let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-      let nameRange = Range(match.range(at: 1), in: text),
-      let quantityRange = Range(match.range(at: 2), in: text),
-      let quantity = Double(text[quantityRange]), quantity > 0, quantity <= 100_000
-    else { return nil }
-    let price = Range(match.range(at: 3), in: text).flatMap { Int(text[$0].replacingOccurrences(of: ",", with: "")) }
-    let name = String(text[nameRange]).clean
-    guard !name.isEmpty else { return nil }
-    return ShopSaleItem(productName: name, quantity: quantity, unitPrice: price)
-  }
-}
-
 @MainActor final class BusinessCaptureInbox: ObservableObject {
   static let shared = BusinessCaptureInbox()
   @Published var pendingReport: StaffSaleReport?
@@ -104,7 +28,7 @@ struct StaffSaleReport: Identifiable, Equatable {
       return
     }
     guard let report = StaffSaleReport.parse(message) else {
-      issue = "Use the sale report format shown in Business → Sales. No sale was saved."
+      issue = "Check the sale report format in Business Settings. Use Date: YYYY-MM-DD HH:mm and a unique Reference, or review the actual date for older reports. No sale was saved."
       return
     }
     pendingReport = report
@@ -150,7 +74,10 @@ struct PayTrailBusinessShortcuts: AppShortcutsProvider {
 struct SaleReportReview: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
+  @AppStorage("maskNumbers") private var maskNumbers = true
   @State private var report: StaffSaleReport
+  @State private var dateConfirmed = false
+  @State private var distinctSaleConfirmed = false
   @State private var sellerID: UUID?
   @State private var stagedProducts = [ShopProduct]()
   @State private var prices = [UUID: String]()
@@ -188,8 +115,24 @@ struct SaleReportReview: View {
       return selected.id
     })
   }
+  private var referenceAlreadyRecorded: Bool {
+    report.reference.map { store.book.hasStaffReportReference($0) } ?? false
+  }
+  private var dateNeedsConfirmation: Bool {
+    report.requiresDateReview || report.reference == nil || (report.reportedDate.map { $0 != report.date } ?? true)
+  }
+  private var possibleDuplicates: Int {
+    store.book.sales.filter {
+      $0.total == report.total
+        && Calendar.current.isDate($0.date, inSameDayAs: report.date)
+        && $0.customer.clean.localizedCaseInsensitiveCompare(report.customer.clean) == .orderedSame
+    }.count
+  }
   private var canSave: Bool {
-    guard addingIndex == nil, selectedSeller != nil, !report.items.isEmpty,
+    guard !referenceAlreadyRecorded, report.date <= Date(),
+      (!dateNeedsConfirmation || dateConfirmed),
+      (report.reference != nil || distinctSaleConfirmed),
+      addingIndex == nil, selectedSeller != nil, !report.items.isEmpty,
       let calculatedTotal, calculatedTotal == report.total,
       report.payment != "Credit" || (report.customer.clean != "Walk-in"
         && !report.customer.clean.isEmpty) else { return false }
@@ -239,6 +182,41 @@ struct SaleReportReview: View {
         if store.book.catalogMode == .empty {
           Section { Text("Enable products or services from Business Settings before importing a report.").foregroundStyle(.orange) }
         }
+        Section("Sale identity") {
+          if let reference = report.reference {
+            LabeledContent("Report reference", value: privateLabel(reference, masked: maskNumbers))
+            if referenceAlreadyRecorded {
+              Label("Already recorded. This reference cannot create another sale, even if the earlier sale was cancelled.",
+                    systemImage: "checkmark.circle.fill")
+                .font(.footnote).foregroundStyle(brandAccent)
+            }
+          } else {
+            Text("This report has no unique reference. Check Sales before saving; an identical message can describe a different sale.")
+              .font(.footnote).foregroundStyle(.secondary)
+            if possibleDuplicates > 0 {
+              Label("\(possibleDuplicates) possible matching sale(s) on this date. Review before saving.",
+                    systemImage: "exclamationmark.circle")
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+            Toggle("I checked this is a distinct sale", isOn: $distinctSaleConfirmed)
+              .accessibilityIdentifier("business.report.confirmDistinct")
+          }
+          DatePicker("Sale date and time", selection: $report.date,
+                     displayedComponents: [.date, .hourAndMinute])
+            .accessibilityIdentifier("business.report.date")
+          if report.date > Date() {
+            Text("Choose a sale time that is not in the future.")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          if dateNeedsConfirmation {
+            Text(report.reportedDate == nil
+              ? "No sale date was supplied. Choose when the sale actually happened, not when you received this message."
+              : "Confirm when the sale actually happened.")
+              .font(.footnote).foregroundStyle(.secondary)
+            Toggle("Actual sale time confirmed", isOn: $dateConfirmed)
+              .accessibilityIdentifier("business.report.confirmDate")
+          }
+        }
         Section("Report total") {
           LabeledContent("Reported", value: money(report.total))
           LabeledContent("From items", value: calculatedTotal.map(money) ?? "Check items")
@@ -271,7 +249,7 @@ struct SaleReportReview: View {
           ForEach(Array(store.book.recentCustomers.filter {
             report.customer.clean.isEmpty || $0.name.localizedCaseInsensitiveContains(report.customer.clean)
           }.prefix(3))) { known in
-            Button(known.name + (known.phone.isEmpty ? "" : " · " + known.phone)) {
+            Button(known.name + (known.phone.isEmpty ? "" : " · " + privateLabel(known.phone, masked: maskNumbers))) {
               report.customer = known.name
               customerPhone = known.phone
               customerID = known.id
@@ -288,6 +266,9 @@ struct SaleReportReview: View {
           }.pickerStyle(.segmented)
         }
       }
+      .disabled(referenceAlreadyRecorded)
+      .onChange(of: report.date) { _, _ in dateConfirmed = false; distinctSaleConfirmed = false }
+      .onChange(of: report.customer) { _, _ in distinctSaleConfirmed = false }
       .navigationTitle("Review sale report").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
@@ -425,9 +406,7 @@ struct SaleReportReview: View {
       guard let count = Double(text.replacingOccurrences(of: ",", with: ".")) else { return }
       corrections[id] = count
     }
-    guard BusinessSaleMath.total(items) == total,
-      next.recordSaleStock(&items, stagedProducts: stagedProducts,
-        corrections: corrections, actor: seller, saleID: saleID) else { return }
+    guard BusinessSaleMath.total(items) == total else { return }
     let name = report.customer.clean
     let phone = customerPhone.clean
     var linkedCustomerID: UUID?
@@ -442,12 +421,22 @@ struct SaleReportReview: View {
         linkedCustomerID = created.id
       }
     }
-    next.sales.append(ShopSale(id: saleID, date: report.date,
+    let sale = ShopSale(id: saleID, date: report.date,
       customer: name.isEmpty ? "Walk-in" : name, seller: seller.name,
       payment: report.payment, total: total,
       paid: report.payment == "Cash" ? total : 0,
       items: items, customerID: linkedCustomerID,
-      customerPhone: phone.isEmpty ? nil : phone))
+      customerPhone: phone.isEmpty ? nil : phone,
+      staffReportReference: report.reference)
+    // This checks the same reference again and applies stock plus sale atomically.
+    // A duplicate or rejected report leaves the local snapshot unchanged.
+    guard next.recordStaffSale(sale, stagedProducts: stagedProducts,
+      corrections: corrections, actor: seller) else {
+      store.error = referenceAlreadyRecorded
+        ? "This report reference has already been recorded."
+        : "The report could not be saved. Check its details; no records have changed."
+      return
+    }
     if store.save(next) { dismiss() }
   }
 }
@@ -455,6 +444,7 @@ struct SaleReportReview: View {
 struct SalePaymentReview: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
+  @AppStorage("maskNumbers") private var maskNumbers = true
   let receipt: Entry
   let preferredTarget: String?
   @State private var selectedTarget: String?
@@ -486,13 +476,13 @@ struct SalePaymentReview: View {
   private var directSales: [ShopSale] {
     guard !alreadyLinked else { return [] }
     return store.book.sales.filter {
-      $0.payment == "MTN MoMo" && $0.balanceDue >= receipt.amount
+      !$0.isCancelled && $0.payment == "MTN MoMo" && $0.balanceDue >= receipt.amount
     }.sorted { $0.date > $1.date }
   }
 
   private func creditDue(_ customer: ShopCustomer) -> Int {
     store.book.sales.filter {
-      $0.customerID == customer.id && $0.payment == "Credit"
+      !$0.isCancelled && $0.customerID == customer.id && $0.payment == "Credit"
     }.reduce(0) { $0 + $1.balanceDue }
   }
 
@@ -506,7 +496,7 @@ struct SalePaymentReview: View {
   private var earlierCredits: [ShopSale] {
     guard !alreadyLinked else { return [] }
     return store.book.sales.filter {
-      store.book.isUnlinkedCredit($0) && $0.balanceDue >= receipt.amount
+      !$0.isCancelled && store.book.isUnlinkedCredit($0) && $0.balanceDue >= receipt.amount
     }.sorted { $0.date > $1.date }
   }
 
@@ -520,7 +510,7 @@ struct SalePaymentReview: View {
   private var selectedCustomerSales: [ShopSale] {
     guard let selectedCustomer else { return [] }
     return store.book.sales.filter {
-      $0.customerID == selectedCustomer.id && $0.payment == "Credit" && $0.balanceDue > 0
+      !$0.isCancelled && $0.customerID == selectedCustomer.id && $0.payment == "Credit" && $0.balanceDue > 0
     }.sorted { $0.date < $1.date }
   }
 
@@ -582,8 +572,8 @@ struct SalePaymentReview: View {
       Form {
         Section("MTN MoMo received") {
           LabeledContent("Amount", value: money(receipt.amount))
-          LabeledContent("From", value: receipt.payee.isEmpty ? "Not named" : receipt.payee)
-          if let id = receipt.confirmationID { LabeledContent("Transaction ID", value: id) }
+          LabeledContent("From", value: receipt.payee.isEmpty ? "Not named" : privateLabel(receipt.payee, masked: maskNumbers))
+          if let id = receipt.confirmationID { LabeledContent("Transaction ID", value: privateLabel(id, masked: maskNumbers)) }
           LabeledContent("Date", value: receipt.date.formatted(date: .abbreviated, time: .shortened))
         }
         if alreadyLinked {
@@ -687,7 +677,7 @@ struct SalePaymentReview: View {
     if selectedTarget.hasPrefix("sale:"),
       let id = UUID(uuidString: String(selectedTarget.dropFirst("sale:".count))),
       let index = next.sales.firstIndex(where: { $0.id == id }),
-      next.sales[index].payment == "MTN MoMo",
+      !next.sales[index].isCancelled, next.sales[index].payment == "MTN MoMo",
       next.sales[index].balanceDue > receipt.amount && next.sales[index].customerID == nil {
       let name = partialCustomerName.clean
       let phone = partialCustomerPhone.clean
@@ -707,7 +697,7 @@ struct SalePaymentReview: View {
     if selectedTarget.hasPrefix("customer:"),
       let id = UUID(uuidString: String(selectedTarget.dropFirst("customer:".count))) {
       let eligible = next.sales.filter {
-        $0.customerID == id && $0.payment == "Credit" && $0.balanceDue > 0
+        !$0.isCancelled && $0.customerID == id && $0.payment == "Credit" && $0.balanceDue > 0
       }.sorted { $0.date < $1.date }
       if let selectedCreditSaleID, eligible.contains(where: {
         $0.id == selectedCreditSaleID && $0.balanceDue >= receipt.amount
@@ -718,7 +708,7 @@ struct SalePaymentReview: View {
       saleIDs = [id]
     } else { return }
     for id in saleIDs where remaining > 0 {
-      guard let index = next.sales.firstIndex(where: { $0.id == id }) else { continue }
+      guard let index = next.sales.firstIndex(where: { $0.id == id && !$0.isCancelled }) else { continue }
       let applied = min(remaining, next.sales[index].balanceDue)
       guard applied > 0 else { continue }
       next.sales[index].paid += applied

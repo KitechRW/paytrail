@@ -107,7 +107,7 @@ private struct PaymentLabel: View {
 }
 
 struct SMSPaste: View {
-  var title = "Paste SMS"
+  var title = "Paste message"
   var compact = false
   var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
 
@@ -150,11 +150,11 @@ struct SMSPaste: View {
     .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.removedNotification)) { _ in
       clipboard.refresh()
     }
-    .accessibilityHint(clipboard.available ? "Paste a copied confirmation for review" : "Copy an SMS first")
-    .alert("No SMS available", isPresented: $missingText) {
+    .accessibilityHint(clipboard.available ? "Paste a copied message for review" : "Copy a supported message first")
+    .alert("No message available", isPresented: $missingText) {
       Button("OK", role: .cancel) {}
     } message: {
-      Text("Copy a confirmation in Messages, then try again and allow pasting if prompted.")
+      Text("Copy a supported message, then try again and allow pasting if prompted.")
     }
   }
 }
