@@ -22,7 +22,7 @@ struct BusinessBackupControls: View {
 
   var body: some View {
     Section("Backup and restore") {
-      Text("Encrypted Business backups contain products, services, stock activity, sales, customer credit, repayments, team and Business catalog settings. Personal data is separate. Keep your password safe.")
+      Text("Encrypted Business backups contain products, services, stock activity, sales, expenses with receipt images and activity, customer credit, repayments, team and Business catalog settings. Personal data is separate. Keep your password safe.")
         .font(.footnote).foregroundStyle(.secondary)
       SecureField("Backup password", text: $password)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -73,6 +73,8 @@ struct BusinessBackupControls: View {
         LabeledContent("Products", value: String(candidate.document.book.products.filter(\.tracksStock).count))
         LabeledContent("Services", value: String(candidate.document.book.products.filter { !$0.tracksStock }.count))
         LabeledContent("Sales including history", value: String(candidate.document.book.sales.count))
+        LabeledContent("Expenses including history", value: String((candidate.document.book.expenses ?? []).count))
+        LabeledContent("Expense receipt images", value: String((candidate.document.book.expenses ?? []).filter { $0.receipt != nil }.count))
         LabeledContent("Credit sales", value: String(candidate.document.book.sales.filter { $0.payment == "Credit" }.count))
         LabeledContent("Outstanding credit", value: money(candidate.document.book.creditDue))
         LabeledContent("Repayments and receipts", value: String(candidate.document.book.sales.reduce(0) { $0 + ($1.paymentReceipts ?? []).count }))
@@ -81,6 +83,7 @@ struct BusinessBackupControls: View {
         LabeledContent("Unassigned receipts", value: String((candidate.document.book.unassignedPayments ?? []).count))
       } current: {
         LabeledContent("Current sales", value: String(store.book.sales.count))
+        LabeledContent("Current expenses", value: String((store.book.expenses ?? []).count))
         LabeledContent("Current catalog items", value: String(store.book.products.count))
       } replace: {
         guard !busy else { return }
@@ -112,7 +115,7 @@ struct BusinessBackupControls: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This removes all Business sales, stock, products, services, customers, credit, repayments and team settings. Personal records are untouched. Export a backup first if you need these records.")
+      Text("This removes all Business sales, expenses and attached receipts, stock, products, services, customers, credit, repayments and team settings. Personal records are untouched. Export a backup first if you need these records.")
     }
     .onDisappear { password = ""; repeatPassword = "" }
   }

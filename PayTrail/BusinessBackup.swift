@@ -68,7 +68,7 @@ extension BusinessBook {
     let people = customers ?? []
     let members = team ?? []
     let unassigned = unassignedPayments ?? []
-    guard Set(products.map(\.id)).count == products.count,
+    guard validExpenseRecords, Set(products.map(\.id)).count == products.count,
           Set(sales.map(\.id)).count == sales.count,
           Set(people.map(\.id)).count == people.count,
           Set(members.map(\.id)).count == members.count,
@@ -107,6 +107,10 @@ extension BusinessBook {
       var lineTotal = 0
       for item in items {
         guard item.quantity.isFinite, item.quantity > 0 else { return false }
+        if let purchaseCost = item.purchaseUnitCost {
+          guard item.isService == false, purchaseCost > 0,
+                BusinessSaleMath.amount(quantity: item.quantity, price: purchaseCost) != nil else { return false }
+        }
         if let price = item.unitPrice {
           guard let subtotal = BusinessSaleMath.amount(quantity: item.quantity, price: price),
                 subtotal <= Int.max - lineTotal else { return false }

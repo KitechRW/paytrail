@@ -97,6 +97,25 @@ import Foundation
     receipt.confirmationID = "SYNTHETIC123"
     book.unassignedPayments = [receipt]
     book.setCatalogEnabled(false, service: false)
+    let expense = ShopExpenseDetails(date: now, amount: 900, category: .rent,
+      payee: "Synthetic landlord", payment: .cash, recorderID: actor.id,
+      recordedBy: actor.name, note: "Synthetic paid rent")
+    let expenseReceipt = Data("synthetic receipt".utf8)
+    precondition(book.addExpense(expense, receipt: expenseReceipt, actor: actor))
+    let expenseID = book.expenses!.last!.id
+    var amended = expense
+    amended.amount = 1000
+    precondition(!book.editExpense(expenseID, details: amended, receipt: nil, actor: actor))
+    precondition(book.editExpense(expenseID, details: amended, receipt: expenseReceipt, actor: actor))
+    var procurement = expense
+    procurement.amount = 2000
+    procurement.category = .inventory
+    procurement.payee = "Synthetic supplier"
+    precondition(book.addExpense(procurement, receipt: nil, actor: actor))
+    let voidedID = book.expenses!.last!.id
+    precondition(book.voidExpense(voidedID, reason: "Entered twice", actor: actor))
+    precondition(!book.editExpense(voidedID, details: procurement, receipt: nil, actor: actor))
+    precondition(book.products[0].quantity == 3)
     precondition(book.validBackup)
     let encoded = try BusinessBackup.seal(book, password: password)
     let protected = try BusinessBackup.inspect(encoded)
@@ -115,6 +134,27 @@ import Foundation
     precondition(restored.book.hasStaffReportReference("SHOP-001"))
     precondition(restored.book.hasStaffReportReference("shop-002")) // cancelled identity remains reserved
     precondition(restored.book.sales.last?.isCancelled == true)
+    precondition(restored.book.expenses?.count == 2)
+    precondition(restored.book.expenses?.first?.amount == 1000)
+    precondition(restored.book.expenses?.first?.receipt == expenseReceipt)
+    precondition(restored.book.expenses?.first?.revisions?.first?.previous.amount == 900)
+    precondition(restored.book.expenses?.last?.isVoided == true)
+    precondition(restored.book.expenses(in: Filters(period: "All time")).count == 1)
+    // Decode a pre-expense snapshot with no new fields, preserving every old sale and stock record.
+    var legacyObject = try JSONSerialization.jsonObject(with: originalJSON) as! [String: Any]
+    legacyObject.removeValue(forKey: "expenses")
+    if var sales = legacyObject["sales"] as? [[String: Any]] {
+      for index in sales.indices {
+        if var lines = sales[index]["items"] as? [[String: Any]] {
+          for lineIndex in lines.indices { lines[lineIndex].removeValue(forKey: "purchaseUnitCost") }
+          sales[index]["items"] = lines
+        }
+      }
+      legacyObject["sales"] = sales
+    }
+    let migrated = try JSONDecoder().decode(BusinessBook.self, from: JSONSerialization.data(withJSONObject: legacyObject))
+    precondition(migrated.expenses == nil && migrated.products.map(\.id) == book.products.map(\.id) && migrated.products.map(\.quantity) == book.products.map(\.quantity))
+    precondition(migrated.sales.map(\.id) == book.sales.map(\.id) && migrated.validBackup)
     var replay = restored.book
     replay.setCatalogEnabled(true, service: false)
     let originalSales = replay.sales
@@ -144,10 +184,17 @@ import Foundation
     var duplicateReference = book
     duplicateReference.sales[1].staffReportReference = "shop-001"
     precondition(!duplicateReference.validBackup)
+    var duplicateExpense = book
+    duplicateExpense.expenses!.append(duplicateExpense.expenses!.first!)
+    precondition(!duplicateExpense.validBackup)
+    var invalidExpense = book
+    invalidExpense.expenses![0].details.amount = -1
+    precondition(!invalidExpense.validBackup)
     invalid = book
     invalid.sales[2].paid = 100
     precondition(!invalid.validBackup)
     print("Business catalog, sales, stock, service staff, customer credit, settled legacy credit, receipts and settings round trip passed")
+    print("Business expense receipt, revision, void and pre-expense backup migration round trip passed")
     print("Staff report identity, original date and cancelled reference survived encrypted restore; repeated reports did not deduct stock")
   }
 

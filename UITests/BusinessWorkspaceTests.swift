@@ -73,9 +73,38 @@ final class BusinessWorkspaceTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Insights"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["business.menu.1"].isHittable)
     app.buttons["business.menu.1"].tap()
-    XCTAssertTrue(app.navigationBars["Sales"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["business.report.export"].exists)
     app.swipeDown()
     XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
+  }
+  @MainActor func testNewExpenseUsesDedicatedScreenAndProtectsDraft() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["-paytrailWorkspace", "Business"]
+    app.launch()
+    XCTAssertTrue(app.buttons["business.menu.2"].waitForExistence(timeout: 30))
+    if app.buttons["Set up Business"].exists { app.buttons["Set up Business"].tap() }
+    app.buttons["business.menu.2"].tap()
+    XCTAssertTrue(app.navigationBars["New sale"].waitForExistence(timeout: 8))
+    let type = app.segmentedControls["business.new.kind"]
+    XCTAssertTrue(type.waitForExistence(timeout: 8))
+    type.buttons["Expense"].tap()
+    XCTAssertTrue(app.navigationBars["New expense"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["business.menu.1"].isHittable)
+    let amount = app.textFields["business.expense.amount"]
+    XCTAssertTrue(amount.waitForExistence(timeout: 8))
+    amount.tap()
+    amount.typeText("1500")
+    app.buttons["business.menu.1"].tap()
+    XCTAssertTrue(app.buttons["Keep editing"].waitForExistence(timeout: 5))
+    app.buttons["Keep editing"].tap()
+    XCTAssertTrue(app.navigationBars["New expense"].exists)
+    app.navigationBars["New expense"].buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["Discard and continue"].waitForExistence(timeout: 5))
+    app.buttons["Discard and continue"].tap()
+    app.buttons["business.menu.1"].tap()
+    XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.segmentedControls["business.transactions.scope"].waitForExistence(timeout: 5))
   }
 }
