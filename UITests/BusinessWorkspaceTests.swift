@@ -1,7 +1,7 @@
 import XCTest
 
 final class BusinessWorkspaceTests: XCTestCase {
-  @MainActor func testBusinessModalKeepsMenuAndSearchShowsAddOnlyForNoMatch() {
+  @MainActor func testBusinessDedicatedScreensKeepMenuAndSearchShowsAddOnlyForNoMatch() {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments += ["-paytrailWorkspace", "Business"]
@@ -11,7 +11,7 @@ final class BusinessWorkspaceTests: XCTestCase {
     if setup.exists { setup.tap() }
     app.buttons["business.menu.4"].tap()
     let products = app.switches["business.catalog.productsEnabled"]
-    for _ in 0..<2 where !products.isHittable { app.swipeUp() }
+    for _ in 0..<6 where !products.isHittable { app.swipeUp() }
     XCTAssertTrue(products.waitForExistence(timeout: 8))
     if products.value as? String == "0" { products.tap() }
     app.buttons["business.menu.3"].tap()
@@ -28,14 +28,22 @@ final class BusinessWorkspaceTests: XCTestCase {
     let create = app.navigationBars.matching(NSPredicate(format: "identifier IN %@", ["New product", "New service"])).firstMatch
     XCTAssertTrue(create.waitForExistence(timeout: 8))
     for index in 0...4 {
-      XCTAssertTrue(app.buttons["business.menu.\(index)"].isHittable, "Business menu \(index) covered by modal")
+      XCTAssertTrue(app.buttons["business.menu.\(index)"].isHittable, "Business menu \(index) covered by form screen")
     }
+    XCTAssertFalse(app.descendants(matching: .any)["business.modal"].exists)
     create.buttons["Cancel"].tap()
+    let discard = app.buttons["Discard and continue"]
+    XCTAssertTrue(discard.waitForExistence(timeout: 5)); discard.tap()
     XCTAssertTrue(catalog.waitForExistence(timeout: 8))
     app.buttons["business.menu.2"].tap()
     XCTAssertTrue(app.navigationBars["New sale"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["business.menu.3"].isHittable)
+    app.buttons["business.menu.0"].tap()
+    XCTAssertTrue(app.buttons["Keep editing"].waitForExistence(timeout: 5))
+    app.buttons["Keep editing"].tap()
+    XCTAssertTrue(app.navigationBars["New sale"].exists)
     app.navigationBars["New sale"].buttons["Cancel"].tap()
+    XCTAssertTrue(discard.waitForExistence(timeout: 5)); discard.tap()
     XCTAssertTrue(catalog.waitForExistence(timeout: 8))
     let bulk = app.buttons["business.stock.bulk"]
     // A service-only or empty catalog deliberately hides bulk inventory receiving.
@@ -46,6 +54,28 @@ final class BusinessWorkspaceTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Adjustment reason"].exists)
     XCTAssertTrue(app.buttons["Receive stock"].exists)
     app.navigationBars["Bulk stock receive"].buttons["Cancel"].tap()
+    XCTAssertTrue(discard.waitForExistence(timeout: 5)); discard.tap()
     // Launch argument is process-local; the test never switches the persisted workspace.
+  }
+  @MainActor func testBusinessInsightsAndHistoryAreReachableFromSharedNavigation() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["-paytrailWorkspace", "Business"]
+    app.launch()
+    XCTAssertTrue(app.buttons["business.menu.0"].waitForExistence(timeout: 30))
+    if app.buttons["Set up Business"].exists { app.buttons["Set up Business"].tap() }
+    app.buttons["business.menu.0"].tap()
+    XCTAssertTrue(app.navigationBars["Overview"].waitForExistence(timeout: 8))
+    let insights = app.buttons["business.overview.openInsights"]
+    for _ in 0..<4 where !insights.isHittable { app.swipeUp() }
+    XCTAssertTrue(insights.waitForExistence(timeout: 8))
+    insights.tap()
+    XCTAssertTrue(app.navigationBars["Insights"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["business.menu.1"].isHittable)
+    app.buttons["business.menu.1"].tap()
+    XCTAssertTrue(app.navigationBars["Sales"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["business.report.export"].exists)
+    app.swipeDown()
+    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
   }
 }
