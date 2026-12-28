@@ -12,8 +12,7 @@ struct PersonalInsightsPage: View {
     let now = Date()
     let rows = filters.select(store.book.trackedEntries, now: now)
     let totals = PersonalCashflowTotals(rows: rows)
-    let months = PersonalInsightsData.monthlyComparison(comparisonRows(now: now),
-      through: PersonalInsightsData.comparisonEnd(for: filters, now: now), now: now)
+    let trend = PersonalInsightsData.trend(rows: rows, filters: filters, now: now)
     List {
       Controls(f: $filters)
       Section {
@@ -46,11 +45,11 @@ struct PersonalInsightsPage: View {
         }
       }
       Section {
-        PersonalMonthlyComparison(months: months)
+        PersonalPeriodComparison(trend: trend, filters: filters)
       } header: {
-        Text("Monthly comparison")
+        Text(trend.title)
       } footer: {
-        Text("Six calendar months ending in the selected period’s final month, using the same non-period filters. The current month is through today; earlier months are complete.")
+        Text("Income and gross spending follow the selected period and all active filters. Touch a point to inspect its amounts.")
       }
     }
     .navigationTitle("Insights")
@@ -61,11 +60,6 @@ struct PersonalInsightsPage: View {
     .onChange(of: filters) { expanded = false }
   }
 
-  private func comparisonRows(now: Date) -> [Entry] {
-    var scope = filters
-    scope.period = "All time"
-    return scope.select(store.book.trackedEntries, now: now)
-  }
 }
 
 private struct PersonalIncomeSpendingCard: View {
@@ -105,60 +99,98 @@ private struct PersonalIncomeSpendingCard: View {
   }
 }
 
-private struct PersonalMonthlyComparison: View {
-  let months: [PersonalMonthPoint]
+private struct PersonalPeriodComparison: View {
+  let trend: PersonalTrend
+  let filters: Filters
+  @State private var selection: Date?
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 16) {
-        legend("Income", color: brandAccent)
-        legend("Gross spending", color: .orange)
-      }
-      Chart {
-        ForEach(months) { month in
-          BarMark(x: .value("Month", month.id, unit: .month),
-            y: .value("RWF", month.totals.income))
-            .position(by: .value("Type", "Income"))
-            .foregroundStyle(brandAccent)
-            .accessibilityLabel(Text(month.id.formatted(.dateTime.month().year()) + " income"))
-            .accessibilityValue(Text(money(month.totals.income)))
-          BarMark(x: .value("Month", month.id, unit: .month),
-            y: .value("RWF", month.totals.grossSpending))
-            .position(by: .value("Type", "Gross spending"))
-            .foregroundStyle(Color.orange)
-            .accessibilityLabel(Text(month.id.formatted(.dateTime.month().year()) + " gross spending"))
-            .accessibilityValue(Text(money(month.totals.grossSpending)))
-        }
-      }
-      .chartXAxis { AxisMarks(values: .stride(by: .month)) { _ in
-        AxisTick()
-        AxisValueLabel(format: .dateTime.month(.abbreviated))
-      } }
-      .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-      .frame(height: 190)
-
-      // A compact readout keeps the two most relevant months easy to compare
-      // without having to infer the values from bars.
-      ForEach(Array(months.suffix(2).reversed())) { month in
-        Divider()
-        VStack(alignment: .leading, spacing: 5) {
-          HStack {
-            Text(month.id, format: .dateTime.month(.wide).year()).font(.subheadline.bold())
-            if month.isCurrentMonth {
-              Text("To date").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            }
-          }
-          LabeledContent("Income", value: money(month.totals.income))
-          LabeledContent("Gross spending", value: money(month.totals.grossSpending))
-        }.font(.caption)
-      }
-    }.padding(.vertical, 7)
+  private func label(_ date: Date) -> String {
+    switch trend.bucket {
+    case .hour: return date.formatted(.dateTime.hour().minute())
+    case .month: return date.formatted(.dateTime.month(.abbreviated).year())
+    case .year: return date.formatted(.dateTime.year())
+    default: return date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
   }
 
-  private func legend(_ title: String, color: Color) -> some View {
-    HStack(spacing: 5) {
-      RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
-      Text(title).font(.caption).foregroundStyle(.secondary)
+  var body: some View {
+    let values = trend.points
+    let active = values.filter { $0.totals.income > 0 || $0.totals.grossSpending > 0 }
+    let selected = selection.flatMap { date in
+      values.min { abs($0.id.timeIntervalSince(date)) < abs($1.id.timeIntervalSince(date)) }
     }
+    VStack(alignment: .leading, spacing: 12) {
+      if let point = selected ?? active.last {
+        Text(label(point.id)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        HStack {
+          legend("Income", amount: point.totals.income, color: brandAccent)
+          Spacer(minLength: 8)
+          legend("Gross spending", amount: point.totals.grossSpending, color: .orange)
+        }
+      }
+      if active.isEmpty {
+        Text("No recorded income or gross spending in this period.")
+          .font(.subheadline).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, minHeight: 105)
+      } else {
+        chart(values, selected: selected)
+        ForEach(Array(active.suffix(2).reversed())) { point in
+          Divider()
+          VStack(alignment: .leading, spacing: 5) {
+            Text(label(point.id)).font(.subheadline.bold())
+            LabeledContent("Income", value: money(point.totals.income))
+            LabeledContent("Gross spending", value: money(point.totals.grossSpending))
+          }.font(.caption)
+        }
+      }
+    }.padding(.vertical, 7)
+    .onChange(of: filters) { _, _ in selection = nil }
+  }
+
+  private func chart(_ values: [PersonalTrendPoint], selected: PersonalTrendPoint?) -> some View {
+    Chart {
+      ForEach(values) { point in
+        LineMark(x: .value("Date", point.id), y: .value("RWF", point.totals.income),
+          series: .value("Series", "Income"))
+          .foregroundStyle(brandAccent)
+          .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [2, 4]))
+        LineMark(x: .value("Date", point.id), y: .value("RWF", point.totals.grossSpending),
+          series: .value("Series", "Gross spending"))
+          .foregroundStyle(Color.orange)
+          .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [1, 5]))
+        if point.totals.income > 0 || values.count <= 24 {
+          PointMark(x: .value("Date", point.id), y: .value("Income", point.totals.income))
+            .foregroundStyle(brandAccent).symbolSize(24)
+        }
+        if point.totals.grossSpending > 0 || values.count <= 24 {
+          PointMark(x: .value("Date", point.id), y: .value("Gross spending", point.totals.grossSpending))
+            .foregroundStyle(Color.orange).symbol(.diamond).symbolSize(24)
+        }
+      }
+      if let selected {
+        RuleMark(x: .value("Selected", selected.id)).foregroundStyle(brandAccent.opacity(0.35))
+        PointMark(x: .value("Date", selected.id), y: .value("Income", selected.totals.income))
+          .foregroundStyle(brandAccent).symbolSize(75)
+        PointMark(x: .value("Date", selected.id), y: .value("Gross spending", selected.totals.grossSpending))
+          .foregroundStyle(Color.orange).symbol(.diamond).symbolSize(75)
+      }
+    }
+    .chartXSelection(value: $selection)
+    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
+    .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
+    .chartYScale(domain: 0...max(1, values.map { max($0.totals.income, $0.totals.grossSpending) }.max() ?? 1))
+    .frame(height: 190)
+    .accessibilityIdentifier("personal.insights.trend")
+  }
+
+  private func legend(_ title: String, amount: Int, color: Color) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 5) {
+        Circle().fill(color).frame(width: 8, height: 8)
+        Text(title).font(.caption).foregroundStyle(.secondary)
+      }
+      Text(money(amount)).font(.subheadline.bold()).monospacedDigit()
+        .minimumScaleFactor(0.65).lineLimit(1)
+    }.accessibilityElement(children: .combine)
   }
 }

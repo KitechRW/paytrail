@@ -58,3 +58,70 @@ enum PersonalInsightsData {
     }
   }
 }
+
+
+struct PersonalTrendPoint: Identifiable, Equatable {
+  let id: Date
+  let totals: PersonalCashflowTotals
+}
+
+struct PersonalTrend: Equatable {
+  let points: [PersonalTrendPoint]
+  let bucket: Calendar.Component
+  var title: String {
+    switch bucket {
+    case .hour: return "Hourly comparison"
+    case .day: return "Daily comparison"
+    case .month: return "Monthly comparison"
+    default: return "Yearly comparison"
+    }
+  }
+}
+
+extension PersonalInsightsData {
+  // Use the exact filtered rows, not the entire six months around the filter.
+  // Match Business's adaptive granularity without mixing the workspaces.
+  static func trend(rows: [Entry], filters: Filters, now: Date = Date(),
+                    calendar: Calendar = .current) -> PersonalTrend {
+    let interval: DateInterval
+    if filters.period == "All time" {
+      guard let first = rows.map(\.date).min(), let last = rows.map(\.date).max() else {
+        return PersonalTrend(points: [], bucket: .day)
+      }
+      let start = calendar.startOfDay(for: first)
+      let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) ?? last
+      interval = DateInterval(start: start, end: max(start, end))
+    } else if filters.period == "Custom" {
+      let start = calendar.startOfDay(for: filters.start)
+      let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: filters.end)) ?? start
+      interval = DateInterval(start: start, end: max(start, end))
+    } else {
+      interval = filters.window(now)
+    }
+    let days = calendar.dateComponents([.day], from: interval.start, to: interval.end).day ?? 0
+    let unit: Calendar.Component = days <= 1 ? .hour : days <= 62 ? .day : days <= 1461 ? .month : .year
+    var end = interval.end
+    if interval.contains(now) {
+      let latest = max(now, rows.map(\.date).max() ?? now)
+      if let next = calendar.dateInterval(of: unit, for: latest)?.end {
+        end = min(interval.end, next)
+      }
+    }
+    var totals = [Date: PersonalCashflowTotals]()
+    for row in rows {
+      guard let bucket = calendar.dateInterval(of: unit, for: row.date)?.start else { continue }
+      totals[bucket, default: PersonalCashflowTotals()].add(row)
+    }
+    var cursor = calendar.dateInterval(of: unit, for: interval.start)?.start ?? interval.start
+    var points = [PersonalTrendPoint]()
+    while cursor < end && points.count < 120 {
+      points.append(PersonalTrendPoint(id: cursor, totals: totals[cursor] ?? PersonalCashflowTotals()))
+      guard let next = calendar.date(byAdding: unit, value: 1, to: cursor), next > cursor else { break }
+      cursor = next
+    }
+    if cursor < end {
+      points = totals.keys.sorted().map { PersonalTrendPoint(id: $0, totals: totals[$0] ?? PersonalCashflowTotals()) }
+    }
+    return PersonalTrend(points: points, bucket: unit)
+  }
+}

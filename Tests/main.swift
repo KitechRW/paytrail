@@ -937,6 +937,38 @@ precondition(monthPoints.map { $0.totals.income } == [0, 0, 0, 0, 3000, 0])
 precondition(monthPoints.last?.isCurrentMonth == true)
 print("Personal insights income, spending and monthly comparison checks passed")
 
+// The comparison uses exactly the timeline and non-period filters already applied
+// to the Personal history, with adaptive hour/day/month buckets.
+let trendCalendar = Calendar.current
+let trendNow = trendCalendar.date(from: DateComponents(year: 2026, month: 4, day: 16, hour: 12))!
+let trendEarlier = trendCalendar.date(from: DateComponents(year: 2026, month: 4, day: 2, hour: 12))!
+let trendPrevious = trendCalendar.date(from: DateComponents(year: 2026, month: 3, day: 20, hour: 12))!
+let trendRows = [
+  Entry(amount: 5000, date: trendNow, status: "Successful", direction: "Income", tags: ["work"]),
+  Entry(amount: 800, date: trendNow, status: "Successful", direction: "Expense", tags: ["work"]),
+  Entry(amount: 200, date: trendEarlier, status: "Successful", direction: "Expense", tags: ["family"]),
+  Entry(amount: 900, date: trendPrevious, status: "Successful", direction: "Expense", tags: ["work"])
+]
+var periodFilter = Filters(period: "This month")
+periodFilter.tag = "work"
+let dailyTrend = PersonalInsightsData.trend(rows: periodFilter.select(trendRows, now: trendNow),
+  filters: periodFilter, now: trendNow)
+precondition(dailyTrend.bucket == .day)
+precondition(dailyTrend.points.reduce(0) { $0 + $1.totals.income } == 5000)
+precondition(dailyTrend.points.reduce(0) { $0 + $1.totals.grossSpending } == 800)
+periodFilter.period = "Today"
+let hourlyTrend = PersonalInsightsData.trend(rows: periodFilter.select(trendRows, now: trendNow),
+  filters: periodFilter, now: trendNow)
+precondition(hourlyTrend.bucket == .hour)
+precondition(hourlyTrend.points.reduce(0) { $0 + $1.totals.grossSpending } == 800)
+periodFilter.period = "This year"
+let yearlyTrend = PersonalInsightsData.trend(rows: periodFilter.select(trendRows, now: trendNow),
+  filters: periodFilter, now: trendNow)
+precondition(yearlyTrend.bucket == .month)
+precondition(yearlyTrend.points.reduce(0) { $0 + $1.totals.grossSpending } == 1700)
+print("Personal dotted comparison respects selected period, tags and adaptive chart intervals")
+
+
 
 // Reusable Personal tags remain independent of category IDs and payment routes.
 precondition(PersonalTag.normalized(" #Family ") == "family")
