@@ -270,11 +270,11 @@ struct PayTrailHeader: View {
   }
 }
 
-struct Controls: View {
-  @EnvironmentObject var store: Store
+// Shared timeline selector keeps Personal and Business periods and custom dates identical.
+struct PeriodControls: View {
   @Binding var f: Filters
+  let accessibilityID: String
   var body: some View {
-    Section {
       Picker("Period", selection: $f.period) {
         ForEach(
           [
@@ -284,11 +284,20 @@ struct Controls: View {
         ) {
           Text($0)
         }
-      }.accessibilityIdentifier("personal.filters.period")
+      }.accessibilityIdentifier(accessibilityID)
       if f.period == "Custom" {
         DatePicker("From", selection: $f.start, in: ...f.end, displayedComponents: .date)
         DatePicker("Through", selection: $f.end, in: f.start..., displayedComponents: .date)
       }
+  }
+}
+
+struct Controls: View {
+  @EnvironmentObject var store: Store
+  @Binding var f: Filters
+  var body: some View {
+    Section {
+      PeriodControls(f: $f, accessibilityID: "personal.filters.period")
       if !f.query.isEmpty {
         Button("Clear search “\(f.query)”") { f.query = "" }
       }

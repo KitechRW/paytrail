@@ -9,8 +9,13 @@ final class BusinessWorkspaceTests: XCTestCase {
     XCTAssertTrue(app.buttons["business.menu.3"].waitForExistence(timeout: 30))
     let setup = app.buttons["Set up Business"]
     if setup.exists { setup.tap() }
+    app.buttons["business.menu.4"].tap()
+    let products = app.switches["business.catalog.productsEnabled"]
+    for _ in 0..<2 where !products.isHittable { app.swipeUp() }
+    XCTAssertTrue(products.waitForExistence(timeout: 8))
+    if products.value as? String == "0" { products.tap() }
     app.buttons["business.menu.3"].tap()
-    let catalog = app.navigationBars.matching(NSPredicate(format: "identifier IN %@", ["Stock", "Services", "Catalog"])).firstMatch
+    let catalog = app.navigationBars["Catalog"]
     XCTAssertTrue(catalog.waitForExistence(timeout: 8))
     let search = app.textFields["business.product.search"]
     XCTAssertTrue(search.waitForExistence(timeout: 8))

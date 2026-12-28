@@ -50,6 +50,33 @@ struct ShopSale: Codable, Identifiable, Equatable {
   var customerPhone: String? = nil
 
   var balanceDue: Int { max(0, total - paid) }
+  var paymentStatus: BusinessPaymentStatus { balanceDue == 0 ? .paid : paid > 0 ? .partial : .unpaid }
+}
+
+enum BusinessPaymentStatus: String, Hashable {
+  case unpaid = "Unpaid"
+  case partial = "Partially paid"
+  case paid = "Paid"
+  var icon: String {
+    switch self {
+    case .unpaid: return "exclamationmark.circle.fill"
+    case .partial: return "clock.fill"
+    case .paid: return "checkmark.circle.fill"
+    }
+  }
+}
+
+struct BusinessPaymentStatusBadge: View {
+  let status: BusinessPaymentStatus
+  private var tint: Color { status == .paid ? pine : status == .partial ? .orange : .red }
+  var body: some View {
+    Label(status.rawValue, systemImage: status.icon)
+      .font(.caption2.weight(.semibold))
+      .foregroundStyle(tint)
+      .padding(.horizontal, 8).padding(.vertical, 4)
+      .background(tint.opacity(0.12), in: Capsule())
+      .accessibilityLabel(status.rawValue)
+  }
 }
 
 struct ShopSaleItem: Codable, Identifiable, Equatable {
@@ -78,20 +105,8 @@ struct SalePaymentReceipt: Codable, Identifiable, Equatable {
 
 enum BusinessCatalogMode: String, Hashable {
   case empty, products, services, mixed
-  var title: String {
-    switch self {
-    case .products: return "Stock"
-    case .services: return "Services"
-    case .empty, .mixed: return "Catalog"
-    }
-  }
-  var icon: String {
-    switch self {
-    case .products: return "shippingbox.fill"
-    case .services: return "sparkles"
-    case .empty, .mixed: return "square.grid.2x2.fill"
-    }
-  }
+  var title: String { "Catalog" }
+  var icon: String { "square.grid.2x2.fill" }
   var searchPrompt: String {
     switch self {
     case .products: return "Search products"
@@ -103,11 +118,10 @@ enum BusinessCatalogMode: String, Hashable {
 }
 
 enum BusinessCatalogFilter: String, CaseIterable, Hashable {
-  case all = "All"
   case products = "Products"
   case services = "Services"
   func includes(_ item: ShopProduct) -> Bool {
-    self == .all || (self == .products ? item.tracksStock : !item.tracksStock)
+    self == .products ? item.tracksStock : !item.tracksStock
   }
 }
 
@@ -121,6 +135,9 @@ struct BusinessBook: Codable {
   var customers: [ShopCustomer]? = nil
   var unassignedPayments: [Entry]? = nil
   var ready = false
+  // Nil means a legacy snapshot: infer activation from existing item types.
+  var sellsProducts: Bool? = nil
+  var sellsServices: Bool? = nil
   private static let originalOwner = ShopTeamMember(
     id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
     name: "Owner", role: "Owner")
@@ -132,12 +149,27 @@ struct BusinessBook: Codable {
     let members = teamMembers
     return members.first(where: { $0.id == defaultSellerID })?.id ?? members[0].id
   }
-  var salesToday: Int { sales.filter { Calendar.current.isDateInToday($0.date) }.reduce(0) { $0 + $1.total } }
+  var salesToday: Int { salesTotal(in: Filters()) }
   var inventoryProducts: [ShopProduct] { products.filter(\.tracksStock) }
   var services: [ShopProduct] { products.filter { !$0.tracksStock } }
+  var productsEnabled: Bool { sellsProducts ?? !inventoryProducts.isEmpty }
+  var servicesEnabled: Bool { sellsServices ?? !services.isEmpty }
+  var enabledCatalogItems: [ShopProduct] { products.filter { $0.tracksStock ? productsEnabled : servicesEnabled } }
   var catalogMode: BusinessCatalogMode {
-    if inventoryProducts.isEmpty { return services.isEmpty ? .empty : .services }
-    return services.isEmpty ? .products : .mixed
+    if !productsEnabled { return servicesEnabled ? .services : .empty }
+    return servicesEnabled ? .mixed : .products
+  }
+  mutating func setCatalogEnabled(_ enabled: Bool, service: Bool) {
+    let currentProducts = productsEnabled, currentServices = servicesEnabled
+    sellsProducts = service ? currentProducts : enabled
+    sellsServices = service ? enabled : currentServices
+  }
+  // Old snapshots allow migration and direct model operations; explicit disabled types reject new transactions.
+  func permitsNewItem(_ item: ShopProduct) -> Bool {
+    item.tracksStock ? sellsProducts != false : sellsServices != false
+  }
+  func isUnlinkedCredit(_ sale: ShopSale) -> Bool {
+    sale.payment == "Credit" && !(customers ?? []).contains { $0.id == sale.customerID }
   }
   func sales(for itemID: UUID) -> [ShopSale] {
     sales.filter { sale in (sale.items ?? []).contains { $0.productID == itemID } }
@@ -167,14 +199,29 @@ struct BusinessBook: Codable {
     }
   }
   var creditDue: Int { sales.filter { $0.payment == "Credit" }.reduce(0) { $0 + $1.balanceDue } }
-  var collectedToday: Int {
+  var collectedToday: Int { collected(in: Filters()) }
+
+  func sales(in timeline: Filters, now: Date = Date()) -> [ShopSale] {
+    sales.filter { timeline.includesBusinessDate($0.date, now: now) }.sorted { $0.date > $1.date }
+  }
+  func salesTotal(in timeline: Filters, now: Date = Date()) -> Int {
+    sales(in: timeline, now: now).reduce(0) { $0 + $1.total }
+  }
+  // Repayments count when actually received, even if the sale is from an earlier period.
+  func collected(in timeline: Filters, now: Date = Date()) -> Int {
     sales.reduce(0) { result, sale in
-      let initial = sale.paid - (sale.paymentReceipts ?? []).reduce(0) { $0 + $1.amount }
-      let initialToday = Calendar.current.isDateInToday(sale.date) ? max(0, initial) : 0
-      let later = (sale.paymentReceipts ?? []).filter { Calendar.current.isDateInToday($0.date) }
+      let receipts = sale.paymentReceipts ?? []
+      let initial = max(0, sale.paid - receipts.reduce(0) { $0 + $1.amount })
+      let initialInPeriod = timeline.includesBusinessDate(sale.date, now: now) ? initial : 0
+      let later = receipts.filter { timeline.includesBusinessDate($0.date, now: now) }
         .reduce(0) { $0 + $1.amount }
-      return result + initialToday + later
+      return result + initialInPeriod + later
     }
+  }
+  // This is the current outstanding balance of sales originating in the chosen period,
+  // not an as-of historical balance. The full credit register remains unfiltered.
+  func creditDue(in timeline: Filters, now: Date = Date()) -> Int {
+    sales(in: timeline, now: now).filter { $0.payment == "Credit" }.reduce(0) { $0 + $1.balanceDue }
   }
   func hasPaymentReceipt(transactionID: String?, reference: String?, amount: Int,
                          date: Date, payerName: String) -> Bool {
@@ -196,6 +243,18 @@ struct BusinessBook: Codable {
       }
       sales[saleIndex].items = items
     }
+  }
+}
+
+extension Filters {
+  func includesBusinessDate(_ date: Date, now: Date = Date()) -> Bool {
+    if period == "All time" { return true }
+    let cal = Calendar.current
+    if period == "Custom" {
+      return date >= cal.startOfDay(for: start) && cal.startOfDay(for: date) <= end
+    }
+    let interval = window(now)
+    return date >= interval.start && date < interval.end
   }
 }
 
@@ -313,8 +372,10 @@ struct BusinessWorkspace: View {
   @State private var lastTab = 0
   @State private var pendingNavigation: Int?
   @State private var confirmNavigation = false
-  @State private var stockQuery = ""
-  @State private var catalogFilter: BusinessCatalogFilter = .all
+  @State private var productQuery = ""
+  @State private var serviceQuery = ""
+  @State private var catalogFilter: BusinessCatalogFilter = .products
+  @State private var timeline = Filters()
   @State private var selectedPayment: Entry?
   @ObservedObject private var capture = BusinessCaptureInbox.shared
 
@@ -329,7 +390,8 @@ struct BusinessWorkspace: View {
           var next = store.book
           next.ready = true
           next.shopName = "My shop"
-          store.save(next)
+          next.sellsProducts = false; next.sellsServices = false
+          if store.save(next) { tab = 4 }
         }.buttonStyle(.borderedProminent).tint(pine)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -345,7 +407,7 @@ struct BusinessWorkspace: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(tab == 0 ? "Business" : tab == 1 ? "Sales" : tab == 3 ? store.book.catalogMode.title : "Settings")
+        .navigationTitle(tab == 0 ? "Business" : tab == 1 ? "Sales" : tab == 3 ? "Catalog" : "Settings")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: BusinessRoute.self) { route in
           switch route {
@@ -393,8 +455,8 @@ struct BusinessWorkspace: View {
           case .sale: SaleForm(store: store, close: closeModal)
           case .newProduct(let name, let service):
             ProductForm(store: store, name: name, service: service, close: closeModal) { id in
-              stockQuery = ""
-              catalogFilter = .all
+              if service { serviceQuery = "" } else { productQuery = "" }
+              catalogFilter = service ? .services : .products
               path.append(.product(id))
             }
           case .editProduct(let id):
@@ -432,85 +494,83 @@ struct BusinessWorkspace: View {
   }
 
   private var overview: some View {
-        List {
-          Section {
-            VStack(alignment: .leading, spacing: 10) {
-              HStack(spacing: 8) {
-                Text(store.book.shopName).font(.subheadline.weight(.semibold))
-                  .foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                FinancialVisibilityButton(hidden: $hideBalances, subject: "today’s amounts")
-                  .foregroundStyle(.white.opacity(0.9))
-              }
-              HStack(alignment: .firstTextBaseline) {
-                Text("Sales today").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                Text(hideBalances ? "••••" : money(store.book.salesToday))
-                  .font(.title2.bold()).minimumScaleFactor(0.7)
-                  .accessibilityIdentifier("business.overview.salesToday")
-              }
-              HStack {
-                Text("Collected today").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                Text(hideBalances ? "••••" : money(store.book.collectedToday))
-                  .font(.subheadline.bold())
-                  .accessibilityIdentifier("business.overview.collectedToday")
-              }
-            }.foregroundStyle(.white).padding(.vertical, 8)
-              .listRowBackground(pine)
+    let now = Date()
+    let rows = store.book.sales(in: timeline, now: now)
+    let outstanding = store.book.creditDue(in: timeline, now: now)
+    let low = store.book.productsEnabled ? store.book.lowStock.filter { $0.stockNeedsCount != true } : []
+    return List {
+      Section { PeriodControls(f: $timeline, accessibilityID: "business.filters.period") }
+      Section { financialCard(now: now) }.listRowBackground(pine)
+      Section {
+        BusinessSalesTrend(sales: rows, timeline: timeline, now: now)
+      }
+      if outstanding > 0 {
+        Section("Customer credit") {
+          HStack {
+            Text("Outstanding from period sales")
+            Spacer()
+            Text(money(outstanding)).bold()
           }
-          if !store.book.stockToCount.isEmpty {
-            Section {
-              ForEach(store.book.stockToCount) { product in
-                Button { path.append(.product(product.id)) } label: {
-                  HStack {
-                    Label(product.name + " needs a stock count", systemImage: "exclamationmark.triangle.fill")
-                      .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                  }
-                }
-              }
-            } header: { Text("Stock counts needed") } footer: {
-              Text("These sales were saved. Count what is on hand now to confirm stock.")
+          NavigationLink("View customers and repayments") { BusinessCreditList(store: store) }
+        }
+      }
+      if store.book.productsEnabled && !store.book.stockToCount.isEmpty {
+        Section {
+          ForEach(store.book.stockToCount) { product in
+            Button { path.append(.product(product.id)) } label: {
+              Label(product.name + " needs a stock count", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.primary)
             }
           }
-          Section {
-            BusinessSalesTrend(sales: store.book.sales)
-          }
-          Section("Customer credit") {
-            HStack {
-              Text("Outstanding")
-              Spacer()
-              Text(money(store.book.creditDue)).bold()
-            }
-            NavigationLink("View customers and repayments") {
-              BusinessCreditList(store: store)
-            }
-          }
-          Section("\(store.book.catalogMode.title) overview") {
-            if store.book.products.isEmpty {
-              Button("Set up your catalog") { tab = 3 }
-            }
-            ForEach(store.book.products.prefix(5)) { product in
-              NavigationLink(value: BusinessRoute.product(product.id)) {
-                BusinessProductRow(product: product)
-              }
-            }
-            if store.book.products.count > 5 {
-              Button("View \(store.book.catalogMode.title.lowercased())") { tab = 3 }
-            }
-          }
-          Section("Recent sales") {
-            if store.book.sales.isEmpty {
-              Text("No sales yet. Record a sale or capture a staff report.").foregroundStyle(.secondary)
-            }
-            ForEach(store.book.sales.sorted { $0.date > $1.date }.prefix(5)) { sale in
-              NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
-            }
+        } header: { Text("Stock counts needed") } footer: {
+          Text("These sales were saved. Count what is on hand now to confirm stock.")
+        }
+      }
+      if !low.isEmpty {
+        Section("Low stock") {
+          ForEach(low) { product in
+            NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
           }
         }
+      }
+      Section("Recent sales") {
+        if rows.isEmpty {
+          Text("No sales in this period.").foregroundStyle(.secondary)
         }
+        ForEach(rows.prefix(10)) { sale in
+          NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
+        }
+        if rows.count > 10 { Button("View all sales") { tab = 1 } }
+      }
+    }
+  }
+
+  private func financialCard(now: Date) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Text(store.book.shopName).font(.subheadline.weight(.semibold))
+          .foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        FinancialVisibilityButton(hidden: $hideBalances, subject: "period amounts")
+          .foregroundStyle(.white.opacity(0.9))
+      }
+      Text(timeline.period).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+      HStack(alignment: .firstTextBaseline) {
+        Text("Sales").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        Text(hideBalances ? "••••" : money(store.book.salesTotal(in: timeline, now: now)))
+          .font(.title2.bold()).minimumScaleFactor(0.7)
+          .accessibilityIdentifier("business.overview.salesToday")
+      }
+      HStack {
+        Text("Collected").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        Text(hideBalances ? "••••" : money(store.book.collected(in: timeline, now: now)))
+          .font(.subheadline.bold())
+          .accessibilityIdentifier("business.overview.collectedToday")
+      }
+    }.foregroundStyle(.white).padding(.vertical, 8)
+  }
 
   private var salesList: some View {
     List {
@@ -535,9 +595,14 @@ struct BusinessWorkspace: View {
           }
         }
       }
+      Section {
+        NavigationLink("Customer credit register") { BusinessCreditList(store: store) }
+      }
+      Section { PeriodControls(f: $timeline, accessibilityID: "business.filters.period") }
       Section("Sales") {
-        if store.book.sales.isEmpty { Text("No sales yet. Record one to see it here.").foregroundStyle(.secondary) }
-        ForEach(store.book.sales.sorted { $0.date > $1.date }) { sale in
+        let rows = store.book.sales(in: timeline)
+        if rows.isEmpty { Text("No sales in this period.").foregroundStyle(.secondary) }
+        ForEach(rows) { sale in
           NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
         }
       }
@@ -557,7 +622,11 @@ struct BusinessWorkspace: View {
       HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
       Text(sale.payment + " · " + (sale.seller.isEmpty ? "Shop" : sale.seller))
         .font(.subheadline).foregroundStyle(.secondary)
-      Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
+      HStack {
+        BusinessPaymentStatusBadge(status: sale.paymentStatus)
+        Spacer(minLength: 4)
+        Text(paymentLine(sale)).font(.caption).foregroundStyle(.secondary)
+      }
       if sale.items?.contains(where: { $0.stockPending == true }) == true {
         Text("Stock needs update").font(.caption).foregroundStyle(.orange)
       }
@@ -567,72 +636,84 @@ struct BusinessWorkspace: View {
   }
 
   private var effectiveCatalogFilter: BusinessCatalogFilter {
-    store.book.catalogMode == .mixed ? catalogFilter : .all
+    store.book.catalogMode == .services ? .services :
+      store.book.catalogMode == .products ? .products : catalogFilter
   }
-  private var allCatalogMatches: [ShopProduct] {
-    store.book.products.filter {
-      stockQuery.clean.isEmpty || $0.name.localizedCaseInsensitiveContains(stockQuery.clean)
-    }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  private var catalogPrefersService: Bool { effectiveCatalogFilter == .services }
+  private var catalogQuery: Binding<String> { catalogPrefersService ? $serviceQuery : $productQuery }
+  private var catalogItems: [ShopProduct] {
+    store.book.enabledCatalogItems.filter { effectiveCatalogFilter.includes($0) }
   }
   private var stockMatches: [ShopProduct] {
-    allCatalogMatches.filter { effectiveCatalogFilter.includes($0) }
+    let query = catalogQuery.wrappedValue.clean
+    return catalogItems.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
   }
-  private var catalogPrefersService: Bool {
-    effectiveCatalogFilter == .services || store.book.catalogMode.prefersService
-  }
-  private var catalogSearchPrompt: String {
-    switch effectiveCatalogFilter {
-    case .all: return store.book.catalogMode.searchPrompt
-    case .products: return "Search products"
-    case .services: return "Search services"
+  private var nameConflict: Bool {
+    let name = catalogQuery.wrappedValue.clean
+    return !name.isEmpty && store.book.products.contains {
+      !effectiveCatalogFilter.includes($0) && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
     }
   }
+  private var catalogSearchPrompt: String { catalogPrefersService ? "Search services" : "Search products" }
   private var stockList: some View {
     List {
-      if store.book.catalogMode != .empty {
-        Section { catalogSummary }.listRowBackground(pine)
-      }
-      if !store.book.inventoryProducts.isEmpty && effectiveCatalogFilter != .services {
-        Section { bulkReceiveAction }
-      }
-      Section {
+      if store.book.catalogMode == .empty {
+        Section {
+          ContentUnavailableView("Choose what you sell", systemImage: "square.grid.2x2",
+            description: Text("Enable products or services in Business Settings to start your catalog."))
+          Button("Open Business Settings") { tab = 4 }
+        }
+      } else {
         if store.book.catalogMode == .mixed {
-          Picker("Catalog type", selection: $catalogFilter) {
-            ForEach(BusinessCatalogFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-          }.pickerStyle(.segmented).accessibilityIdentifier("business.catalog.filter")
-        }
-        BusinessProductSearch(query: $stockQuery,
-          canAdd: !stockQuery.clean.isEmpty && allCatalogMatches.isEmpty,
-          prompt: catalogSearchPrompt) {
-          modal = .newProduct(stockQuery.clean, catalogPrefersService)
-        }
-        if stockMatches.isEmpty {
-          if stockQuery.clean.isEmpty {
-            Text("Add your first product or service to start recording sales.")
-              .font(.subheadline).foregroundStyle(.secondary)
-          } else if allCatalogMatches.isEmpty {
-            Text("No matching item. Tap + to add it.")
-              .font(.subheadline).foregroundStyle(.secondary)
-          } else {
-            Button("Show matching items in all categories") { catalogFilter = .all }
-              .font(.subheadline)
+          Section {
+            Picker("Catalog type", selection: $catalogFilter) {
+              ForEach(BusinessCatalogFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).accessibilityIdentifier("business.catalog.filter")
           }
         }
-        ForEach(stockMatches) { product in
-          NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
-            .accessibilityIdentifier("business.stock.product.\(product.name)")
+        Section { catalogSummary }.listRowBackground(pine)
+        if !catalogPrefersService && !store.book.inventoryProducts.isEmpty {
+          Section { bulkReceiveAction }
+        }
+        Section(effectiveCatalogFilter.rawValue) {
+          BusinessProductSearch(query: catalogQuery,
+            canAdd: !catalogQuery.wrappedValue.clean.isEmpty && stockMatches.isEmpty && !nameConflict,
+            prompt: catalogSearchPrompt) {
+            modal = .newProduct(catalogQuery.wrappedValue.clean, catalogPrefersService)
+          }
+          if stockMatches.isEmpty {
+            if catalogQuery.wrappedValue.clean.isEmpty {
+              Text(catalogPrefersService ? "Search to add your first service." : "Search to add your first product.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            } else if nameConflict {
+              Text("That name already belongs to another catalog item.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+              Text("No matching item. Tap + to add it.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            }
+          }
+          ForEach(stockMatches) { product in
+            NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
+              .accessibilityIdentifier("business.stock.product.\(product.name)")
+          }
         }
       }
     }
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button { modal = .newProduct("", catalogPrefersService) } label: {
-          Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(pine)
-        }.accessibilityLabel("Add catalog item").accessibilityIdentifier("business.catalog.add")
+      if store.book.catalogMode != .empty {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button { modal = .newProduct("", catalogPrefersService) } label: {
+            Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(pine)
+          }.accessibilityLabel(catalogPrefersService ? "Add service" : "Add product")
+            .accessibilityIdentifier("business.catalog.add")
+        }
       }
     }
     .onChange(of: store.book.catalogMode) { _, mode in
-      if mode != .mixed { catalogFilter = .all }
+      if mode == .services { catalogFilter = .services }
+      if mode == .products { catalogFilter = .products }
     }
   }
 
@@ -640,13 +721,16 @@ struct BusinessWorkspace: View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
-          Text(store.book.catalogMode.title).font(.headline)
-          Text(catalogCountLabel).font(.title2.bold()).minimumScaleFactor(0.7)
+          Text(effectiveCatalogFilter.rawValue).font(.headline)
+          Text("\(catalogItems.count) " + (catalogPrefersService ?
+            (catalogItems.count == 1 ? "service" : "services") :
+            (catalogItems.count == 1 ? "product" : "products")))
+            .font(.title2.bold()).minimumScaleFactor(0.7)
         }
         Spacer()
-        Image(systemName: store.book.catalogMode.icon).font(.largeTitle).opacity(0.8)
+        Image(systemName: catalogPrefersService ? "sparkles" : "shippingbox.fill").font(.largeTitle).opacity(0.8)
       }
-      if !store.book.inventoryProducts.isEmpty && effectiveCatalogFilter != .services {
+      if !catalogPrefersService {
         HStack(spacing: 10) {
           Label("\(store.book.lowStock.count) low", systemImage: "exclamationmark.circle")
           if !store.book.stockToCount.isEmpty {
@@ -655,15 +739,6 @@ struct BusinessWorkspace: View {
         }.font(.caption.weight(.semibold)).opacity(0.92)
       }
     }.foregroundStyle(.white).padding(.vertical, 8)
-  }
-
-  private var catalogCountLabel: String {
-    var parts = [String]()
-    let products = store.book.inventoryProducts.count
-    let services = store.book.services.count
-    if products > 0 { parts.append("\(products) " + (products == 1 ? "product" : "products")) }
-    if services > 0 { parts.append("\(services) " + (services == 1 ? "service" : "services")) }
-    return parts.joined(separator: " · ")
   }
 
   private var bulkReceiveAction: some View {
@@ -680,6 +755,14 @@ struct BusinessWorkspace: View {
         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
       }.contentShape(Rectangle()).padding(.vertical, 3)
     }.buttonStyle(.plain).accessibilityIdentifier("business.stock.bulk")
+  }
+
+  private func catalogActivation(service: Bool) -> Binding<Bool> {
+    Binding(get: { service ? store.book.servicesEnabled : store.book.productsEnabled }, set: { enabled in
+      var next = store.book
+      next.setCatalogEnabled(enabled, service: service)
+      store.save(next)
+    })
   }
 
   private var businessSettings: some View {
@@ -702,6 +785,14 @@ struct BusinessWorkspace: View {
           LabeledContent("Team", value: "\(store.book.teamMembers.count) "
             + (store.book.teamMembers.count == 1 ? "member" : "members"))
         }
+      }
+      Section {
+        Toggle("Sell products", isOn: catalogActivation(service: false))
+          .accessibilityIdentifier("business.catalog.productsEnabled")
+        Toggle("Sell services", isOn: catalogActivation(service: true))
+          .accessibilityIdentifier("business.catalog.servicesEnabled")
+      } header: { Text("Catalog") } footer: {
+        Text("Activate the types you sell. Disabling one hides its workflow but keeps all items, sales and history.")
       }
       Section("Financial privacy") {
         FinancialVisibilitySetting()
@@ -842,26 +933,45 @@ private struct BusinessSalesPoint: Identifiable {
 
 private struct BusinessSalesTrend: View {
   let sales: [ShopSale]
-  @State private var period = "Today"
+  let timeline: Filters
+  let now: Date
   @State private var selection: Date?
   @Environment(\.colorScheme) private var scheme
 
   private var calendar: Calendar { .current }
-  private var bucket: Calendar.Component { period == "Today" ? .hour : .day }
   private var interval: DateInterval {
-    let component: Calendar.Component = period == "Today" ? .day : period == "This week" ? .weekOfYear : .month
-    return calendar.dateInterval(of: component, for: Date())
-      ?? DateInterval(start: calendar.startOfDay(for: Date()), duration: 86_400)
+    if timeline.period == "Custom" {
+      let lower = calendar.startOfDay(for: timeline.start)
+      let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: timeline.end)) ?? lower
+      return DateInterval(start: lower, end: max(lower, upper))
+    }
+    if timeline.period == "All time", let first = sales.map(\.date).min(), let last = sales.map(\.date).max() {
+      let lower = calendar.startOfDay(for: first)
+      let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) ?? last
+      return DateInterval(start: lower, end: max(lower, upper))
+    }
+    return timeline.window(now)
+  }
+  private var bucket: Calendar.Component {
+    let days = calendar.dateComponents([.day], from: interval.start, to: interval.end).day ?? 0
+    return days <= 1 ? .hour : days <= 62 ? .day : days <= 1461 ? .month : .year
   }
   private var points: [BusinessSalesPoint] {
-    var result: [BusinessSalesPoint] = []
-    var cursor = interval.start
-    while cursor < interval.end && result.count < 32 {
-      let next = calendar.date(byAdding: bucket, value: 1, to: cursor) ?? interval.end
-      let amount = sales.filter { $0.date >= cursor && $0.date < next }
-        .reduce(0) { $0 + $1.total }
-      result.append(BusinessSalesPoint(id: cursor, amount: amount))
+    var totals = [Date: Int]()
+    for sale in sales {
+      if let key = calendar.dateInterval(of: bucket, for: sale.date)?.start {
+        totals[key, default: 0] += sale.total
+      }
+    }
+    var cursor = calendar.dateInterval(of: bucket, for: interval.start)?.start ?? interval.start
+    var result = [BusinessSalesPoint]()
+    while cursor < interval.end && result.count < 100 {
+      result.append(BusinessSalesPoint(id: cursor, amount: totals[cursor] ?? 0))
+      guard let next = calendar.date(byAdding: bucket, value: 1, to: cursor), next > cursor else { break }
       cursor = next
+    }
+    if cursor < interval.end {
+      return totals.keys.sorted().map { BusinessSalesPoint(id: $0, amount: totals[$0] ?? 0) }
     }
     return result
   }
@@ -880,13 +990,7 @@ private struct BusinessSalesTrend: View {
           Image(systemName: "chart.line.uptrend.xyaxis").foregroundStyle(accent)
         }.font(.headline)
         Spacer()
-        Menu {
-          ForEach(["Today", "This week", "This month"], id: \.self) { option in
-            Button(option) { period = option; selection = nil }
-          }
-        } label: {
-          Label(period, systemImage: "chevron.down").font(.subheadline)
-        }
+        Text(timeline.period).font(.caption).foregroundStyle(.secondary)
       }
       if let point = selected ?? peak, total > 0 {
         HStack {
@@ -931,6 +1035,7 @@ private struct BusinessSalesTrend: View {
       }
       Text("Touch the chart for amounts in RWF.").font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical, 8)
+      .onChange(of: timeline) { _, _ in selection = nil }
   }
 }
 
@@ -939,9 +1044,9 @@ private struct StaffReportFormat: View {
     Form {
       Section("Send a sale report") {
         Text("A staff member sends this as SMS or WhatsApp. Copy the message, then use Paste report or MTN SMS in Sales.")
-        Text("SALE REPORT\nCustomer: Aline\nSeller: Jean\nItems: Haircut @ 5000; Shampoo x 1 @ 3000\nTotal: RWF 8000\nPayment: MTN MoMo")
+        Text("SALE REPORT\nCustomer: Aline\nRecorded by: Jean\nServed by: Aline\nItems: Haircut @ 5000; Shampoo x 1 @ 3000\nTotal: RWF 8000\nPayment: MTN MoMo")
           .font(.footnote.monospaced()).textSelection(.enabled)
-        Text("For a service, use its name and price. For products, include the quantity. Existing quantity-based service reports also work.")
+        Text("For a service, use its name and price. For products, include the quantity. Served by is optional; Seller still works instead of Recorded by. Existing quantity-based reports also work.")
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("Payment confirmation") {
@@ -1041,7 +1146,7 @@ private struct SaleForm: View {
   @State private var payment = "Cash"
   @State private var paidNow = ""
 
-  private var products: [ShopProduct] { store.book.products + stagedProducts }
+  private var products: [ShopProduct] { store.book.enabledCatalogItems + stagedProducts }
 
   private func product(_ line: SaleDraftLine) -> ShopProduct? {
     products.first { $0.id == line.productID }
@@ -1091,7 +1196,7 @@ private struct SaleForm: View {
   }
 
   private var canAddProduct: Bool {
-    newItem.validated(against: products) != nil
+    store.book.permitsNewItem(newItem.product) && newItem.validated(against: store.book.products + stagedProducts) != nil
   }
 
   private var canSave: Bool {
@@ -1114,11 +1219,7 @@ private struct SaleForm: View {
     return true
   }
 
-  private var saleCatalogMode: BusinessCatalogMode {
-    let hasProducts = products.contains(where: \.tracksStock)
-    let hasServices = products.contains { !$0.tracksStock }
-    return hasProducts ? (hasServices ? .mixed : .products) : (hasServices ? .services : .empty)
-  }
+  private var saleCatalogMode: BusinessCatalogMode { store.book.catalogMode }
 
   private var suggestions: [ShopProduct] {
     let text = query.clean
@@ -1150,7 +1251,9 @@ private struct SaleForm: View {
     NavigationStack {
       Form {
         saleItemsSection
-        saleSearchSection
+        if saleCatalogMode == .empty {
+          Section { Text("Enable products or services in Business Settings before recording a sale.").foregroundStyle(.secondary) }
+        } else { saleSearchSection }
 
         Section("Sale") {
           HStack {
@@ -1175,7 +1278,7 @@ private struct SaleForm: View {
           }
         }
 
-        Section("Customer and seller") {
+        Section("Customer and staff") {
           TextField(payment == "Credit" ? "Customer name · required" : "Customer name · optional",
                     text: $customer).textInputAutocapitalization(.words)
           TextField("Phone · optional", text: $customerPhone).keyboardType(.phonePad)
@@ -1199,7 +1302,7 @@ private struct SaleForm: View {
               }.buttonStyle(.plain)
             }
           }
-          Picker("Sold by", selection: $sellerID) {
+          Picker("Recorded by", selection: $sellerID) {
             Text("Choose team member").tag(UUID?.none)
             ForEach(store.book.teamMembers) { member in
               Text(member.name).tag(Optional(member.id))
@@ -1282,8 +1385,8 @@ private struct SaleForm: View {
                       Label("\(duration) min", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
                     }
                     if store.book.teamMembers.count > 1 {
-                      Picker("Performed by", selection: $line.performerID) {
-                        Text("Sale staff").tag(UUID?.none)
+                      Picker("Served by", selection: $line.performerID) {
+                        Text("Same as recorder").tag(UUID?.none)
                         ForEach(store.book.teamMembers) { member in
                           Text(member.name).tag(Optional(member.id))
                         }
@@ -1347,7 +1450,7 @@ private struct SaleForm: View {
 
         if addingProduct {
           Section {
-            BusinessProductFields(draft: $newItem, allowsTypeSelection: true)
+            BusinessProductFields(draft: $newItem, allowsTypeSelection: saleCatalogMode == .mixed)
             HStack {
               Button("Cancel") { addingProduct = false }.buttonStyle(.borderless)
               Spacer()
@@ -1381,7 +1484,8 @@ private struct SaleForm: View {
   }
 
   private func addStagedProduct() {
-    guard let created = newItem.validated(against: products) else { return }
+    guard store.book.permitsNewItem(newItem.product),
+      let created = newItem.validated(against: store.book.products + stagedProducts) else { return }
     stagedProducts.append(created)
     addLine(created)
     addingProduct = false

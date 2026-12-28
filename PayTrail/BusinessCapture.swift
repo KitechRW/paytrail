@@ -10,6 +10,7 @@ struct StaffSaleReport: Identifiable, Equatable {
   var payment = "Cash"
   var total = 0
   var items = [ShopSaleItem]()
+  var servedBy: String? = nil
 
   static func parse(_ message: String) -> StaffSaleReport? {
     guard message.count <= 4000 else { return nil }
@@ -25,7 +26,7 @@ struct StaffSaleReport: Identifiable, Equatable {
       let value = String(line[line.index(after: colon)...]).clean
       if !value.isEmpty { fields[key] = value }
     }
-    guard let seller = (fields["seller"] ?? fields["staff"])?.clean, !seller.isEmpty,
+    guard let seller = (fields["recorded by"] ?? fields["cashier"] ?? fields["seller"] ?? fields["staff"])?.clean, !seller.isEmpty,
       let itemText = fields["items"],
       let total = parseAmount(fields["total"] ?? ""), total > 0
     else { return nil }
@@ -38,7 +39,8 @@ struct StaffSaleReport: Identifiable, Equatable {
       seller: seller,
       payment: fields["payment"]?.clean.isEmpty == false ? fields["payment"]!.clean : "Cash",
       total: total,
-      items: items
+      items: items,
+      servedBy: fields["served by"]?.clean
     )
   }
 
@@ -155,7 +157,7 @@ struct SaleReportReview: View {
   @State private var customerPhone = ""
   @State private var customerID: UUID?
 
-  private var products: [ShopProduct] { store.book.products + stagedProducts }
+  private var products: [ShopProduct] { store.book.enabledCatalogItems + stagedProducts }
   private var selectedSeller: ShopTeamMember? {
     store.book.teamMembers.first { $0.id == sellerID }
   }
@@ -174,7 +176,7 @@ struct SaleReportReview: View {
     return BusinessSaleMath.total(items)
   }
   private var canAddProduct: Bool {
-    newItem.validated(against: products) != nil
+    store.book.permitsNewItem(newItem.product) && newItem.validated(against: store.book.products + stagedProducts) != nil
   }
   private var activeStockIDs: Set<UUID> {
     Set(report.items.compactMap { item in
@@ -204,10 +206,15 @@ struct SaleReportReview: View {
     var suggested = report
     var initialPrices = [UUID: String]()
     for index in suggested.items.indices {
-      let match = store.book.products.first {
+      let match = store.book.enabledCatalogItems.first {
         $0.name.localizedCaseInsensitiveCompare(suggested.items[index].productName) == .orderedSame
       }
       suggested.items[index].productID = match?.id
+      if match?.tracksStock == false, let name = report.servedBy {
+        suggested.items[index].performerID = store.book.teamMembers.first {
+          $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+        }?.id
+      }
       if let value = suggested.items[index].unitPrice ?? match?.price {
         initialPrices[suggested.items[index].id] = String(value)
       }
@@ -225,6 +232,9 @@ struct SaleReportReview: View {
   var body: some View {
     NavigationStack {
       Form {
+        if store.book.catalogMode == .empty {
+          Section { Text("Enable products or services from Business Settings before importing a report.").foregroundStyle(.orange) }
+        }
         Section("Report total") {
           LabeledContent("Reported", value: money(report.total))
           LabeledContent("From items", value: calculatedTotal.map(money) ?? "Check items")
@@ -237,7 +247,7 @@ struct SaleReportReview: View {
         reportedItemsSection
         if addingIndex != nil {
           Section("Add item") {
-            BusinessProductFields(draft: $newItem, allowsTypeSelection: true)
+            BusinessProductFields(draft: $newItem, allowsTypeSelection: store.book.catalogMode == .mixed)
             HStack {
               Button("Cancel") { addingIndex = nil }.buttonStyle(.borderless)
               Spacer()
@@ -263,7 +273,7 @@ struct SaleReportReview: View {
               customerID = known.id
             }
           }
-          Picker("Sold by", selection: $sellerID) {
+          Picker("Recorded by", selection: $sellerID) {
             Text("Choose team member").tag(UUID?.none)
             ForEach(store.book.teamMembers) { member in
               Text(member.name).tag(Optional(member.id))
@@ -303,7 +313,7 @@ struct SaleReportReview: View {
                   Text(product.tracksStock ? product.name : "\(product.name) · Service").tag(Optional(product.id))
                 }
               }
-              if item.productID == nil {
+              if item.productID == nil && store.book.catalogMode != .empty {
                 Button("Add \(item.productName) to catalog") {
                   addingIndex = index
                   let service = store.book.catalogMode.prefersService
@@ -331,9 +341,15 @@ struct SaleReportReview: View {
                 if let duration = selected.durationMinutes {
                   Label("\(duration) min", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
                 }
+                if let name = report.servedBy, !store.book.teamMembers.contains(where: {
+                  $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+                }) {
+                  Text("Report names \(name) as the service provider. Select the appropriate team member.")
+                    .font(.caption).foregroundStyle(.orange)
+                }
                 if store.book.teamMembers.count > 1 {
-                  Picker("Performed by", selection: $report.items[index].performerID) {
-                    Text("Report seller").tag(UUID?.none)
+                  Picker("Served by", selection: $report.items[index].performerID) {
+                    Text("Same as recorder").tag(UUID?.none)
                     ForEach(store.book.teamMembers) { member in
                       Text(member.name).tag(Optional(member.id))
                     }
@@ -369,9 +385,15 @@ struct SaleReportReview: View {
   }
 
   private func addProduct() {
-    guard let index = addingIndex, let created = newItem.validated(against: products) else { return }
+    guard let index = addingIndex, store.book.permitsNewItem(newItem.product),
+      let created = newItem.validated(against: store.book.products + stagedProducts) else { return }
     stagedProducts.append(created)
     report.items[index].productID = created.id
+    if !created.tracksStock, let name = report.servedBy {
+      report.items[index].performerID = store.book.teamMembers.first {
+        $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+      }?.id
+    }
     prices[report.items[index].id] = String(created.price)
     addingIndex = nil
     newItem = BusinessProductDraft(product: ShopProduct(), new: true)
@@ -430,10 +452,15 @@ struct SalePaymentReview: View {
   @ObservedObject var store: BusinessStore
   @Environment(\.dismiss) private var dismiss
   let receipt: Entry
+  let preferredTarget: String?
   @State private var selectedTarget: String?
   @State private var selectedCreditSaleID: UUID?
   @State private var partialCustomerName = ""
   @State private var partialCustomerPhone = ""
+
+  init(store: BusinessStore, receipt: Entry, preferredTarget: String? = nil) {
+    self.store = store; self.receipt = receipt; self.preferredTarget = preferredTarget
+  }
 
   private var reference: String? {
     receipt.paymentReference ?? (receipt.reference.isEmpty ? nil : receipt.reference)
@@ -475,8 +502,7 @@ struct SalePaymentReview: View {
   private var earlierCredits: [ShopSale] {
     guard !alreadyLinked else { return [] }
     return store.book.sales.filter {
-      $0.payment == "Credit" && $0.customerID == nil
-        && $0.balanceDue >= receipt.amount
+      store.book.isUnlinkedCredit($0) && $0.balanceDue >= receipt.amount
     }.sorted { $0.date > $1.date }
   }
 
@@ -628,6 +654,12 @@ struct SalePaymentReview: View {
       .navigationTitle("Match MTN payment").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } } }
       .onAppear {
+        if let preferredTarget {
+          selectedTarget = preferredTarget
+          if !canLink { selectedTarget = nil }
+          // A repayment opened from a credit record must be reviewed explicitly.
+          return
+        }
         if strongTargets.count == 1 && plausibleTargets.count == 1 {
           selectedTarget = strongTargets[0]
           if canLink { link(automatic: true) }

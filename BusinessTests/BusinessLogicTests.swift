@@ -253,7 +253,7 @@ final class BusinessLogicTests: XCTestCase {
     XCTAssertEqual(book.catalogMode, .empty)
     XCTAssertTrue(book.saveProduct(service, actor: actor, editing: false))
     XCTAssertEqual(book.catalogMode, .services)
-    XCTAssertEqual(book.catalogMode.title, "Services")
+    XCTAssertEqual(book.catalogMode.title, "Catalog")
     XCTAssertTrue(book.saveProduct(product, actor: actor, editing: false))
     XCTAssertEqual(book.catalogMode, .mixed)
     XCTAssertEqual(BusinessBook(products: [product]).catalogMode, .products)
@@ -316,6 +316,85 @@ final class BusinessLogicTests: XCTestCase {
     Total: RWF 5000
     Payment: Cash
     """))
+  }
+
+  func testCatalogActivationDoesNotDeleteExistingItems() throws {
+    let product = ShopProduct(name: "Shampoo", quantity: 4, price: 3000)
+    let service = ShopProduct(name: "Haircut", unit: "service", price: 5000, isService: true)
+    var book = BusinessBook(products: [product, service])
+    XCTAssertEqual(book.catalogMode, .mixed)
+    book.setCatalogEnabled(false, service: false)
+    XCTAssertEqual(book.catalogMode, .services)
+    XCTAssertEqual(book.enabledCatalogItems.map(\.id), [service.id])
+    XCTAssertEqual(book.products.count, 2)
+    var sale = [ShopSaleItem(productID: product.id, productName: product.name, quantity: 1, unitPrice: product.price)]
+    XCTAssertFalse(book.recordSaleStock(&sale, stagedProducts: [], corrections: [:],
+      actor: book.defaultTeamMember, saleID: UUID()))
+    XCTAssertEqual(book.products, [product, service])
+    book.setCatalogEnabled(false, service: true)
+    XCTAssertEqual(book.catalogMode, .empty)
+    book.setCatalogEnabled(true, service: false)
+    XCTAssertEqual(book.catalogMode, .products)
+    let restored = try JSONDecoder().decode(BusinessBook.self, from: JSONEncoder().encode(book))
+    XCTAssertEqual(restored.enabledCatalogItems.map(\.id), [product.id])
+    XCTAssertEqual(restored.products.count, 2)
+  }
+
+  func testTimelineUsesSaleAndRepaymentDatesIndependently() throws {
+    let cal = Calendar.current
+    let now = cal.startOfDay(for: Date()).addingTimeInterval(3600)
+    let yesterday = try XCTUnwrap(cal.date(byAdding: .day, value: -1, to: now))
+    let oldCredit = ShopSale(date: yesterday, customer: "Earlier customer", payment: "Credit",
+      total: 6000, paid: 3000, paymentReceipts: [SalePaymentReceipt(amount: 3000, date: now, method: "Cash")])
+    let saleToday = ShopSale(date: now, customer: "Current customer", payment: "Credit", total: 5000, paid: 1000)
+    let book = BusinessBook(sales: [oldCredit, saleToday])
+    var period = Filters()
+    XCTAssertEqual(book.salesTotal(in: period, now: now), 5000)
+    XCTAssertEqual(book.collected(in: period, now: now), 4000)
+    XCTAssertEqual(book.creditDue(in: period, now: now), 4000)
+    period.period = "Yesterday"
+    XCTAssertEqual(book.salesTotal(in: period, now: now), 6000)
+    XCTAssertEqual(book.collected(in: period, now: now), 0)
+    XCTAssertEqual(book.creditDue(in: period, now: now), 3000)
+    period.period = "Custom"; period.start = yesterday; period.end = now
+    XCTAssertEqual(book.salesTotal(in: period, now: now), 11000)
+    XCTAssertEqual(book.collected(in: period, now: now), 4000)
+    period.period = "All time"
+    XCTAssertEqual(book.creditDue(in: period, now: now), 7000)
+  }
+
+  func testLegacyCreditCanBeRepaidAndRetainsSettledHistory() throws {
+    let sale = ShopSale(customer: "Earlier customer", payment: "Credit", total: 8000)
+    var book = BusinessBook(sales: [sale])
+    XCTAssertTrue(book.isUnlinkedCredit(sale))
+    XCTAssertEqual(book.sales[0].paymentStatus, .unpaid)
+    XCTAssertFalse(book.repayCreditCash(saleIDs: [sale.id], amount: 9000))
+    XCTAssertEqual(book.sales[0].paid, 0)
+    XCTAssertTrue(book.repayCreditCash(saleIDs: [sale.id], amount: 3000))
+    XCTAssertEqual(book.sales[0].paymentStatus, .partial)
+    XCTAssertTrue(book.repayCreditCash(saleIDs: [sale.id], amount: 5000))
+    XCTAssertEqual(book.sales[0].paymentStatus, .paid)
+    XCTAssertEqual(book.sales[0].payment, "Credit")
+    XCTAssertEqual(book.sales[0].balanceDue, 0)
+    XCTAssertEqual(book.sales[0].paymentReceipts?.map(\.amount), [3000, 5000])
+    XCTAssertTrue(book.isUnlinkedCredit(book.sales[0]))
+    XCTAssertEqual(book.sales[0].id, sale.id)
+    XCTAssertFalse(book.repayCreditCash(saleIDs: [sale.id], amount: 1))
+    let restored = try JSONDecoder().decode(BusinessBook.self, from: JSONEncoder().encode(book))
+    XCTAssertEqual(restored.sales, book.sales)
+  }
+
+  func testStaffReportAcceptsRecordedByAndServedBy() throws {
+    let report = try XCTUnwrap(StaffSaleReport.parse("""
+    SALE REPORT
+    Recorded by: Jean
+    Served by: Aline
+    Items: Haircut @ 5000
+    Total: RWF 5000
+    Payment: Cash
+    """))
+    XCTAssertEqual(report.seller, "Jean")
+    XCTAssertEqual(report.servedBy, "Aline")
   }
 
 }

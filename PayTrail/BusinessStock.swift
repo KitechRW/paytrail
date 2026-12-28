@@ -118,7 +118,7 @@ extension BusinessBook {
       if !changes.isEmpty { updated.log(.edited, before: old.quantity, actor: actor, detail: changes.joined(separator: " · ")) }
       products[index] = updated
     } else {
-      guard !products.contains(where: { $0.id == value.id }) else { return false }
+      guard permitsNewItem(value), !products.contains(where: { $0.id == value.id }) else { return false }
       var created = value
       created.quantity = 0; created.stockNeedsCount = nil; created.activity = nil
       if !created.tracksStock { created.lowStock = 0 }
@@ -134,6 +134,7 @@ extension BusinessBook {
     mode: BusinessStockMode, stagedProducts: [ShopProduct] = [],
     actor: ShopTeamMember, reason: BusinessAdjustmentReason? = nil,
     note: String = "") -> Bool {
+    guard sellsProducts != false else { return false }
     let adjustmentDetail: String?
     if mode == .count {
       guard inputs.count == 1, stagedProducts.isEmpty,
@@ -183,6 +184,7 @@ extension BusinessBook {
       guard next.saveProduct(product, actor: actor, editing: false) else { return false }
     }
     let before = next.products
+    guard ids.allSatisfy({ id in next.products.first(where: { $0.id == id }).map(next.permitsNewItem) == true }) else { return false }
     guard BusinessSaleMath.applyStock(&prepared, to: &next.products,
       correctedBeforeSale: corrections) else { return false }
     let date = Date()
@@ -347,7 +349,7 @@ struct BusinessProductDetail: View {
             }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
         }.listRowBackground(pine)
-        if product.tracksStock {
+        if product.tracksStock && store.book.productsEnabled {
           Section {
             HStack(spacing: 10) {
               detailAction("Receive", icon: "arrow.down.to.line", enabled: product.stockNeedsCount != true) {
@@ -482,9 +484,19 @@ struct BusinessSaleDetail: View {
         }.listRowBackground(pine)
         Section("Sale details") {
           LabeledContent("Date", value: sale.date.formatted(date: .abbreviated, time: .shortened))
-          LabeledContent("Sold by", value: sale.seller.isEmpty ? "Not recorded" : sale.seller)
+          LabeledContent("Recorded by", value: sale.seller.isEmpty ? "Not recorded" : sale.seller)
+          LabeledContent("Payment status") { BusinessPaymentStatusBadge(status: sale.paymentStatus) }
           LabeledContent("Payment", value: sale.payment)
           if let phone = sale.customerPhone, !phone.isEmpty { LabeledContent("Phone", value: phone) }
+          if sale.payment == "Credit" {
+            NavigationLink("Credit and repayments") {
+              if let customer = (store.book.customers ?? []).first(where: { $0.id == sale.customerID }) {
+                CustomerCreditHistory(store: store, customer: customer)
+              } else {
+                CustomerCreditHistory(store: store, legacySaleID: sale.id)
+              }
+            }
+          }
         }
         Section("Items sold") {
           if (sale.items ?? []).isEmpty { Text("Item details were not recorded.").foregroundStyle(.secondary) }
@@ -499,7 +511,7 @@ struct BusinessSaleDetail: View {
               }
               if item.isService == true {
                 let sessions = item.quantity == 1 ? "Service" : "\(item.quantity.formatted()) sessions"
-                Text(sessions + (item.performerName.map { " · " + $0 } ?? ""))
+                Text(sessions + (item.performerName.map { " · Served by " + $0 } ?? ""))
                   .font(.caption).foregroundStyle(.secondary)
               } else {
                 Text("\(item.quantity.formatted()) × \(item.unitPrice.map(money) ?? "Price not recorded")")
@@ -636,7 +648,7 @@ struct ProductForm: View {
     NavigationStack {
       Form {
         Section(editing ? draft.product.typeLabel : "Item") {
-          BusinessProductFields(draft: $draft, allowsTypeSelection: !editing)
+          BusinessProductFields(draft: $draft, allowsTypeSelection: false)
         }
         Section("Activity") { actorPicker }
         if !editing {
