@@ -24,6 +24,115 @@ struct RecentRecipients: View {
   }
 }
 
+// Selecting a saved entry first opens a read-only summary. Editing is an
+// explicit navigation action, separate from receipt reconciliation and Quick Pay.
+struct PersonalTransactionDetail: View {
+  @EnvironmentObject private var store: Store
+  @AppStorage("maskNumbers") private var mask = true
+  @State private var entryID: UUID
+  @State private var editing = false
+  let onDeleted: () -> Void
+
+  init(entryID: UUID, onDeleted: @escaping () -> Void) {
+    _entryID = State(initialValue: entryID)
+    self.onDeleted = onDeleted
+  }
+
+  var body: some View {
+    Group {
+      if let entry = store.book.entries.first(where: { $0.id == entryID }) {
+        detail(entry)
+          .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("Edit") { editing = true }
+                .accessibilityIdentifier("personal.transaction.edit")
+            }
+          }
+          .navigationDestination(isPresented: $editing) {
+            Editor(initial: entry, onCancel: { editing = false }, onDeleted: {
+              editing = false
+              onDeleted()
+            }) { saved in
+              entryID = saved.id
+              editing = false
+            }.id(entry.id)
+          }
+      } else {
+        ContentUnavailableView("Transaction not found", systemImage: "doc.text")
+      }
+    }
+    .navigationTitle("Transaction")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  private func detail(_ entry: Entry) -> some View {
+    List {
+      Section {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(entry.payee.isEmpty ? "Transaction" : privateLabel(entry.payee, masked: mask))
+            .font(.headline).foregroundStyle(.white.opacity(0.9))
+          Text(entry.convertedDisplay ?? money(entry.direction == "Expense" ? entry.cost : entry.amount))
+            .font(.largeTitle.bold()).minimumScaleFactor(0.6).foregroundStyle(.white)
+          HStack {
+            Text(entry.direction)
+            Spacer()
+            Text(entry.status).bold()
+          }.font(.subheadline).foregroundStyle(.white)
+        }.padding(.vertical, 8)
+      }.listRowBackground(pine)
+      Section("Transaction details") {
+        LabeledContent("Date", value: entry.date.formatted(date: .abbreviated,
+          time: entry.balance?.dayOnly == true ? .omitted : .shortened))
+        if entry.balance?.dayOnly == true {
+          Text("Receipt time was not recorded. Edit to add it if known.").font(.caption).foregroundStyle(.secondary)
+        }
+        LabeledContent("Method", value: entry.paymentTitle)
+        LabeledContent("Account", value: entry.accountLabel)
+        if let fee = entry.fee {
+          LabeledContent("Principal", value: entry.convertedDisplay ?? money(entry.amount))
+          LabeledContent("Charges", value: money(fee))
+        }
+        if !entry.reference.isEmpty {
+          LabeledContent("Reference", value: privateLabel(entry.reference, masked: mask))
+        }
+        if let reference = entry.paymentReference, !reference.isEmpty {
+          LabeledContent("Payment reference", value: privateLabel(reference, masked: mask))
+        }
+        if !entry.purpose.isEmpty { LabeledContent("Purpose", value: entry.purpose) }
+      }
+      Section("Category and tags") {
+        let category = store.book.name(entry.category)
+        let child = store.book.name(entry.child)
+        LabeledContent("Category", value: category.isEmpty ? "Uncategorized" : category)
+        if !child.isEmpty { LabeledContent("Subcategory", value: child) }
+        if let tags = entry.tags, !tags.isEmpty {
+          Text(tags.map { "#" + $0 }.joined(separator: "  "))
+            .font(.subheadline.weight(.medium)).foregroundStyle(brandAccent)
+        }
+      }
+      Section("Receipt and notes") {
+        LabeledContent("Source", value: entry.importedMessage == true ? "SMS" : "Manual")
+        if let destination = entry.destinationInstitution { LabeledContent("Destination", value: destination) }
+        if let id = entry.confirmationID {
+          LabeledContent("Transaction ID", value: privateLabel(id, masked: mask))
+            .textSelection(.enabled)
+        }
+        if let id = entry.externalID {
+          LabeledContent("ET ID", value: privateLabel(id, masked: mask))
+            .textSelection(.enabled)
+        }
+        if let balance = entry.balance, entry.status == "Successful" {
+          LabeledContent(balance.source.rawValue + " balance", value: balance.display)
+        }
+        if !entry.notes.isEmpty { Text(entry.notes).font(.subheadline) }
+        if let data = entry.receipt, let image = UIImage(data: data) {
+          Image(uiImage: image).resizable().scaledToFit().accessibilityLabel("Receipt")
+        }
+      }
+    }
+  }
+}
+
 struct Editor: View {
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
@@ -32,17 +141,45 @@ struct Editor: View {
   @State private var detailPanel: PersonalDetailPanel?
   @State var item: Entry
   @State var amount: String
-  @State var deleting = false
   @State var photo: PhotosPickerItem?
   @State var problem = ""
+  private enum Confirmation: Equatable { case discard, delete }
+  @State private var confirmation: Confirmation?
+  @State private var initial: Entry
+  private let onCancel: (() -> Void)?
+  private let onDeleted: (() -> Void)?
   private enum Field: Int { case amount, recipient, reference, purpose, notes }
   @FocusState private var field: Field?
   let done: (Entry) -> Void
 
-  init(initial: Entry, done: @escaping (Entry) -> Void) {
+  init(initial: Entry, onCancel: (() -> Void)? = nil, onDeleted: (() -> Void)? = nil,
+       done: @escaping (Entry) -> Void) {
+    _initial = State(initialValue: initial)
+    self.onCancel = onCancel
+    self.onDeleted = onDeleted
     _item = State(initialValue: initial)
     _amount = State(initialValue: initial.amount == 0 ? "" : String(initial.amount))
     self.done = done
+  }
+
+  // Tab navigation retains the editor and its draft (including keyboard
+  // state). Explicitly closing a dedicated editor asks before discarding.
+  private var hasChanges: Bool {
+    if amount != (initial.amount == 0 ? "" : String(initial.amount)) || timeKnown { return true }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    guard let before = try? encoder.encode(initial), let after = try? encoder.encode(item) else { return true }
+    return before != after
+  }
+
+  private func cancelEditor() {
+    if let onCancel { onCancel() } else { dismiss() }
+  }
+
+  private func requestCancel() {
+    field = nil
+    if hasChanges { confirmation = .discard }
+    else { cancelEditor() }
   }
 
   private var manualEKash: Bool {
@@ -359,9 +496,8 @@ struct Editor: View {
           }
         }
       }
-      Section {
-        Button("Save transaction", action: save).bold()
-        if original != nil {
+      if original != nil {
+        Section("Record actions") {
           if !item.smsOnly && item.popupPayment != true {
             Button("Duplicate as pending") {
               item.id = UUID()
@@ -381,14 +517,21 @@ struct Editor: View {
               item.status = "Pending"
             }
           }
-          Button("Delete transaction", role: .destructive) { deleting = true }
+          Button("Delete transaction", role: .destructive) { confirmation = .delete }
         }
       }
     }
-    .navigationTitle(original == nil ? "New transaction" : "Transaction")
+    .navigationTitle(original == nil ? (item.importedMessage == true ? "Review transaction" : "New transaction") : "Edit transaction")
     .navigationBarTitleDisplayMode(.inline)
+    .navigationBarBackButtonHidden(true)
+    .safeAreaInset(edge: .bottom) {
+      WorkspaceFormButton(title: "Save transaction", enabled: item.usdCents != nil || (Int(amount) ?? 0) > 0, action: save)
+        .accessibilityIdentifier("personal.transaction.save")
+    }
     .toolbar {
-      ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
+      ToolbarItem(placement: .cancellationAction) {
+        Button("Cancel", action: requestCancel).accessibilityIdentifier("personal.transaction.cancel")
+      }
       ToolbarItemGroup(placement: .keyboard) {
         Button {
           field = Field(rawValue: (field?.rawValue ?? 0) - 1)
@@ -439,13 +582,26 @@ struct Editor: View {
       Text(problem)
     }
     .confirmationDialog(
-      "Delete this transaction?", isPresented: $deleting, titleVisibility: .visible
-    ) {
-      Button("Delete", role: .destructive) {
-        var b = store.book
-        b.entries.removeAll { $0.id == item.id }
-        if store.save(b) { dismiss() }
+      confirmation == .delete ? "Delete this transaction?" : "Discard unsaved changes?",
+      isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
+      titleVisibility: .visible, presenting: confirmation
+    ) { action in
+      switch action {
+      case .discard:
+        Button("Discard changes", role: .destructive, action: cancelEditor)
+        Button("Keep editing", role: .cancel) {}
+      case .delete:
+        Button("Delete", role: .destructive) {
+          var b = store.book
+          b.entries.removeAll { $0.id == item.id }
+          if store.save(b) {
+            if let onDeleted { onDeleted() } else { dismiss() }
+          }
+        }
+        Button("Cancel", role: .cancel) {}
       }
+    } message: { action in
+      Text(action == .delete ? "This removes the saved transaction." : "The saved ledger will not be changed.")
     }
   }
 }

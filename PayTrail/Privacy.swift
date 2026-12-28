@@ -180,7 +180,7 @@ struct FinancialVisibilitySetting: View {
   var body: some View {
     Toggle("Hide amounts by default", isOn: $hidden)
       .accessibilityIdentifier("privacy.visibility.default")
-    Text("Applies to Personal balances and Business daily totals. The eye button only changes the current session.")
+    Text("Applies to Personal balances and the overview totals in both workspaces. The eye button only changes the current session.")
       .font(.footnote).foregroundStyle(.secondary)
   }
 }

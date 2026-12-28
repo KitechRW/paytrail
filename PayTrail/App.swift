@@ -114,17 +114,17 @@ struct Root: View {
               NavigationStack {
                 Dashboard(hidden: financialVisibility, filters: $filters, tab: $tab, draft: $overviewEntry)
                   .editorDestination($overviewEntry) { entry in
-                    Editor(initial: entry) { _ in overviewEntry = nil }.id(entry.id)
+                    PersonalTransactionDetail(entryID: entry.id, onDeleted: { overviewEntry = nil }).id(entry.id)
                   }
               }.toolbar(.hidden, for: .tabBar).tag(0)
               NavigationStack {
                 History(filters: $filters, draft: $historyEntry)
                   .editorDestination($historyEntry) { entry in
-                    Editor(initial: entry) { _ in historyEntry = nil }.id(entry.id)
+                    PersonalTransactionDetail(entryID: entry.id, onDeleted: { historyEntry = nil }).id(entry.id)
                   }
               }.toolbar(.hidden, for: .tabBar).tag(1)
               NavigationStack {
-                Editor(initial: Entry()) { saved in
+                Editor(initial: Entry(), onCancel: { newID = UUID(); tab = 1 }) { saved in
                   newID = UUID()
                   tab = 1
                   historyEntry = saved
@@ -300,6 +300,39 @@ struct PeriodControls: View {
   }
 }
 
+// Shared visual treatment: the workspace and period label, one temporary eye
+// control, and metric rows on the same green surface.
+struct FinancialSummaryCard<Content: View>: View {
+  let title: String
+  let period: String
+  @Binding var hidden: Bool
+  let subject: String
+  let content: Content
+
+  init(title: String, period: String, hidden: Binding<Bool>, subject: String,
+       @ViewBuilder content: () -> Content) {
+    self.title = title
+    self.period = period
+    _hidden = hidden
+    self.subject = subject
+    self.content = content()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Text(title).font(.subheadline.weight(.semibold))
+          .foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        FinancialVisibilityButton(hidden: $hidden, subject: subject)
+          .foregroundStyle(.white.opacity(0.9))
+      }
+      Text(period).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+      content
+    }.foregroundStyle(.white).padding(.vertical, 8)
+  }
+}
+
 struct Controls: View {
   @EnvironmentObject var store: Store
   @Binding var f: Filters
@@ -433,7 +466,6 @@ struct History: View {
 }
 
 struct Dashboard: View {
-  @State private var allRecent = false
   @ObservedObject private var smsInbox = MoneyInbox.shared
   @Binding var hidden: Bool
   @EnvironmentObject var store: Store
@@ -448,18 +480,36 @@ struct Dashboard: View {
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
     List {
+      Controls(f: $filters)
       Section {
-        VStack(alignment: .leading, spacing: 12) {
-          Label("Net spending", systemImage: "arrow.up.right.circle").font(.subheadline)
-          Text(money(spent - returned)).font(.largeTitle.bold()).minimumScaleFactor(0.5)
-          if returned > 0 {
-            Text("Returned  ·  " + money(returned)).font(.subheadline)
+        FinancialSummaryCard(title: "Personal finances", period: filters.period,
+          hidden: $hidden, subject: "balances") {
+          HStack(alignment: .firstTextBaseline) {
+            Text("Net spending").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+            Spacer()
+            Text(hidden ? "••••" : money(spent - returned))
+              .font(.title2.bold()).minimumScaleFactor(0.7)
+              .accessibilityIdentifier("personal.overview.netSpending")
           }
-          Text("Includes " + money(rows.map(\.expenseFees).reduce(0, +)) + " in charges").font(
-            .footnote)
+          if returned > 0 {
+            HStack {
+              Text("Returned").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+              Spacer()
+              Text(hidden ? "••••" : money(returned)).font(.subheadline.bold())
+            }
+          }
+          HStack {
+            Text("Charges included").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+            Spacer()
+            Text(hidden ? "••••" : money(rows.map(\.expenseFees).reduce(0, +))).font(.subheadline.bold())
+          }
           Divider().overlay(.white.opacity(0.35))
-          Text("Pending  ·  " + money(pending)).bold()
-        }.foregroundStyle(.white).padding(.vertical, 12).listRowBackground(pine)
+          HStack {
+            Text("Pending").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+            Spacer()
+            Text(hidden ? "••••" : money(pending)).font(.subheadline.bold())
+          }
+        }.listRowBackground(pine)
       }
       Section {
         if !smsInbox.waiting.isEmpty {
@@ -471,17 +521,12 @@ struct Dashboard: View {
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       } header: {
-        HStack {
-          Text("Last reported balances")
-          Spacer()
-          FinancialVisibilityButton(hidden: $hidden, subject: "balances")
-        }
+        Text("Last reported balances")
       } footer: {
         Text(
-          "Copy a MoMo, BK or Equity SMS to enable Paste SMS. Copy again to retry. Balances come from saved receipts and may be out of date."
+          "Copy a MoMo, BK or Equity SMS to enable Paste message. Copy again to retry. Balances come from saved receipts and may be out of date."
         )
       }
-      Controls(f: $filters)
       if store.book.entries.isEmpty {
         Button("Add first transaction") { tab = 2 }
       } else if rows.isEmpty {
@@ -507,26 +552,21 @@ struct Dashboard: View {
         }.buttonStyle(.plain).accessibilityIdentifier("overview.openInsights")
       }
       Section("Recent · \(rows.count) records") {
-        ForEach(allRecent ? rows : Array(rows.prefix(5))) { e in
+        ForEach(rows.prefix(10)) { e in
           Button {
             draft = e
           } label: {
             EntryRow(entry: e)
           }.buttonStyle(.plain)
         }
-        if rows.count > 5 {
-          Button(allRecent ? "Show less" : "View all transactions (\(rows.count))") {
-            allRecent.toggle()
-          }.tint(brandAccent)
+        if rows.count > 10 {
+          Button("View all transactions (\(rows.count))") { tab = 1 }.tint(brandAccent)
         }
       }
       Text(
         "Net spending subtracts successful refunds and reversals. Pending payments are separate."
       ).font(.footnote).foregroundStyle(.secondary)
     }
-      .onChange(of: filters) {
-        allRecent = false
-      }
       .navigationTitle("Overview")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

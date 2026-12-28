@@ -24,7 +24,6 @@ struct PersonalCategoryPicker: View {
 
   @State private var query = ""
   @State private var browsing = false
-  @State private var editing: Grouping?
   @FocusState private var searching: Bool
 
   private var title: String { parent == nil ? "Category" : "Subcategory" }
@@ -61,16 +60,7 @@ struct PersonalCategoryPicker: View {
     .onChange(of: expanded) { _, open in
       if !open { searching = false; query = ""; browsing = false }
     }
-    .sheet(item: $editing, onDismiss: validateSelection) { group in
-      NavigationStack {
-        GroupForm(group: group) { _ in }
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel") { editing = nil }
-            }
-          }
-      }
-    }
+
   }
 
   private var selectionHeader: some View {
@@ -99,28 +89,14 @@ struct PersonalCategoryPicker: View {
   }
 
   private var searchBar: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-      TextField("Search \(title.lowercased())", text: $query)
+    SearchAddField(query: $query, canAdd: canAdd, addLabel: "Add \(query.clean)",
+      addID: "personal.\(key).inlineAdd", clearLabel: "Clear \(title.lowercased()) search", add: add) {
+      TextField("Search or add \(title.lowercased())", text: $query)
         .textInputAutocapitalization(.words).autocorrectionDisabled()
         .focused($searching).submitLabel(.done)
         .onSubmit { searching = false }
         .accessibilityIdentifier("personal.\(key).search")
-      if canAdd {
-        Button(action: add) {
-          Image(systemName: "plus.circle.fill").font(.title2.weight(.semibold))
-            .foregroundStyle(brandAccent).frame(width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel("Add \(query.clean)")
-          .accessibilityIdentifier("personal.\(key).inlineAdd")
-      } else if !query.isEmpty {
-        Button { query = "" } label: {
-          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-            .frame(width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel("Clear \(title.lowercased()) search")
-      }
     }
-    .padding(.horizontal, 12).frame(minHeight: 44)
-    .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
   }
 
   private var selectionResults: some View {
@@ -187,9 +163,9 @@ struct PersonalCategoryPicker: View {
         }
       }
       if browsing || !query.clean.isEmpty {
-        Button {
-          searching = false
-          editing = group
+        NavigationLink {
+          GroupForm(group: group) { _ in }
+            .onDisappear { validateSelection() }
         } label: {
           Image(systemName: "pencil.circle").font(.body).foregroundStyle(brandAccent)
             .frame(width: 44, height: 42)

@@ -29,8 +29,8 @@ struct RecipientContacts: View {
       }
       select(number)
     }) {
-      PhonePropertyPicker { value in
-        picked = value
+      SystemPhoneContactPicker { value in
+        picked = value?.phone
         showing = false
       }
     }
@@ -44,8 +44,13 @@ struct RecipientContacts: View {
 }
 
 // Use the system's single-property picker without requesting address book access.
-private struct PhonePropertyPicker: UIViewControllerRepresentable {
-  let finish: (String?) -> Void
+struct SelectedPhoneContact {
+  var name: String
+  var phone: String
+}
+
+struct SystemPhoneContactPicker: UIViewControllerRepresentable {
+  let finish: (SelectedPhoneContact?) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(finish) }
 
@@ -62,13 +67,15 @@ private struct PhonePropertyPicker: UIViewControllerRepresentable {
   func updateUIViewController(_ picker: CNContactPickerViewController, context: Context) {}
 
   final class Coordinator: NSObject, CNContactPickerDelegate {
-    let finish: (String?) -> Void
-    init(_ finish: @escaping (String?) -> Void) { self.finish = finish }
+    let finish: (SelectedPhoneContact?) -> Void
+    init(_ finish: @escaping (SelectedPhoneContact?) -> Void) { self.finish = finish }
 
     func contactPickerDidCancel(_ picker: CNContactPickerViewController) { finish(nil) }
 
     func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
-      finish((property.value as? CNPhoneNumber)?.stringValue)
+      guard let number = (property.value as? CNPhoneNumber)?.stringValue else { finish(nil); return }
+      let name = CNContactFormatter.string(from: property.contact, style: .fullName) ?? ""
+      finish(SelectedPhoneContact(name: name.clean, phone: number.clean))
     }
   }
 }

@@ -76,17 +76,32 @@ extension BusinessBook {
     for product in products {
       guard !product.name.clean.isEmpty, product.quantity.isFinite, product.quantity >= 0,
             product.lowStock.isFinite, product.lowStock >= 0, product.cost >= 0, product.price >= 0,
-            product.durationMinutes.map({ (1...1440).contains($0) }) ?? true else { return false }
+            product.durationMinutes.map({ (1...1440).contains($0) }) ?? true,
+            product.archivedAt.map(validDate) ?? true else { return false }
       let history = product.activity ?? []
       guard Set(history.map(\.id)).count == history.count,
             history.allSatisfy({ validDate($0.date) && $0.before.isFinite && $0.before >= 0 &&
               $0.after.isFinite && $0.after >= 0 }) else { return false }
     }
     var totalSales = 0
+    var reportReferences = Set<String>()
     for sale in sales {
       guard validDate(sale.date), sale.total >= 0, sale.paid >= 0, sale.paid <= sale.total,
             sale.total <= Int.max - totalSales else { return false }
       totalSales += sale.total
+      if let reference = sale.staffReportReference {
+        guard BusinessBook.validStaffReportReference(reference),
+              reportReferences.insert(reference.clean.uppercased()).inserted else { return false }
+      }
+      if let cancellation = sale.cancellation {
+        guard sale.paid == 0, (sale.paymentReceipts ?? []).isEmpty,
+              validDate(cancellation.date), !cancellation.actorName.clean.isEmpty,
+              !cancellation.reason.clean.isEmpty else { return false }
+      }
+      let edits = sale.edits ?? []
+      guard Set(edits.map(\.id)).count == edits.count,
+            edits.allSatisfy({ validDate($0.date) && !$0.actorName.clean.isEmpty &&
+              !$0.detail.clean.isEmpty }) else { return false }
       let items = sale.items ?? []
       guard Set(items.map(\.id)).count == items.count else { return false }
       var lineTotal = 0

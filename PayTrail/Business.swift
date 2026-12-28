@@ -76,7 +76,6 @@ struct BusinessWorkspace: View {
   @Binding var tab: Int
   @Binding var hideBalances: Bool
   @AppStorage("paytrailWorkspace") private var workspace = "Personal"
-  @State private var modal: BusinessModal?
   @State private var path = [BusinessRoute]()
   @State private var lastTab = 0
   @State private var pendingNavigation: Int?
@@ -85,6 +84,8 @@ struct BusinessWorkspace: View {
   @State private var serviceQuery = ""
   @State private var catalogFilter: BusinessCatalogFilter = .products
   @State private var timeline = Filters()
+  @State private var salesFilters = BusinessSalesFilters()
+  @AppStorage("maskNumbers") private var maskNumbers = true
   @State private var selectedPayment: Entry?
   @ObservedObject private var capture = BusinessCaptureInbox.shared
 
@@ -106,23 +107,26 @@ struct BusinessWorkspace: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color(uiColor: .systemGroupedBackground))
     } else {
-      ZStack {
       NavigationStack(path: $path) {
         Group {
-        if tab == 0 { overview }
-        else if tab == 1 { salesList }
-        else if tab == 3 { stockList }
-        else { businessSettings }
+          if tab == 0 { overview }
+          else if tab == 1 { salesList }
+          else if tab == 3 { stockList }
+          else { businessSettings }
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(tab == 0 ? "Overview" : tab == 1 ? "Sales" : tab == 3 ? "Catalog" : "Settings")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: BusinessRoute.self) { route in
-          switch route {
-          case .sale(let id): BusinessSaleDetail(store: store, saleID: id)
-          case .product(let id):
-            BusinessProductDetail(store: store, productID: id) { modal = $0 }
+          destination(route)
+        }
+        .toolbar {
+          if path.isEmpty && (tab == 0 || tab == 1) {
+            ToolbarItem(placement: .topBarTrailing) {
+              BusinessReportButton(store: store, timeline: timeline,
+                filters: tab == 1 ? salesFilters : BusinessSalesFilters(lifecycle: "Active"))
+            }
           }
         }
         .sheet(item: $capture.pendingReport) { report in
@@ -136,14 +140,14 @@ struct BusinessWorkspace: View {
         }
         .onChange(of: tab) { _, selected in
           if selected == lastTab { return }
-          if modal != nil {
-            if selected == 2 && modal == .sale { tab = lastTab; return }
+          if editingForm {
+            if selected == 2 && path.last == .form(.sale) { tab = lastTab; return }
             pendingNavigation = selected
             tab = lastTab
             confirmNavigation = true
           } else if selected == 2 {
-            modal = .sale
             tab = lastTab
+            path.append(.form(.sale))
           } else {
             lastTab = selected
             path.removeAll()
@@ -155,37 +159,13 @@ struct BusinessWorkspace: View {
           Button("OK") { store.error = nil; capture.issue = nil }
         } message: { Text(store.error ?? capture.issue ?? "") }
       }
-      .blur(radius: modal == nil ? 0 : 5)
-      .allowsHitTesting(modal == nil)
-      .accessibilityHidden(modal != nil)
-      if let modal {
-        BusinessModalCard {
-          switch modal {
-          case .sale: SaleForm(store: store, close: closeModal)
-          case .newProduct(let name, let service):
-            ProductForm(store: store, name: name, service: service, close: closeModal) { id in
-              if service { serviceQuery = "" } else { productQuery = "" }
-              catalogFilter = service ? .services : .products
-              path.append(.product(id))
-            }
-          case .editProduct(let id):
-            ProductForm(store: store, productID: id, close: closeModal)
-          case .stock(let id, let mode):
-            BusinessStockForm(store: store, productID: id, initialMode: mode, close: closeModal)
-          case .bulk:
-            BusinessStockForm(store: store, close: closeModal)
-          }
-        }.id(modal)
-      }
-      }
-      .animation(.easeInOut(duration: 0.18), value: modal)
       .confirmationDialog("Leave this form?", isPresented: $confirmNavigation, titleVisibility: .visible) {
         Button("Discard and continue", role: .destructive) {
           let destination = pendingNavigation
           pendingNavigation = nil
-          closeModal()
+          closeForm()
           if let destination {
-            if destination == 2 { modal = .sale }
+            if destination == 2 { path.append(.form(.sale)) }
             else { tab = destination }
           }
         }
@@ -193,13 +173,81 @@ struct BusinessWorkspace: View {
       } message: {
         Text("Unsaved changes will be discarded.")
       }
-      .onAppear { if tab != 2 { lastTab = tab } }
+      .onAppear {
+        if tab == 2 { tab = lastTab; path.append(.form(.sale)) }
+        else { lastTab = tab }
+      }
+      .scrollDismissesKeyboard(.interactively)
     }
   }
 
-  private func closeModal() {
+  @ViewBuilder private func destination(_ route: BusinessRoute) -> some View {
+    switch route {
+    case .sale(let id):
+      BusinessSaleDetail(store: store, saleID: id, openEdit: { path.append(.editSale(id)) })
+    case .product(let id):
+      BusinessProductDetail(store: store, productID: id) { path.append(.form($0)) }
+    case .form(let form):
+      formScreen(form)
+    case .editSale(let id):
+      BusinessSaleEdit(store: store, saleID: id, close: closeForm, cancel: cancelForm)
+    case .insights:
+      BusinessInsightsPage(store: store, initialTimeline: timeline) { period, filter in
+        timeline = period
+        salesFilters = filter
+        path.removeAll()
+        tab = 1
+      }
+    case .team:
+      BusinessTeamSettings(store: store) { path.append(.teamMember($0)) }
+    case .teamMember(let memberID):
+      if let memberID, let member = store.book.teamMembers.first(where: { $0.id == memberID }) {
+        TeamMemberForm(store: store, member: member, close: closeForm, cancel: cancelForm)
+      } else if memberID == nil {
+        TeamMemberForm(store: store, member: ShopTeamMember(), close: closeForm, cancel: cancelForm)
+      } else {
+        ContentUnavailableView("Team member not found", systemImage: "person.crop.circle")
+      }
+    }
+  }
+
+  @ViewBuilder private func formScreen(_ form: BusinessModal) -> some View {
+    switch form {
+    case .sale:
+      SaleForm(store: store, close: closeForm, cancel: cancelForm)
+    case .newProduct(let name, let service):
+      ProductForm(store: store, name: name, service: service, close: closeForm,
+        cancel: cancelForm) { id in
+        if service { serviceQuery = "" } else { productQuery = "" }
+        catalogFilter = service ? .services : .products
+        path.append(.product(id))
+      }
+    case .editProduct(let id):
+      ProductForm(store: store, productID: id, close: closeForm, cancel: cancelForm)
+    case .stock(let id, let mode):
+      BusinessStockForm(store: store, productID: id, initialMode: mode,
+        close: closeForm, cancel: cancelForm)
+    case .bulk:
+      BusinessStockForm(store: store, close: closeForm, cancel: cancelForm)
+    }
+  }
+
+  private var editingForm: Bool {
+    guard let route = path.last else { return false }
+    switch route {
+    case .form, .editSale, .teamMember: return true
+    default: return false
+    }
+  }
+
+  private func closeForm() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    modal = nil
+    if editingForm { path.removeLast() }
+  }
+
+  private func cancelForm() {
+    pendingNavigation = nil
+    confirmNavigation = true
   }
 
   private var overview: some View {
@@ -210,8 +258,21 @@ struct BusinessWorkspace: View {
     return List {
       Section { PeriodControls(f: $timeline, accessibilityID: "business.filters.period") }
       Section { financialCard(now: now) }.listRowBackground(pine)
+      Section { BusinessSalesTrend(sales: rows, timeline: timeline, now: now) }
       Section {
-        BusinessSalesTrend(sales: rows, timeline: timeline, now: now)
+        Button { path.append(.insights) } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "chart.bar.xaxis").font(.title3.weight(.semibold))
+              .foregroundStyle(brandAccent).frame(width: 42, height: 42)
+              .background(brandAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Explore insights").font(.headline).foregroundStyle(.primary)
+              Text("See sales, collections and performance").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+          }.contentShape(Rectangle()).padding(.vertical, 3)
+        }.buttonStyle(.plain).accessibilityIdentifier("business.overview.openInsights")
       }
       if outstanding > 0 {
         Section("Customer credit") {
@@ -242,28 +303,26 @@ struct BusinessWorkspace: View {
           }
         }
       }
-      Section("Recent sales") {
+      Section("Recent sales · \(rows.count) records") {
         if rows.isEmpty {
           Text("No sales in this period.").foregroundStyle(.secondary)
         }
         ForEach(rows.prefix(10)) { sale in
           NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
         }
-        if rows.count > 10 { Button("View all sales") { tab = 1 } }
+        if rows.count > 10 {
+          Button("View all sales (\(rows.count))") {
+            salesFilters = BusinessSalesFilters(lifecycle: "Active")
+            tab = 1
+          }.tint(brandAccent)
+        }
       }
     }
   }
 
   private func financialCard(now: Date) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        Text(store.book.shopName).font(.subheadline.weight(.semibold))
-          .foregroundStyle(.white.opacity(0.85))
-        Spacer()
-        FinancialVisibilityButton(hidden: $hideBalances, subject: "period amounts")
-          .foregroundStyle(.white.opacity(0.9))
-      }
-      Text(timeline.period).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+    FinancialSummaryCard(title: store.book.shopName, period: timeline.period,
+      hidden: $hideBalances, subject: "period amounts") {
       HStack(alignment: .firstTextBaseline) {
         Text("Sales").font(.subheadline).foregroundStyle(.white.opacity(0.85))
         Spacer()
@@ -278,13 +337,18 @@ struct BusinessWorkspace: View {
           .font(.subheadline.bold())
           .accessibilityIdentifier("business.overview.collectedToday")
       }
-    }.foregroundStyle(.white).padding(.vertical, 8)
+    }
   }
 
   private var salesList: some View {
-    List {
+    let rows = salesFilters.select(store.book.saleHistory(in: timeline))
+    let active = rows.filter { !$0.isCancelled }
+    let days = Dictionary(grouping: rows) { Calendar.current.startOfDay(for: $0.date) }
+    return List {
       Section("Capture from a message") {
-        SMSPaste(title: "Paste report or MTN SMS", compact: true) { capture.receive($0) }
+        SMSPaste(title: "Paste message", compact: true) { capture.receive($0) }
+        Text("Copy a staff sale report or incoming MTN MoMo receipt to review it here.")
+          .font(.footnote).foregroundStyle(.secondary)
       }
       if let receipts = store.book.unassignedPayments, !receipts.isEmpty {
         Section("Unassigned MTN receipts") {
@@ -292,7 +356,7 @@ struct BusinessWorkspace: View {
             Button { selectedPayment = receipt } label: {
               HStack {
                 VStack(alignment: .leading) {
-                  Text(receipt.payee.isEmpty ? "MTN payment" : receipt.payee)
+                  Text(receipt.payee.isEmpty ? "MTN payment" : privateLabel(receipt.payee, masked: maskNumbers))
                     .foregroundStyle(.primary)
                   Text(receipt.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption).foregroundStyle(.secondary)
@@ -307,18 +371,25 @@ struct BusinessWorkspace: View {
       Section {
         NavigationLink("Customer credit register") { BusinessCreditList(store: store) }
       }
-      Section { PeriodControls(f: $timeline, accessibilityID: "business.filters.period") }
-      Section("Sales") {
-        let rows = store.book.sales(in: timeline)
-        if rows.isEmpty { Text("No sales in this period.").foregroundStyle(.secondary) }
-        ForEach(rows) { sale in
-          NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
+      BusinessSalesControls(book: store.book, period: $timeline, filters: $salesFilters)
+      LabeledContent("Sales total", value: money(BusinessSalesFilters.sum(active.map(\.total)))).bold()
+      if days.isEmpty {
+        ContentUnavailableView("No matching sales", systemImage: "list.bullet.rectangle",
+          description: Text("Choose another period or adjust your filters."))
+      }
+      ForEach(days.keys.sorted(by: >), id: \.self) { day in
+        Section(day.formatted(date: .long, time: .omitted)) {
+          ForEach(days[day] ?? []) { sale in
+            NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
+          }
         }
       }
     }
+    .searchable(text: $salesFilters.query, prompt: "Customer, item, staff or reference")
   }
 
   private func paymentLine(_ sale: ShopSale) -> String {
+    if sale.isCancelled { return "" }
     let left = sale.balanceDue
     let confirmed = sale.paymentReceipts?.contains(where: { $0.method == "MTN MoMo" ||
       $0.transactionID != nil }) == true
@@ -332,9 +403,16 @@ struct BusinessWorkspace: View {
 
   private func saleRow(_ sale: ShopSale) -> some View {
     VStack(alignment: .leading, spacing: 5) {
-      HStack { Text(sale.customer).font(.headline); Spacer(); Text(money(sale.total)).bold() }
+      HStack {
+        Text(privateLabel(sale.customer, masked: maskNumbers)).font(.headline)
+        Spacer()
+        Text(money(sale.total)).monospacedDigit().fontWeight(.semibold)
+          .foregroundStyle(sale.isCancelled ? Color.secondary : Color.primary)
+      }
       HStack(spacing: 6) {
-        if sale.payment == "Credit" {
+        if sale.isCancelled {
+          Text("Cancelled").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+        } else if sale.payment == "Credit" {
           BusinessCreditBadge()
         } else {
           Text(sale.payment).font(.subheadline).foregroundStyle(.secondary)
@@ -346,7 +424,7 @@ struct BusinessWorkspace: View {
       if !payment.isEmpty {
         Text(payment).font(.caption).foregroundStyle(.secondary)
       }
-      if sale.items?.contains(where: { $0.stockPending == true }) == true {
+      if !sale.isCancelled && sale.items?.contains(where: { $0.stockPending == true }) == true {
         Text("Stock needs update").font(.caption).foregroundStyle(.orange)
       }
       Text(sale.date.formatted(date: .abbreviated, time: .shortened))
@@ -371,7 +449,8 @@ struct BusinessWorkspace: View {
   private var nameConflict: Bool {
     let name = catalogQuery.wrappedValue.clean
     return !name.isEmpty && store.book.products.contains {
-      !effectiveCatalogFilter.includes($0) && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+      $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+        && (!effectiveCatalogFilter.includes($0) || $0.isArchived)
     }
   }
   private var catalogItemType: String { catalogPrefersService ? "service" : "product" }
@@ -400,14 +479,14 @@ struct BusinessWorkspace: View {
           BusinessProductSearch(query: catalogQuery,
             canAdd: !catalogQuery.wrappedValue.clean.isEmpty && stockMatches.isEmpty && !nameConflict,
             prompt: catalogSearchPrompt, addType: catalogItemType) {
-            modal = .newProduct(catalogQuery.wrappedValue.clean, catalogPrefersService)
+            path.append(.form(.newProduct(catalogQuery.wrappedValue.clean, catalogPrefersService)))
           }
           if stockMatches.isEmpty {
             if catalogQuery.wrappedValue.clean.isEmpty {
               Text("Type a \(catalogItemType) name, then tap + to create it.")
                 .font(.subheadline).foregroundStyle(.secondary)
             } else if nameConflict {
-              Text("That name already belongs to another catalog item.")
+              Text("That name already belongs to an existing or archived item.")
                 .font(.subheadline).foregroundStyle(.secondary)
             } else {
               Text("No matching \(catalogItemType). Tap + to add it.")
@@ -417,6 +496,16 @@ struct BusinessWorkspace: View {
           ForEach(stockMatches) { product in
             NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
               .accessibilityIdentifier("business.stock.product.\(product.name)")
+          }
+        }
+      }
+      if store.book.products.contains(where: { $0.isArchived }) {
+        Section("Archived items") {
+          ForEach(store.book.products.filter(\.isArchived).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { product in
+            NavigationLink(value: BusinessRoute.product(product.id)) {
+              LabeledContent(product.name, value: product.typeLabel)
+                .foregroundStyle(.secondary)
+            }
           }
         }
       }
@@ -452,7 +541,7 @@ struct BusinessWorkspace: View {
   }
 
   private var bulkReceiveAction: some View {
-    Button { modal = .bulk } label: {
+    Button { path.append(.form(.bulk)) } label: {
       HStack(spacing: 12) {
         Image(systemName: "square.stack.3d.up.fill").font(.title3)
           .foregroundStyle(pine).frame(width: 42, height: 42)
@@ -483,15 +572,14 @@ struct BusinessWorkspace: View {
           Text("Business").tag("Business")
         }.accessibilityIdentifier("workspace.switch")
       }
+      PrivacySettings()
       Section("Shop profile") {
         LabeledContent("Shop name") { TextField("Shop name", text: Binding(get: { store.book.shopName }, set: { value in
           var next = store.book
           next.shopName = value
           store.save(next)
         })).multilineTextAlignment(.trailing) }
-        NavigationLink {
-          BusinessTeamSettings(store: store)
-        } label: {
+        NavigationLink(value: BusinessRoute.team) {
           LabeledContent("Team", value: "\(store.book.teamMembers.count) "
             + (store.book.teamMembers.count == 1 ? "member" : "members"))
         }
@@ -504,9 +592,6 @@ struct BusinessWorkspace: View {
       } header: { Text("Catalog") } footer: {
         Text("Activate the types you sell. Disabling one hides its workflow but keeps all items, sales and history.")
       }
-      Section("Financial privacy") {
-        FinancialVisibilitySetting()
-      }
       Section("Message capture") {
         NavigationLink("Staff report format") { StaffReportFormat() }
       }
@@ -517,13 +602,13 @@ struct BusinessWorkspace: View {
 
 struct BusinessTeamSettings: View {
   @ObservedObject var store: BusinessStore
-  @State private var editing: ShopTeamMember?
+  let open: (UUID?) -> Void
 
   var body: some View {
     List {
       Section {
         ForEach(store.book.teamMembers) { member in
-          Button { editing = member } label: {
+          Button { open(member.id) } label: {
             HStack {
               VStack(alignment: .leading, spacing: 3) {
                 Text(member.name).foregroundStyle(.primary)
@@ -539,7 +624,7 @@ struct BusinessTeamSettings: View {
           }.buttonStyle(.plain)
         }
         .onDelete(perform: remove)
-        Button { editing = ShopTeamMember() } label: {
+        Button { open(nil) } label: {
           Label("Add team member", systemImage: "plus.circle.fill")
         }
       } footer: {
@@ -547,7 +632,6 @@ struct BusinessTeamSettings: View {
       }
     }
     .navigationTitle("Team")
-    .sheet(item: $editing) { member in TeamMemberForm(store: store, member: member) }
   }
 
   private func remove(_ offsets: IndexSet) {
@@ -565,15 +649,18 @@ struct BusinessTeamSettings: View {
 
 private struct TeamMemberForm: View {
   @ObservedObject var store: BusinessStore
-  @Environment(\.dismiss) private var dismiss
   let member: ShopTeamMember
+  let close: () -> Void
+  let cancel: () -> Void
   @State private var name: String
   @State private var role: String
   @State private var makeDefault: Bool
 
-  init(store: BusinessStore, member: ShopTeamMember) {
+  init(store: BusinessStore, member: ShopTeamMember, close: @escaping () -> Void, cancel: @escaping () -> Void) {
     self.store = store
     self.member = member
+    self.close = close
+    self.cancel = cancel
     _name = State(initialValue: member.name)
     _role = State(initialValue: member.role)
     _makeDefault = State(initialValue: member.id == store.book.defaultTeamMemberID)
@@ -588,8 +675,7 @@ private struct TeamMemberForm: View {
   }
 
   var body: some View {
-    NavigationStack {
-      Form {
+    Form {
         Section("Person") {
           TextField("Name", text: $name).textInputAutocapitalization(.words)
           Picker("Role", selection: $role) {
@@ -605,13 +691,17 @@ private struct TeamMemberForm: View {
       }
       .navigationTitle(isExisting ? "Edit member" : "Add member")
       .navigationBarTitleDisplayMode(.inline)
+      .navigationBarBackButtonHidden(true)
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Save") { save() }.fontWeight(.semibold).disabled(!valid)
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: cancel) }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
       }
-    }.presentationDetents([.medium, .large])
+      .safeAreaInset(edge: .bottom) {
+        BusinessFormButton("Save", enabled: valid, action: save)
+      }
   }
 
   private func save() {
@@ -628,7 +718,7 @@ private struct TeamMemberForm: View {
     }
     next.team = members
     if makeDefault { next.defaultSellerID = edited.id }
-    if store.save(next) { dismiss() }
+    if store.save(next) { close() }
   }
 }
 
@@ -637,7 +727,7 @@ private struct BusinessSalesPoint: Identifiable {
   let amount: Int
 }
 
-private struct BusinessSalesTrend: View {
+struct BusinessSalesTrend: View {
   let sales: [ShopSale]
   let timeline: Filters
   let now: Date
@@ -749,10 +839,10 @@ private struct StaffReportFormat: View {
   var body: some View {
     Form {
       Section("Send a sale report") {
-        Text("A staff member sends this as SMS or WhatsApp. Copy the message, then use Paste report or MTN SMS in Sales.")
-        Text("SALE REPORT\nCustomer: Aline\nRecorded by: Jean\nServed by: Aline\nItems: Haircut @ 5000; Shampoo x 1 @ 3000\nTotal: RWF 8000\nPayment: MTN MoMo")
+        Text("A staff member sends this as SMS or WhatsApp. Copy the message, then use Paste message in Sales.")
+        Text("SALE REPORT\nReference: SHOP-20261228-001\nDate: 2026-12-28 14:30\nCustomer: Aline\nRecorded by: Jean\nServed by: Aline\nItems: Haircut @ 5000; Shampoo x 1 @ 3000\nTotal: RWF 8000\nPayment: MTN MoMo")
           .font(.footnote.monospaced()).textSelection(.enabled)
-        Text("For a service, use its name and price. For products, include the quantity. Served by is optional; Seller still works instead of Recorded by. Existing quantity-based reports also work.")
+        Text("For a service, use its name and price. For products, include the quantity. Served by is optional; Seller still works instead of Recorded by. Use a unique, stable reference for each sale and its local sale date (YYYY-MM-DD HH:mm). Repeating a reference cannot create a second sale. Confirm the actual date for older reports without one. Existing quantity-based reports also work.")
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("Payment confirmation") {
@@ -765,44 +855,13 @@ private struct StaffReportFormat: View {
 
 struct BusinessMenu: View {
   @Binding var tab: Int
-  @Environment(\.colorScheme) private var scheme
   var catalogMode: BusinessCatalogMode = .empty
   private var items: [(String, String)] {
     [("Overview", "chart.pie.fill"), ("Sales", "list.bullet"),
-      ("New sale", "plus"), (catalogMode.title, catalogMode.icon), ("Settings", "gearshape.fill")]
+      ("New", "plus"), (catalogMode.title, catalogMode.icon), ("Settings", "gearshape.fill")]
   }
   var body: some View {
-    let accent = scheme == .dark ? Color.mint : pine
-    HStack(alignment: .bottom, spacing: 0) {
-      ForEach(items.indices, id: \.self) { i in
-        let selected = tab == i
-        Button {
-          UIApplication.shared.sendAction(
-            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-          tab = i
-        } label: {
-          VStack(spacing: 2) {
-            Image(systemName: items[i].1)
-              .font(.system(size: i == 2 ? 18 : 19, weight: .semibold))
-              .foregroundStyle(i == 2 ? Color.white : selected ? accent : Color.secondary)
-              .frame(width: 44, height: 30)
-              .background {
-                if i == 2 { Capsule().fill(pine) }
-                else if selected { Capsule().fill(accent.opacity(0.13)) }
-              }
-            Text(items[i].0).font(.caption2.weight(selected ? .bold : .medium))
-              .foregroundStyle(selected ? accent : Color.secondary)
-              .lineLimit(1).minimumScaleFactor(0.72)
-          }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(items[i].0)
-        .accessibilityIdentifier("business.menu.\(i)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-      }
-    }
-    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-    .padding(.vertical, 5).background(.regularMaterial).overlay(alignment: .top) { Divider() }
+    BottomMenu(tab: $tab, items: items, accessibilityPrefix: "business.menu")
   }
 }
 
@@ -818,12 +877,7 @@ struct BusinessFormButton: View {
   }
 
   var body: some View {
-    Button(action: action) {
-      Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 48)
-    }
-    .buttonStyle(.borderedProminent).tint(pine).disabled(!enabled)
-    .padding(.horizontal, 20).padding(.vertical, 10)
-    .background(.regularMaterial)
+    WorkspaceFormButton(title: title, enabled: enabled, action: action)
   }
 }
 
@@ -840,6 +894,8 @@ private struct SaleDraftLine: Identifiable, Equatable {
 private struct SaleForm: View {
   @ObservedObject var store: BusinessStore
   let close: () -> Void
+  let cancel: () -> Void
+  @AppStorage("maskNumbers") private var maskNumbers = true
   @State private var lines = [SaleDraftLine]()
   @State private var stagedProducts = [ShopProduct]()
   @State private var query = ""
@@ -932,7 +988,7 @@ private struct SaleForm: View {
     if !text.isEmpty {
       return Array(products.filter { $0.name.localizedCaseInsensitiveContains(text) }.prefix(6))
     }
-    let recentIDs = store.book.sales.sorted { $0.date > $1.date }
+    let recentIDs = store.book.sales.filter { !$0.isCancelled }.sorted { $0.date > $1.date }
       .flatMap { $0.items ?? [] }.compactMap(\.productID)
     var ordered = [ShopProduct]()
     for id in recentIDs {
@@ -954,8 +1010,7 @@ private struct SaleForm: View {
   }
 
   var body: some View {
-    NavigationStack {
-      Form {
+    Form {
         saleItemsSection
         if saleCatalogMode == .empty {
           Section { Text("Enable products or services in Business Settings before recording a sale.").foregroundStyle(.secondary) }
@@ -1003,7 +1058,7 @@ private struct SaleForm: View {
                 HStack {
                   Text(known.name).foregroundStyle(.primary)
                   Spacer()
-                  Text(known.phone).font(.caption).foregroundStyle(.secondary)
+                  Text(privateLabel(known.phone, masked: maskNumbers)).font(.caption).foregroundStyle(.secondary)
                 }
               }.buttonStyle(.plain)
             }
@@ -1017,8 +1072,9 @@ private struct SaleForm: View {
         }
       }
       .navigationTitle("New sale").navigationBarTitleDisplayMode(.inline)
+      .navigationBarBackButtonHidden(true)
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: close) }
+        ToolbarItem(placement: .topBarLeading) { Button("Cancel", action: cancel) }
         ToolbarItemGroup(placement: .keyboard) {
           Spacer()
           Button("Done") {
@@ -1033,7 +1089,6 @@ private struct SaleForm: View {
       .onAppear {
         if sellerID == nil { sellerID = store.book.defaultTeamMemberID }
       }
-    }
   }
 
   @ViewBuilder private var saleItemsSection: some View {

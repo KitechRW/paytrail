@@ -67,7 +67,22 @@ struct BusinessBackupControls: View {
       }
     }
     .sheet(item: $preview) { candidate in
-      BusinessRestoreReview(document: candidate.document, current: store.book) {
+      WorkspaceBackupReview(workspace: "Business", replacing: $busy) {
+        LabeledContent("Business", value: candidate.document.book.shopName.isEmpty ? "Business" : candidate.document.book.shopName)
+        LabeledContent("Created", value: candidate.document.createdAt.formatted(date: .abbreviated, time: .shortened))
+        LabeledContent("Products", value: String(candidate.document.book.products.filter(\.tracksStock).count))
+        LabeledContent("Services", value: String(candidate.document.book.products.filter { !$0.tracksStock }.count))
+        LabeledContent("Sales including history", value: String(candidate.document.book.sales.count))
+        LabeledContent("Credit sales", value: String(candidate.document.book.sales.filter { $0.payment == "Credit" }.count))
+        LabeledContent("Outstanding credit", value: money(candidate.document.book.creditDue))
+        LabeledContent("Repayments and receipts", value: String(candidate.document.book.sales.reduce(0) { $0 + ($1.paymentReceipts ?? []).count }))
+        LabeledContent("Customers", value: String((candidate.document.book.customers ?? []).count))
+        LabeledContent("Team", value: String(candidate.document.book.teamMembers.count))
+        LabeledContent("Unassigned receipts", value: String((candidate.document.book.unassignedPayments ?? []).count))
+      } current: {
+        LabeledContent("Current sales", value: String(store.book.sales.count))
+        LabeledContent("Current catalog items", value: String(store.book.products.count))
+      } replace: {
         guard !busy else { return }
         busy = true
         Task { @MainActor in
@@ -138,46 +153,3 @@ struct BusinessBackupControls: View {
   }
 }
 
-private struct BusinessRestoreReview: View {
-  @Environment(\.dismiss) private var dismiss
-  let document: BusinessBackupDocument
-  let current: BusinessBook
-  let replace: () -> Void
-  @State private var confirm = false
-  @State private var replacing = false
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section("Backup") {
-          LabeledContent("Business", value: document.book.shopName.isEmpty ? "Business" : document.book.shopName)
-          LabeledContent("Created", value: document.createdAt.formatted(date: .abbreviated, time: .shortened))
-          LabeledContent("Products", value: String(document.book.inventoryProducts.count))
-          LabeledContent("Services", value: String(document.book.services.count))
-          LabeledContent("Sales", value: String(document.book.sales.count))
-          LabeledContent("Credit sales", value: String(document.book.sales.filter { $0.payment == "Credit" }.count))
-          LabeledContent("Outstanding credit", value: money(document.book.creditDue))
-          LabeledContent("Repayments and receipts", value: String(document.book.sales.reduce(0) { $0 + ($1.paymentReceipts ?? []).count }))
-          LabeledContent("Customers", value: String((document.book.customers ?? []).count))
-          LabeledContent("Team", value: String(document.book.teamMembers.count))
-          LabeledContent("Unassigned receipts", value: String((document.book.unassignedPayments ?? []).count))
-        }
-        Section("Replace local Business records") {
-          LabeledContent("Current sales", value: String(current.sales.count))
-          LabeledContent("Current catalog items", value: String(current.products.count))
-          Text("Restoring replaces the entire Business workspace, not only these records. Personal records are unchanged.")
-            .font(.footnote).foregroundStyle(.secondary)
-          Button("Replace Business records", role: .destructive) { confirm = true }
-            .disabled(replacing).accessibilityIdentifier("business.backup.replace")
-        }
-      }
-      .navigationTitle("Review Business backup").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() }.disabled(replacing) } }
-      .confirmationDialog("Replace all Business data with this backup?", isPresented: $confirm, titleVisibility: .visible) {
-        Button("Replace Business data", role: .destructive) { replacing = true; replace() }
-        Button("Cancel", role: .cancel) {}
-      }
-    }
-    .interactiveDismissDisabled(replacing)
-  }
-}

@@ -101,30 +101,16 @@ struct PersonalTagPicker: View {
   }
 
   private var searchBar: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+    SearchAddField(query: $query, canAdd: canAdd, addLabel: "Add tag",
+      addID: "personal.tags.inlineAdd", clearLabel: "Clear tag search", add: {
+        if let tag = PersonalTag.normalized(query) { select(tag) }
+      }) {
       TextField("Search or add tags", text: $query)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .focused($searching).submitLabel(.done)
         .onSubmit { searching = false }
         .accessibilityIdentifier("personal.tags.search")
-      if canAdd {
-        Button {
-          if let tag = PersonalTag.normalized(query) { select(tag) }
-        } label: {
-          Image(systemName: "plus.circle.fill").font(.title2.weight(.semibold))
-            .frame(width: 44, height: 44).foregroundStyle(brandAccent)
-        }.buttonStyle(.plain).accessibilityLabel("Add tag")
-          .accessibilityIdentifier("personal.tags.inlineAdd")
-      } else if !query.isEmpty {
-        Button { query = "" } label: {
-          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-            .frame(width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel("Clear tag search")
-      }
     }
-    .padding(.horizontal, 12).frame(minHeight: 44)
-    .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
   }
 
   private func tagRow(_ tag: String) -> some View {

@@ -40,6 +40,50 @@ struct PaymentRoutePicker: View {
   }
 }
 
+private struct PersonalRestorePreview: Identifiable {
+  let id = UUID()
+  let book: Ledger
+}
+
+// A common restore confirmation for both workspace-specific backup formats.
+struct WorkspaceBackupReview<Summary: View, Current: View>: View {
+  @Environment(\.dismiss) private var dismiss
+  let workspace: String
+  let summary: Summary
+  let current: Current
+  @Binding var replacing: Bool
+  let replace: () -> Void
+  @State private var confirm = false
+  private var otherWorkspace: String { workspace == "Personal" ? "Business" : "Personal" }
+
+  init(workspace: String, replacing: Binding<Bool>, @ViewBuilder summary: () -> Summary,
+       @ViewBuilder current: () -> Current, replace: @escaping () -> Void) {
+    self.workspace = workspace; self._replacing = replacing
+    self.summary = summary(); self.current = current(); self.replace = replace
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Backup") { summary }
+        Section("Replace local \(workspace) records") {
+          current
+          Text("Restoring replaces the entire \(workspace) workspace. \(otherWorkspace) records are unchanged.")
+            .font(.footnote).foregroundStyle(.secondary)
+          Button("Replace \(workspace) records", role: .destructive) { confirm = true }
+            .disabled(replacing).accessibilityIdentifier(workspace.lowercased() + ".backup.replace")
+        }
+      }
+      .navigationTitle("Review \(workspace) backup").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() }.disabled(replacing) } }
+      .confirmationDialog("Replace all \(workspace) data with this backup?", isPresented: $confirm, titleVisibility: .visible) {
+        Button("Replace \(workspace) data", role: .destructive, action: replace)
+        Button("Cancel", role: .cancel) {}
+      }
+    }.interactiveDismissDisabled(replacing)
+  }
+}
+
 struct SettingsPage: View {
   @EnvironmentObject var store: Store
   @AppStorage("paytrailWorkspace") private var workspace = "Personal"
@@ -48,7 +92,7 @@ struct SettingsPage: View {
   @State var exporting = false
   @State var importing = false
   @State var clearing = false
-  @State var preview: Ledger?
+  @State private var preview: PersonalRestorePreview?
 
   @State private var password = ""
   @State private var repeatPassword = ""
@@ -59,10 +103,11 @@ struct SettingsPage: View {
     let next = try JSONDecoder().decode(Ledger.self, from: data)
     guard next.valid else { throw CocoaError(.fileReadCorruptFile) }
     // Old encrypted or plaintext backups get the same conservative migration.
-    preview = next.migratingStarterCategories() ?? next
+    preview = PersonalRestorePreview(book: next.migratingStarterCategories() ?? next)
   }
 
   private func processBackup() {
+    guard !busy else { return }
     let secret = password
     let input = encrypted
     busy = true
@@ -82,7 +127,7 @@ struct SettingsPage: View {
           let data = try await Task.detached {
             try ProtectedBackup.seal(JSONEncoder().encode(book), password: secret)
           }.value
-          export("PayTrail-encrypted.json", data)
+          export("PayTrail-Personal-encrypted.json", data)
         }
       } catch {
         store.error = input == nil ? "Could not create the backup." : "Check the password and backup file. Your records are unchanged."
@@ -188,20 +233,27 @@ struct SettingsPage: View {
         ).font(.footnote)
       }
       Section("Backup and restore") {
-        Text("Encrypted backups include receipt images. Keep your password safe. PayTrail cannot recover it. Older JSON backups can still be imported.").font(.footnote)
+        Text("Encrypted Personal backups include transactions, receipt images, categories, tags and payment templates. Business data is separate. Older Personal backups can still be imported.")
+          .font(.footnote).foregroundStyle(.secondary)
         SecureField("Backup password", text: $password)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
         if encrypted == nil {
           SecureField("Repeat password", text: $repeatPassword)
-          Text("Use at least 12 characters.").font(.caption)
-          Button("Save encrypted backup") { processBackup() }
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+          Text("Use at least 12 characters. PayTrail cannot recover your backup password.")
+            .font(.caption).foregroundStyle(.secondary)
+          Button("Save encrypted Personal backup") { processBackup() }
             .disabled(password.count < 12 || password != repeatPassword)
-          Button("Import backup") { importing = true }
+            .accessibilityIdentifier("personal.backup.export")
+          Button("Import Personal backup") { importing = true }
+            .accessibilityIdentifier("personal.backup.import")
         } else {
-          Button("Unlock backup") { processBackup() }.disabled(password.isEmpty)
-          Button("Cancel import") { encrypted = nil; password = "" }
+          Button("Unlock Personal backup") { processBackup() }.disabled(password.isEmpty)
+          Button("Cancel import") { encrypted = nil; password = ""; repeatPassword = "" }
         }
         if busy { ProgressView() }
-        Button("Clear all data", role: .destructive) { clearing = true }
+        Button("Clear Personal data", role: .destructive) { clearing = true }
+          .accessibilityIdentifier("personal.backup.clear")
       }.disabled(busy)
     }.navigationTitle("Settings")
       .navigationBarTitleDisplayMode(.inline)
@@ -231,27 +283,39 @@ struct SettingsPage: View {
           } else { try restore(data) }
         } catch { store.error = error.localizedDescription }
       }
-      .confirmationDialog(
-        "Replace all local records and templates with \(preview?.entries.count ?? 0) transactions and \(preview?.groups.count ?? 0) categories including subcategories?",
-        isPresented: Binding(get: { preview != nil }, set: { _ in preview = nil }),
-        titleVisibility: .visible, presenting: preview
-      ) { next in
-        Button("Replace everything", role: .destructive) {
-          Task {
-            guard await authorize("Replace local records") else { store.error = "Device authentication required."; return }
-            if store.save(next) {
-              store.resetID = UUID()
+      .sheet(item: $preview) { candidate in
+        WorkspaceBackupReview(workspace: "Personal", replacing: $busy) {
+          LabeledContent("Transactions", value: String(candidate.book.entries.count))
+          LabeledContent("Receipt images", value: String(candidate.book.entries.filter { $0.receipt != nil }.count))
+          LabeledContent("Categories and subcategories", value: String(candidate.book.groups.count))
+          LabeledContent("Custom payment shortcuts", value: String((candidate.book.paymentShortcuts ?? []).count))
+          LabeledContent("Pinned categories", value: String(candidate.book.pinnedCategories.count))
+        } current: {
+          LabeledContent("Current transactions", value: String(store.book.entries.count))
+          LabeledContent("Current categories", value: String(store.book.groups.count))
+        } replace: {
+          guard !busy else { return }
+          busy = true
+          Task { @MainActor in
+            defer { busy = false; preview = nil }
+            guard await authorize("Replace Personal records") else {
+              store.error = "Device authentication required. Personal records are unchanged."
+              return
             }
+            if store.save(candidate.book) { store.resetID = UUID() }
           }
         }
       }
-      .confirmationDialog(
-        "Erase transactions, receipts, templates and custom categories?", isPresented: $clearing,
-        titleVisibility: .visible
-      ) {
-        Button("Erase and reset", role: .destructive) {
-          Task {
-            guard await authorize("Erase all records") else { store.error = "Device authentication required."; return }
+      .confirmationDialog("Erase all Personal records?", isPresented: $clearing, titleVisibility: .visible) {
+        Button("Erase and reset Personal", role: .destructive) {
+          guard !busy else { return }
+          busy = true
+          Task { @MainActor in
+            defer { busy = false }
+            guard await authorize("Erase Personal records") else {
+              store.error = "Device authentication required. Personal records are unchanged."
+              return
+            }
             if store.save(Ledger()) {
               UserDefaults.standard.removeObject(forKey: "reviewEverySMS")
               MoneyInbox.shared.resetQueue()
@@ -259,6 +323,9 @@ struct SettingsPage: View {
             }
           }
         }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("This removes Personal transactions, receipts, templates and custom categories. Business records are untouched. Export a backup first if you need these records.")
       }
   }
 }
