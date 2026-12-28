@@ -9,6 +9,8 @@ enum BusinessRoute: Hashable {
   case editSale(UUID)
   case team
   case teamMember(UUID?)
+  case expense(UUID)
+  case expenseForm(UUID?)
 }
 enum BusinessModal: Hashable {
   case sale
@@ -335,18 +337,37 @@ struct BusinessSaleDetail: View {
           }
         }
         Section("Payment history") {
-          if (sale.paymentReceipts ?? []).isEmpty {
-            Text("No separate payment receipts recorded.").font(.subheadline).foregroundStyle(.secondary)
-          }
-          ForEach(sale.paymentReceipts ?? []) { receipt in
-            VStack(alignment: .leading, spacing: 4) {
-              HStack { Text(receipt.method ?? "Payment"); Spacer(); Text(money(receipt.amount)).bold() }
-              Text(receipt.date.formatted(date: .abbreviated, time: .shortened))
-                .font(.caption).foregroundStyle(.secondary)
-              if let reference = receipt.reference { Text(privateLabel(reference, masked: mask)).font(.caption).foregroundStyle(.secondary) }
-              if let transaction = receipt.transactionID { Text(privateLabel(transaction, masked: mask)).font(.caption).foregroundStyle(.secondary) }
+          if let payments = BusinessReceiptData.payments(for: sale) {
+            if payments.isEmpty {
+              Text("No payment recorded.").font(.subheadline).foregroundStyle(.secondary)
             }
+            ForEach(payments) { payment in
+              NavigationLink {
+                BusinessPaymentDetail(store: store, saleID: sale.id, paymentID: payment.id)
+              } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                  HStack { Text(payment.method); Spacer(); Text(money(payment.amount)).bold() }
+                  Text(payment.date.formatted(date: .abbreviated, time: .shortened)
+                    + (payment.isInitial ? " · Initial payment" : ""))
+                    .font(.caption).foregroundStyle(.secondary)
+                  if let reference = payment.reference {
+                    Text(privateLabel(reference, masked: mask)).font(.caption).foregroundStyle(.secondary)
+                  }
+                  if let transaction = payment.transactionID {
+                    Text(privateLabel(transaction, masked: mask)).font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }.accessibilityIdentifier("business.sale.paymentDetail")
+            }
+          } else {
+            Text("Payment history is inconsistent. A receipt cannot be issued.").font(.subheadline)
+              .foregroundStyle(.secondary)
           }
+        }
+        Section {
+          BusinessReceiptActions(store: store, saleID: sale.id)
+        } footer: {
+          Text("Export or share a local PDF. The receipt records only money received and includes payment references. Unpaid or cancelled sales produce a sale record, not a receipt.")
         }
         if let cancelled = sale.cancellation {
           Section("Cancellation") {

@@ -98,18 +98,29 @@ struct CustomerCreditHistory: View {
             HStack { Text(sale.date, format: .dateTime.day().month().year()); Spacer(); Text(money(sale.total)).bold() }
             Text("Paid \(money(sale.paid)) · Due \(money(sale.balanceDue))")
               .font(.subheadline).foregroundStyle(.secondary)
-            let initial = max(0, sale.paid - (sale.paymentReceipts ?? []).reduce(0) { $0 + $1.amount })
-            if initial > 0 {
-              Text("Initial payment · \(money(initial)) · \(sale.date.formatted(date: .abbreviated, time: .omitted))")
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach((sale.paymentReceipts ?? []).sorted { $0.date < $1.date }) { payment in
-              Text("\(payment.method ?? "MTN MoMo") · \(money(payment.amount)) · \(payment.date.formatted(date: .abbreviated, time: .shortened))")
-                .font(.caption).foregroundStyle(.secondary)
-            }
           }.padding(.vertical, 3)
+          if let payments = BusinessReceiptData.payments(for: sale) {
+            ForEach(payments) { payment in
+              NavigationLink {
+                BusinessPaymentDetail(store: store, saleID: sale.id, paymentID: payment.id)
+              } label: {
+                HStack {
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(payment.method + (payment.isInitial ? " · Initial payment" : ""))
+                      .font(.subheadline)
+                    Text(payment.date.formatted(date: .abbreviated, time: .shortened))
+                      .font(.caption).foregroundStyle(.secondary)
+                  }
+                  Spacer()
+                  Text(money(payment.amount)).font(.subheadline.bold())
+                }
+              }
+            }
+          }
+          BusinessReceiptActions(store: store, saleID: sale.id)
         }
       }
+
     }
     .navigationTitle(name)
     .sheet(item: $repayment) { receipt in
