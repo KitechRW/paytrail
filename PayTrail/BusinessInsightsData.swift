@@ -171,10 +171,120 @@ enum BusinessInsightsData {
 
 // The chart and its detailed rows use one set of points, driven by the selected
 // period rather than a fixed six-month chart. Sale and receipt dates are distinct.
+enum BusinessTransactionScope: String, CaseIterable, Hashable {
+  case all = "All"
+  case sales = "Sales"
+  case expenses = "Expenses"
+  var showsSales: Bool { self != .expenses }
+  var showsExpenses: Bool { self != .sales }
+}
+
+struct BusinessExpenseFilters: Equatable {
+  var category: ShopExpenseCategory?
+  var status = ""
+  var query = ""
+
+  var hasAdvancedFilters: Bool { category != nil || !status.isEmpty }
+
+  func select(_ records: [ShopExpense]) -> [ShopExpense] {
+    records.filter { expense in
+      if let category, expense.details.category != category { return false }
+      if status == "Active" && expense.isVoided { return false }
+      if status == "Voided" && !expense.isVoided { return false }
+      let q = query.clean
+      guard !q.isEmpty else { return true }
+      let value = expense.details
+      return [value.payee, value.category.rawValue, value.payment.rawValue,
+              value.recordedBy, value.note, expense.id.uuidString]
+        .joined(separator: " ").localizedCaseInsensitiveContains(q)
+    }.sorted { $0.date > $1.date }
+  }
+}
+
+// Lightweight accrual-style profit estimate, not cash flow or stock valuation.
+// Sales revenue is recorded on the sale date; collections on actual payment dates.
+// Selling stock recognises its captured purchase cost, not the full cash purchase.
+struct BusinessProfitSummary: Equatable {
+  let revenue: Int
+  let collections: Int
+  let knownCostOfSales: Int?
+  let missingCostSales: Int
+  let operatingExpenses: Int
+  let inventoryPurchases: Int
+  var cashOutflow: Int? {
+    let (total, overflow) = operatingExpenses.addingReportingOverflow(inventoryPurchases)
+    return overflow ? nil : total
+  }
+  var knownExpensesAndCost: Int? {
+    guard let knownCostOfSales else { return nil }
+    let (total, overflow) = knownCostOfSales.addingReportingOverflow(operatingExpenses)
+    return overflow ? nil : total
+  }
+  var netProfit: Int? {
+    guard missingCostSales == 0, let expense = knownExpensesAndCost else { return nil }
+    let (net, overflow) = revenue.subtractingReportingOverflow(expense)
+    return overflow ? nil : net
+  }
+
+  init(sales: [ShopSale], expenses: [ShopExpense], collections: Int) {
+    let active = sales.filter { !$0.isCancelled }
+    self.revenue = BusinessSalesFilters.sum(active.map(\.total))
+    self.collections = collections
+    var cost: Int? = 0
+    var missing = 0
+    for sale in active {
+      guard let items = sale.items, !items.isEmpty else { missing += 1; continue }
+      // Historic totals without a complete item breakdown cannot establish cost.
+      var incomplete = BusinessSaleMath.total(items) != sale.total
+      for item in items {
+        if item.isService == true { continue }
+        guard let price = item.purchaseUnitCost, price > 0,
+          let value = BusinessSaleMath.amount(quantity: item.quantity, price: price) else {
+          incomplete = true
+          continue
+        }
+        if let previous = cost {
+          let (sum, overflow) = previous.addingReportingOverflow(value)
+          cost = overflow ? nil : sum
+        }
+      }
+      if incomplete { missing += 1 }
+    }
+    self.knownCostOfSales = cost
+    self.missingCostSales = missing
+    let paid = expenses.filter { !$0.isVoided }
+    self.operatingExpenses = BusinessSalesFilters.sum(paid.filter { !$0.details.category.isInventory }.map(\.amount))
+    self.inventoryPurchases = BusinessSalesFilters.sum(paid.filter { $0.details.category.isInventory }.map(\.amount))
+  }
+}
+
+extension BusinessBook {
+  func profit(in period: Filters, now: Date = Date()) -> BusinessProfitSummary {
+    BusinessProfitSummary(sales: sales(in: period, now: now), expenses: expenses(in: period, now: now),
+      collections: collected(in: period, now: now))
+  }
+}
+
 struct BusinessTrendPoint: Identifiable, Equatable {
   let id: Date
   let sales: Int
   let collected: Int
+  let operatingExpenses: Int
+  let inventoryPurchases: Int
+  let knownCostOfSales: Int?
+  let netProfit: Int?
+  let missingCostSales: Int
+
+  var hasActivity: Bool {
+    sales > 0 || collected > 0 || operatingExpenses > 0 || inventoryPurchases > 0
+      || (knownCostOfSales ?? 0) > 0 || missingCostSales > 0
+  }
+
+  var knownExpensesAndCost: Int? {
+    guard let knownCostOfSales else { return nil }
+    let (sum, overflow) = knownCostOfSales.addingReportingOverflow(operatingExpenses)
+    return overflow ? nil : sum
+  }
 }
 
 struct BusinessTrend: Equatable {
@@ -196,8 +306,9 @@ extension BusinessInsightsData {
                     calendar: Calendar = .current) -> BusinessTrend {
     struct Event {
       let date: Date
-      let sales: Int
-      let collected: Int
+      var sale: ShopSale? = nil
+      var expense: ShopExpense? = nil
+      var collected = 0
     }
     let active = book.sales.filter { !$0.isCancelled }
     var events = [Event]()
@@ -205,11 +316,14 @@ extension BusinessInsightsData {
       let receipts = sale.paymentReceipts ?? []
       let initial = max(0, sale.paid - BusinessSalesFilters.sum(receipts.map(\.amount)))
       if period.includesBusinessDate(sale.date, now: now) {
-        events.append(Event(date: sale.date, sales: sale.total, collected: initial))
+        events.append(Event(date: sale.date, sale: sale, collected: initial))
       }
       for receipt in receipts where period.includesBusinessDate(receipt.date, now: now) {
-        events.append(Event(date: receipt.date, sales: 0, collected: receipt.amount))
+        events.append(Event(date: receipt.date, collected: receipt.amount))
       }
+    }
+    for expense in book.expenses(in: period, now: now) {
+      events.append(Event(date: expense.date, expense: expense))
     }
 
     let interval: DateInterval
@@ -228,8 +342,6 @@ extension BusinessInsightsData {
       interval = period.window(now)
     }
 
-    // Keep the granularity based on the selected full interval. Current periods
-    // end at the latest recorded point or now, avoiding zeros in future buckets.
     let days = calendar.dateComponents([.day], from: interval.start, to: interval.end).day ?? 0
     let unit: Calendar.Component = days <= 1 ? .hour : days <= 62 ? .day : days <= 1461 ? .month : .year
     var end = interval.end
@@ -239,24 +351,29 @@ extension BusinessInsightsData {
         end = min(interval.end, next)
       }
     }
-    var sales = [Date: Int](), collections = [Date: Int]()
+    var grouped = [Date: [Event]]()
     for event in events {
       guard let key = calendar.dateInterval(of: unit, for: event.date)?.start else { continue }
-      sales[key] = BusinessSalesFilters.sum([sales[key] ?? 0, event.sales])
-      collections[key] = BusinessSalesFilters.sum([collections[key] ?? 0, event.collected])
+      grouped[key, default: []].append(event)
+    }
+    func point(_ date: Date) -> BusinessTrendPoint {
+      let group = grouped[date] ?? []
+      let totals = BusinessProfitSummary(sales: group.compactMap(\.sale),
+        expenses: group.compactMap(\.expense), collections: BusinessSalesFilters.sum(group.map(\.collected)))
+      return BusinessTrendPoint(id: date, sales: totals.revenue, collected: totals.collections,
+        operatingExpenses: totals.operatingExpenses, inventoryPurchases: totals.inventoryPurchases,
+        knownCostOfSales: totals.knownCostOfSales, netProfit: totals.netProfit, missingCostSales: totals.missingCostSales)
     }
     var cursor = calendar.dateInterval(of: unit, for: interval.start)?.start ?? interval.start
     var points = [BusinessTrendPoint]()
     while cursor < end && points.count < 120 {
-      points.append(BusinessTrendPoint(id: cursor, sales: sales[cursor] ?? 0, collected: collections[cursor] ?? 0))
+      points.append(point(cursor))
       guard let next = calendar.date(byAdding: unit, value: 1, to: cursor), next > cursor else { break }
       cursor = next
     }
     if cursor < end {
       // Defensive fallback for exceptionally old ledgers; never drop a dated total.
-      points = Set(sales.keys).union(collections.keys).sorted().map {
-        BusinessTrendPoint(id: $0, sales: sales[$0] ?? 0, collected: collections[$0] ?? 0)
-      }
+      points = grouped.keys.sorted().map(point)
     }
     return BusinessTrend(points: points, bucket: unit)
   }

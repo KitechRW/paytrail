@@ -100,6 +100,9 @@ struct ShopSaleItem: Codable, Identifiable, Equatable {
   var isService: Bool? = nil
   var performerID: UUID? = nil
   var performerName: String? = nil
+  // A sale-time purchase cost snapshot, never recalculated from the current catalog.
+  // Nil means the historical product cost was unknown. Services have no inventory COGS.
+  var purchaseUnitCost: Int? = nil
 }
 
 struct SalePaymentReceipt: Codable, Identifiable, Equatable {
@@ -139,6 +142,8 @@ struct BusinessBook: Codable {
   var shopName = ""
   var products = [ShopProduct]()
   var sales = [ShopSale]()
+  // Legacy encrypted or local Business records decode without expenses.
+  var expenses: [ShopExpense]? = nil
   // Optional so existing Business snapshots remain readable.
   var team: [ShopTeamMember]? = nil
   var defaultSellerID: UUID? = nil
@@ -528,7 +533,7 @@ extension BusinessBook {
   // Manual and imported sales use the same atomic stock-and-audit operation.
   @discardableResult mutating func recordSaleStock(_ items: inout [ShopSaleItem],
     stagedProducts: [ShopProduct], corrections: [UUID: Double],
-    actor: ShopTeamMember, saleID: UUID) -> Bool {
+    actor: ShopTeamMember, saleID: UUID, snapshotPurchaseCost: Bool = true) -> Bool {
     var next = self
     var prepared = items
     let ids = Set(items.compactMap(\.productID))
@@ -539,6 +544,17 @@ extension BusinessBook {
     guard ids.allSatisfy({ id in next.products.first(where: { $0.id == id }).map(next.permitsNewItem) == true }) else { return false }
     guard BusinessSaleMath.applyStock(&prepared, to: &next.products,
       correctedBeforeSale: corrections) else { return false }
+    // Zero in older catalogs means no known purchase cost. A delayed report
+    // cannot use today's catalog cost as its historical cost without evidence.
+    for index in prepared.indices {
+      let product = before.first { $0.id == prepared[index].productID }
+      if snapshotPurchaseCost, let product, product.tracksStock, product.cost > 0,
+         BusinessSaleMath.amount(quantity: prepared[index].quantity, price: product.cost) != nil {
+        prepared[index].purchaseUnitCost = product.cost
+      } else {
+        prepared[index].purchaseUnitCost = nil
+      }
+    }
     let date = Date()
     for id in ids {
       guard let index = next.products.firstIndex(where: { $0.id == id }),
@@ -793,11 +809,167 @@ extension BusinessBook {
     var next = self
     var prepared = input
     guard next.recordSaleStock(&prepared, stagedProducts: stagedProducts, corrections: corrections,
-      actor: actor, saleID: sale.id) else { return false }
+      actor: actor, saleID: sale.id,
+      snapshotPurchaseCost: Calendar.current.isDateInToday(sale.date)) else { return false }
     var accepted = sale
     accepted.items = prepared
     accepted.staffReportReference = sale.staffReportReference?.trimmingCharacters(in: .whitespacesAndNewlines)
     next.sales.append(accepted)
+    self = next
+    return true
+  }
+}
+
+enum ShopExpenseCategory: String, Codable, CaseIterable, Hashable {
+  case inventory = "Inventory purchase"
+  case salaries = "Salaries"
+  case commission = "Commission"
+  case rent = "Rent"
+  case utilities = "Utilities"
+  case supplies = "Supplies"
+  case transport = "Transport"
+  case marketing = "Marketing"
+  case maintenance = "Maintenance"
+  case fees = "Fees"
+  case other = "Other"
+
+  var isInventory: Bool { self == .inventory }
+}
+
+enum ShopExpensePayment: String, Codable, CaseIterable, Hashable {
+  case cash = "Cash"
+  case momo = "MTN MoMo"
+  case bank = "Bank"
+  case other = "Other"
+}
+
+struct ShopExpenseDetails: Codable, Equatable {
+  var date = Date()
+  var amount = 0
+  var category: ShopExpenseCategory = .other
+  var payee = ""
+  var payment: ShopExpensePayment = .cash
+  var recorderID: UUID? = nil
+  var recordedBy = ""
+  var note = ""
+
+  var valid: Bool {
+    date.timeIntervalSince1970.isFinite && abs(date.timeIntervalSince1970) < 253_402_300_800
+      && amount > 0 && !payee.clean.isEmpty && payee.count <= 160
+      && !recordedBy.clean.isEmpty && recordedBy.count <= 160 && note.count <= 2000
+  }
+}
+
+struct ShopExpenseRevision: Codable, Identifiable, Equatable {
+  var id = UUID()
+  let date: Date
+  let actorID: UUID
+  let actorName: String
+  let previous: ShopExpenseDetails
+  let receiptAdded: Bool
+}
+
+struct ShopExpenseVoid: Codable, Equatable {
+  let date: Date
+  let actorID: UUID
+  let actorName: String
+  let reason: String
+}
+
+struct ShopExpense: Codable, Identifiable, Equatable {
+  var id = UUID()
+  var details: ShopExpenseDetails
+  var createdAt = Date()
+  var receipt: Data? = nil
+  var revisions: [ShopExpenseRevision]? = nil
+  var voided: ShopExpenseVoid? = nil
+
+  var isVoided: Bool { voided != nil }
+  var date: Date { details.date }
+  var amount: Int { details.amount }
+  var valid: Bool {
+    func validDate(_ date: Date) -> Bool {
+      date.timeIntervalSince1970.isFinite && abs(date.timeIntervalSince1970) < 253_402_300_800
+    }
+    let history = revisions ?? []
+    guard details.valid, validDate(createdAt), (receipt?.count ?? 0) <= 2_000_000,
+      Set(history.map(\.id)).count == history.count,
+      history.allSatisfy({ validDate($0.date) && !$0.actorName.clean.isEmpty && $0.previous.valid })
+    else { return false }
+    if let voided {
+      return validDate(voided.date) && !voided.actorName.clean.isEmpty && !voided.reason.clean.isEmpty
+        && voided.reason.count <= 500
+    }
+    return true
+  }
+}
+
+extension BusinessBook {
+  func expenseHistory(in period: Filters, now: Date = Date()) -> [ShopExpense] {
+    (expenses ?? []).filter { period.includesBusinessDate($0.date, now: now) }
+      .sorted { $0.date > $1.date }
+  }
+
+  func expenses(in period: Filters, now: Date = Date()) -> [ShopExpense] {
+    expenseHistory(in: period, now: now).filter { !$0.isVoided }
+  }
+
+  // All expense revisions and voids retain the original record and receipt.
+  // Never use these operations to change stock, payment receipts or sales.
+  var validExpenseRecords: Bool {
+    let records = expenses ?? []
+    guard Set(records.map(\.id)).count == records.count,
+      records.allSatisfy(\.valid) else { return false }
+    var total = 0
+    for expense in records {
+      guard expense.amount <= Int.max - total else { return false }
+      total += expense.amount
+    }
+    return true
+  }
+
+  @discardableResult mutating func addExpense(_ details: ShopExpenseDetails,
+    receipt: Data?, actor: ShopTeamMember, now: Date = Date()) -> Bool {
+    guard teamMembers.contains(where: { $0.id == actor.id }),
+      details.recorderID == actor.id, details.recordedBy == actor.name,
+      details.date <= now, details.valid else { return false }
+    var next = self
+    next.expenses = (next.expenses ?? []) + [ShopExpense(details: details, createdAt: now, receipt: receipt)]
+    guard next.validExpenseRecords else { return false }
+    self = next
+    return true
+  }
+
+  @discardableResult mutating func editExpense(_ id: UUID, details: ShopExpenseDetails,
+    receipt: Data?, actor: ShopTeamMember, now: Date = Date()) -> Bool {
+    guard var records = expenses, let index = records.firstIndex(where: { $0.id == id }),
+      !records[index].isVoided, teamMembers.contains(where: { $0.id == actor.id }),
+      details.date <= now, details.valid else { return false }
+    let old = records[index]
+    let sameRecorder = details.recorderID == old.details.recorderID && details.recordedBy == old.details.recordedBy
+    guard sameRecorder || teamMembers.contains(where: { $0.id == details.recorderID && $0.name == details.recordedBy }),
+      old.receipt == nil || receipt == old.receipt else { return false }
+    if details == old.details && receipt == old.receipt { return true }
+    let event = ShopExpenseRevision(date: now, actorID: actor.id, actorName: actor.name,
+      previous: old.details, receiptAdded: old.receipt == nil && receipt != nil)
+    records[index].details = details
+    records[index].receipt = receipt
+    records[index].revisions = (old.revisions ?? []) + [event]
+    var next = self; next.expenses = records
+    guard next.validExpenseRecords else { return false }
+    self = next
+    return true
+  }
+
+  @discardableResult mutating func voidExpense(_ id: UUID, reason: String,
+    actor: ShopTeamMember, now: Date = Date()) -> Bool {
+    guard var records = expenses, let index = records.firstIndex(where: { $0.id == id }),
+      !records[index].isVoided, teamMembers.contains(where: { $0.id == actor.id }),
+      !reason.clean.isEmpty, reason.clean.count <= 500 else { return false }
+    records[index].voided = ShopExpenseVoid(date: now, actorID: actor.id,
+      actorName: actor.name, reason: reason.clean)
+    var next = self; next.expenses = records
+    guard next.validExpenseRecords else { return false }
     self = next
     return true
   }

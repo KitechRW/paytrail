@@ -31,6 +31,8 @@ jobs:
         run: swiftc PayTrail/Ledger.swift PayTrail/PersonalInsightsData.swift PayTrail/BusinessModels.swift PayTrail/StaffSaleReport.swift PayTrail/ProtectedBackup.swift PayTrail/BusinessBackup.swift Tests/BackupCheck.swift -o /tmp/backup-check && /tmp/backup-check
       - name: Check Business analytics and filters
         run: swiftc PayTrail/Ledger.swift PayTrail/BusinessModels.swift PayTrail/BusinessInsightsData.swift Tests/BusinessInsightsCheck.swift -o /tmp/business-insights-check && /tmp/business-insights-check
+      - name: Verify Business receipt payment allocations
+        run: swiftc PayTrail/Ledger.swift PayTrail/BusinessModels.swift PayTrail/BusinessReceiptData.swift Tests/BusinessReceiptCheck.swift -o /tmp/business-receipt-check && /tmp/business-receipt-check
       - name: Generate project with verified universal XcodeGen
         run: |
           curl --fail --location --retry 3 --output xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip

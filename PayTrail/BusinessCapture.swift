@@ -191,7 +191,7 @@ struct SaleReportReview: View {
                 .font(.footnote).foregroundStyle(brandAccent)
             }
           } else {
-            Text("This report has no unique reference. Check Sales before saving; an identical message can describe a different sale.")
+            Text("This report has no unique reference. Check Transactions before saving; an identical message can describe a different sale.")
               .font(.footnote).foregroundStyle(.secondary)
             if possibleDuplicates > 0 {
               Label("\(possibleDuplicates) possible matching sale(s) on this date. Review before saving.",
@@ -206,6 +206,11 @@ struct SaleReportReview: View {
             .accessibilityIdentifier("business.report.date")
           if report.date > Date() {
             Text("Choose a sale time that is not in the future.")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          if !Calendar.current.isDateInToday(report.date) &&
+              report.items.contains(where: { product($0.productID)?.tracksStock != false }) {
+            Text("Historical product costs are not taken from today's catalog. Net profit remains incomplete for this report.")
               .font(.footnote).foregroundStyle(.secondary)
           }
           if dateNeedsConfirmation {
@@ -641,7 +646,7 @@ struct SalePaymentReview: View {
             Button("Keep receipt unassigned") { keepUnassigned() }
               .disabled((store.book.unassignedPayments ?? []).contains(where: sameReceipt))
           } footer: {
-            Text("You can match an unassigned receipt from Sales later. It does not create another sale.")
+            Text("You can match an unassigned receipt from Transactions later. It does not create another sale.")
           }
         }
       }

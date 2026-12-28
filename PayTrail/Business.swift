@@ -80,11 +80,14 @@ struct BusinessWorkspace: View {
   @State private var lastTab = 0
   @State private var pendingNavigation: Int?
   @State private var confirmNavigation = false
+  @State private var pendingFormNavigation: BusinessRoute?
   @State private var productQuery = ""
   @State private var serviceQuery = ""
   @State private var catalogFilter: BusinessCatalogFilter = .products
   @State private var timeline = Filters()
   @State private var salesFilters = BusinessSalesFilters()
+  @State private var expenseFilters = BusinessExpenseFilters()
+  @State private var transactionScope: BusinessTransactionScope = .all
   @AppStorage("maskNumbers") private var maskNumbers = true
   @State private var selectedPayment: Entry?
   @ObservedObject private var capture = BusinessCaptureInbox.shared
@@ -94,7 +97,7 @@ struct BusinessWorkspace: View {
       ContentUnavailableView {
         Label("Set up your shop", systemImage: "storefront")
       } description: {
-        Text("Create a separate local workspace for shop sales and stock.")
+        Text("Create a separate local workspace for sales, expenses and stock.")
       } actions: {
         Button("Set up Business") {
           var next = store.book
@@ -110,13 +113,13 @@ struct BusinessWorkspace: View {
       NavigationStack(path: $path) {
         Group {
           if tab == 0 { overview }
-          else if tab == 1 { salesList }
+          else if tab == 1 { transactionList }
           else if tab == 3 { stockList }
           else { businessSettings }
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(tab == 0 ? "Overview" : tab == 1 ? "Sales" : tab == 3 ? "Catalog" : "Settings")
+        .navigationTitle(tab == 0 ? "Overview" : tab == 1 ? "Transactions" : tab == 3 ? "Catalog" : "Settings")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: BusinessRoute.self) { route in
           destination(route)
@@ -125,7 +128,11 @@ struct BusinessWorkspace: View {
           if path.isEmpty && (tab == 0 || tab == 1) {
             ToolbarItem(placement: .topBarTrailing) {
               BusinessReportButton(store: store, timeline: timeline,
-                filters: tab == 1 ? salesFilters : BusinessSalesFilters(lifecycle: "Active"))
+                filters: tab == 1 ? salesFilters : BusinessSalesFilters(lifecycle: "Active"),
+                expenseFilters: tab == 1 ? effectiveExpenseFilters : BusinessExpenseFilters(status: "Active"),
+                scope: tab == 1 ? transactionScope : .all,
+                includePeriodSummary: tab == 0 || (transactionScope == .all &&
+                  !salesFilters.hasAdvancedFilters && salesFilters.query.isEmpty && !expenseFilters.hasAdvancedFilters))
             }
           }
         }
@@ -138,11 +145,18 @@ struct BusinessWorkspace: View {
         .sheet(item: $selectedPayment) { receipt in
           SalePaymentReview(store: store, receipt: receipt)
         }
+        .onChange(of: capture.pendingReport?.id) { _, id in
+          if id != nil { transactionScope = .sales }
+        }
+        .onChange(of: capture.pendingPayment?.id) { _, id in
+          if id != nil { transactionScope = .sales }
+        }
         .onChange(of: tab) { _, selected in
           if selected == lastTab { return }
           if editingForm {
             if selected == 2 && path.last == .form(.sale) { tab = lastTab; return }
             pendingNavigation = selected
+            pendingFormNavigation = nil
             tab = lastTab
             confirmNavigation = true
           } else if selected == 2 {
@@ -162,14 +176,17 @@ struct BusinessWorkspace: View {
       .confirmationDialog("Leave this form?", isPresented: $confirmNavigation, titleVisibility: .visible) {
         Button("Discard and continue", role: .destructive) {
           let destination = pendingNavigation
+          let form = pendingFormNavigation
           pendingNavigation = nil
+          pendingFormNavigation = nil
           closeForm()
-          if let destination {
+          if let form { path.append(form) }
+          else if let destination {
             if destination == 2 { path.append(.form(.sale)) }
             else { tab = destination }
           }
         }
-        Button("Keep editing", role: .cancel) { pendingNavigation = nil }
+        Button("Keep editing", role: .cancel) { pendingNavigation = nil; pendingFormNavigation = nil }
       } message: {
         Text("Unsaved changes will be discarded.")
       }
@@ -185,6 +202,16 @@ struct BusinessWorkspace: View {
     switch route {
     case .sale(let id):
       BusinessSaleDetail(store: store, saleID: id, openEdit: { path.append(.editSale(id)) })
+    case .expense(let id):
+      BusinessExpenseDetail(store: store, expenseID: id) { path.append(.expenseForm(id)) }
+    case .expenseForm(let id):
+      if id == nil || store.book.expenses?.contains(where: { $0.id == id }) == true {
+        BusinessExpenseForm(store: store, expenseID: id, close: closeForm, cancel: cancelForm) { dirty in
+          switchCreation(to: .form(.sale), dirty: dirty)
+        }
+      } else {
+        ContentUnavailableView("Expense not found", systemImage: "doc.text")
+      }
     case .product(let id):
       BusinessProductDetail(store: store, productID: id) { path.append(.form($0)) }
     case .form(let form):
@@ -195,6 +222,7 @@ struct BusinessWorkspace: View {
       BusinessInsightsPage(store: store, period: $timeline) { period, filter in
         timeline = period
         salesFilters = filter
+        transactionScope = .sales
         path.removeAll()
         tab = 1
       }
@@ -214,7 +242,9 @@ struct BusinessWorkspace: View {
   @ViewBuilder private func formScreen(_ form: BusinessModal) -> some View {
     switch form {
     case .sale:
-      SaleForm(store: store, close: closeForm, cancel: cancelForm)
+      SaleForm(store: store, close: closeForm, cancel: cancelForm) { dirty in
+        switchCreation(to: .expenseForm(nil), dirty: dirty)
+      }
     case .newProduct(let name, let service):
       ProductForm(store: store, name: name, service: service, close: closeForm,
         cancel: cancelForm) { id in
@@ -235,7 +265,7 @@ struct BusinessWorkspace: View {
   private var editingForm: Bool {
     guard let route = path.last else { return false }
     switch route {
-    case .form, .editSale, .teamMember: return true
+    case .form, .editSale, .teamMember, .expenseForm: return true
     default: return false
     }
   }
@@ -247,12 +277,27 @@ struct BusinessWorkspace: View {
 
   private func cancelForm() {
     pendingNavigation = nil
+    pendingFormNavigation = nil
     confirmNavigation = true
+  }
+
+  private func switchCreation(to route: BusinessRoute, dirty: Bool) {
+    if dirty {
+      pendingNavigation = nil
+      pendingFormNavigation = route
+      confirmNavigation = true
+    } else {
+      closeForm()
+      path.append(route)
+    }
   }
 
   private var overview: some View {
     let now = Date()
     let rows = store.book.sales(in: timeline, now: now)
+    let expenses = store.book.expenses(in: timeline, now: now)
+    let recent = (rows.map(BusinessRecentRecord.sale) + expenses.map(BusinessRecentRecord.expense))
+      .sorted { $0.date > $1.date }
     let outstanding = store.book.creditDue(in: timeline, now: now)
     let low = store.book.productsEnabled ? store.book.lowStock.filter { $0.stockNeedsCount != true } : []
     return List {
@@ -267,7 +312,7 @@ struct BusinessWorkspace: View {
               .background(brandAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 3) {
               Text("Explore insights").font(.headline).foregroundStyle(.primary)
-              Text("See sales, collections and performance").font(.caption).foregroundStyle(.secondary)
+              Text("See sales, expenses and performance").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -303,16 +348,23 @@ struct BusinessWorkspace: View {
           }
         }
       }
-      Section("Recent sales · \(rows.count) records") {
-        if rows.isEmpty {
-          Text("No sales in this period.").foregroundStyle(.secondary)
+      Section("Recent transactions · \(recent.count) records") {
+        if recent.isEmpty {
+          Text("No transactions in this period.").foregroundStyle(.secondary)
         }
-        ForEach(rows.prefix(10)) { sale in
-          NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
+        ForEach(recent.prefix(10)) { record in
+          switch record {
+          case .sale(let sale):
+            NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
+          case .expense(let expense):
+            NavigationLink(value: BusinessRoute.expense(expense.id)) { BusinessExpenseRow(expense: expense) }
+          }
         }
-        if rows.count > 10 {
-          Button("View all sales (\(rows.count))") {
+        if recent.count > 10 {
+          Button("View all transactions (\(recent.count))") {
             salesFilters = BusinessSalesFilters(lifecycle: "Active")
+            expenseFilters = BusinessExpenseFilters(status: "Active")
+            transactionScope = .all
             tab = 1
           }.tint(brandAccent)
         }
@@ -321,7 +373,8 @@ struct BusinessWorkspace: View {
   }
 
   private func financialCard(now: Date) -> some View {
-    FinancialSummaryCard(title: store.book.shopName, period: timeline.period,
+    let totals = store.book.profit(in: timeline, now: now)
+    return FinancialSummaryCard(title: store.book.shopName, period: timeline.period,
       hidden: $hideBalances, subject: "period amounts") {
       HStack(alignment: .firstTextBaseline) {
         Text("Sales").font(.subheadline).foregroundStyle(.white.opacity(0.85))
@@ -337,55 +390,120 @@ struct BusinessWorkspace: View {
           .font(.subheadline.bold())
           .accessibilityIdentifier("business.overview.collectedToday")
       }
+      Divider().overlay(.white.opacity(0.35))
+      HStack {
+        Text("Operating expenses").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        Text(hideBalances ? "••••" : money(totals.operatingExpenses)).font(.subheadline.weight(.semibold))
+      }
+      HStack {
+        Text("Inventory purchases").font(.caption).foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        Text(hideBalances ? "••••" : money(totals.inventoryPurchases)).font(.caption.weight(.semibold))
+      }
+      HStack {
+        Text("Estimated net profit").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+        Spacer()
+        Text(totals.netProfit == nil ? "Incomplete" :
+          hideBalances ? "••••" : totals.netProfit.map(money) ?? "Incomplete")
+          .font(.subheadline.bold()).minimumScaleFactor(0.75)
+          .accessibilityIdentifier("business.overview.netProfit")
+      }
+      if totals.netProfit == nil {
+        Text(totals.missingCostSales > 0 ? "Some historical product costs are unavailable. See Insights." : "Profit cannot be calculated reliably.")
+          .font(.caption).foregroundStyle(.white.opacity(0.85))
+      }
     }
   }
 
-  private var salesList: some View {
+  private var effectiveExpenseFilters: BusinessExpenseFilters {
+    var filters = expenseFilters
+    filters.query = salesFilters.query
+    return filters
+  }
+
+  private var transactionList: some View {
     let rows = salesFilters.select(store.book.saleHistory(in: timeline))
-    let active = rows.filter { !$0.isCancelled }
-    let days = Dictionary(grouping: rows) { Calendar.current.startOfDay(for: $0.date) }
+    let expenses = effectiveExpenseFilters.select(store.book.expenseHistory(in: timeline))
     return List {
-      Section("Capture from a message") {
-        SMSPaste(title: "Paste message", compact: true) { capture.receive($0) }
-        Text("Copy a staff sale report or incoming MTN MoMo receipt to review it here.")
-          .font(.footnote).foregroundStyle(.secondary)
+      Section {
+        Picker("Transactions", selection: $transactionScope) {
+          ForEach(BusinessTransactionScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.pickerStyle(.segmented).accessibilityIdentifier("business.transactions.scope")
+        PeriodControls(f: $timeline, accessibilityID: "business.filters.period")
       }
-      if let receipts = store.book.unassignedPayments, !receipts.isEmpty {
-        Section("Unassigned MTN receipts") {
-          ForEach(receipts) { receipt in
-            Button { selectedPayment = receipt } label: {
-              HStack {
-                VStack(alignment: .leading) {
-                  Text(receipt.payee.isEmpty ? "MTN payment" : privateLabel(receipt.payee, masked: maskNumbers))
-                    .foregroundStyle(.primary)
-                  Text(receipt.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(money(receipt.amount)).bold()
+      if transactionScope.showsSales {
+        salesCaptureSections
+        BusinessSalesControls(book: store.book, period: $timeline, filters: $salesFilters, showPeriod: false)
+      }
+      if transactionScope.showsExpenses {
+        BusinessExpenseFilterControls(filters: $expenseFilters)
+      }
+      if transactionScope.showsSales { salesHistorySections(rows) }
+      if transactionScope.showsExpenses { expenseHistorySections(expenses) }
+    }
+    .searchable(text: $salesFilters.query, prompt: "Customer, payee, item, staff or reference")
+  }
+
+  @ViewBuilder private var salesCaptureSections: some View {
+    Section("Capture from a message") {
+      SMSPaste(title: "Paste message", compact: true) { capture.receive($0) }
+      Text("Copy a staff sale report or incoming MTN MoMo receipt to review it here.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }
+    if let receipts = store.book.unassignedPayments, !receipts.isEmpty {
+      Section("Unassigned MTN receipts") {
+        ForEach(receipts) { receipt in
+          Button { selectedPayment = receipt } label: {
+            HStack {
+              VStack(alignment: .leading) {
+                Text(receipt.payee.isEmpty ? "MTN payment" : privateLabel(receipt.payee, masked: maskNumbers))
+                  .foregroundStyle(.primary)
+                Text(receipt.date.formatted(date: .abbreviated, time: .shortened))
+                  .font(.caption).foregroundStyle(.secondary)
               }
+              Spacer()
+              Text(money(receipt.amount)).bold()
             }
           }
         }
       }
-      Section {
-        NavigationLink("Customer credit register") { BusinessCreditList(store: store) }
-      }
-      BusinessSalesControls(book: store.book, period: $timeline, filters: $salesFilters)
+    }
+    Section {
+      NavigationLink("Customer credit register") { BusinessCreditList(store: store) }
+    }
+  }
+
+  @ViewBuilder private func salesHistorySections(_ rows: [ShopSale]) -> some View {
+    let active = rows.filter { !$0.isCancelled }
+    let days = Dictionary(grouping: rows) { Calendar.current.startOfDay(for: $0.date) }
+    Section("Sales") {
       LabeledContent("Sales total", value: money(BusinessSalesFilters.sum(active.map(\.total)))).bold()
-      if days.isEmpty {
-        ContentUnavailableView("No matching sales", systemImage: "list.bullet.rectangle",
-          description: Text("Choose another period or adjust your filters."))
-      }
-      ForEach(days.keys.sorted(by: >), id: \.self) { day in
-        Section(day.formatted(date: .long, time: .omitted)) {
-          ForEach(days[day] ?? []) { sale in
-            NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
-          }
+      if days.isEmpty { Text("No matching sales.").foregroundStyle(.secondary) }
+    }
+    ForEach(days.keys.sorted(by: >), id: \.self) { day in
+      Section("Sales · " + day.formatted(date: .long, time: .omitted)) {
+        ForEach(days[day] ?? []) { sale in
+          NavigationLink(value: BusinessRoute.sale(sale.id)) { saleRow(sale) }
         }
       }
     }
-    .searchable(text: $salesFilters.query, prompt: "Customer, item, staff or reference")
+  }
+
+  @ViewBuilder private func expenseHistorySections(_ records: [ShopExpense]) -> some View {
+    let active = records.filter { !$0.isVoided }
+    let days = Dictionary(grouping: records) { Calendar.current.startOfDay(for: $0.date) }
+    Section("Expenses") {
+      LabeledContent("Total cash expenses", value: money(BusinessSalesFilters.sum(active.map(\.amount)))).bold()
+      if days.isEmpty { Text("No matching expenses.").foregroundStyle(.secondary) }
+    }
+    ForEach(days.keys.sorted(by: >), id: \.self) { day in
+      Section("Expenses · " + day.formatted(date: .long, time: .omitted)) {
+        ForEach(days[day] ?? []) { expense in
+          NavigationLink(value: BusinessRoute.expense(expense.id)) { BusinessExpenseRow(expense: expense) }
+        }
+      }
+    }
   }
 
   private func paymentLine(_ sale: ShopSale) -> String {
@@ -828,7 +946,7 @@ private struct StaffReportFormat: View {
   var body: some View {
     Form {
       Section("Send a sale report") {
-        Text("A staff member sends this as SMS or WhatsApp. Copy the message, then use Paste message in Sales.")
+        Text("A staff member sends this as SMS or WhatsApp. Copy the message, then use Paste message in Transactions.")
         Text("SALE REPORT\nReference: SHOP-20261228-001\nDate: 2026-12-28 14:30\nCustomer: Aline\nRecorded by: Jean\nServed by: Aline\nItems: Haircut @ 5000; Shampoo x 1 @ 3000\nTotal: RWF 8000\nPayment: MTN MoMo")
           .font(.footnote.monospaced()).textSelection(.enabled)
         Text("For a service, use its name and price. For products, include the quantity. Served by is optional; Seller still works instead of Recorded by. Use a unique, stable reference for each sale and its local sale date (YYYY-MM-DD HH:mm). Repeating a reference cannot create a second sale. Confirm the actual date for older reports without one. Existing quantity-based reports also work.")
@@ -846,7 +964,7 @@ struct BusinessMenu: View {
   @Binding var tab: Int
   var catalogMode: BusinessCatalogMode = .empty
   private var items: [(String, String)] {
-    [("Overview", "chart.pie.fill"), ("Sales", "list.bullet"),
+    [("Overview", "chart.pie.fill"), ("Transactions", "list.bullet"),
       ("New", "plus"), (catalogMode.title, catalogMode.icon), ("Settings", "gearshape.fill")]
   }
   var body: some View {
@@ -884,6 +1002,7 @@ private struct SaleForm: View {
   @ObservedObject var store: BusinessStore
   let close: () -> Void
   let cancel: () -> Void
+  let openExpense: (Bool) -> Void
   @AppStorage("maskNumbers") private var maskNumbers = true
   @State private var lines = [SaleDraftLine]()
   @State private var stagedProducts = [ShopProduct]()
@@ -1000,6 +1119,12 @@ private struct SaleForm: View {
 
   var body: some View {
     Form {
+        Section {
+          BusinessNewTypeControl(kind: .sale) {
+            openExpense(!lines.isEmpty || !query.clean.isEmpty || addingProduct || !customer.clean.isEmpty
+              || !customerPhone.clean.isEmpty || payment != "Cash" || !paidNow.isEmpty)
+          }
+        }
         saleItemsSection
         if saleCatalogMode == .empty {
           Section { Text("Enable products or services in Business Settings before recording a sale.").foregroundStyle(.secondary) }
@@ -1023,7 +1148,7 @@ private struct SaleForm: View {
             Text("The remaining amount is added to this customer's credit.")
               .font(.footnote).foregroundStyle(.secondary)
           } else if payment == "MTN MoMo" {
-            Text("Match the incoming MTN receipt in Sales to confirm payment.")
+            Text("Match the incoming MTN receipt in Transactions to confirm payment.")
               .font(.footnote).foregroundStyle(.secondary)
           }
         }
