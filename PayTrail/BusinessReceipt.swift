@@ -2,155 +2,245 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Produce a clean, paginated PDF using only the stored sale and selected
-// payment. The original transfer total may span several sales; never present
-// it as the amount paid for this one.
+// The customer copy is deliberately a compact, single A4 sheet. Large
+// sales have a clearly labelled item/payment summary rather than clipped
+// rows or a second page; totals always represent the entire stored sale.
 enum BusinessReceiptPDF {
   static func generate(_ document: BusinessReceiptDocument) -> Data {
     let ink = UIColor(red: 0.04, green: 0.24, blue: 0.21, alpha: 1)
-    let gray = UIColor(white: 0.32, alpha: 1)
+    let gray = UIColor(white: 0.30, alpha: 1)
+    let muted = UIColor(white: 0.88, alpha: 1)
+    let tint = UIColor(red: 0.94, green: 0.97, blue: 0.96, alpha: 1)
     let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
     return renderer.pdfData { ctx in
-      var page = 0
+      let left: CGFloat = 32
+      let width: CGFloat = 531
+      let bottom: CGFloat = 768
       var y: CGFloat = 0
-      let width: CGFloat = 523
-      func fixed(_ text: String, x: CGFloat, top: CGFloat, width: CGFloat,
-        size: CGFloat, color: UIColor, bold: Bool = false) {
+      var shortened = false
+
+      // Measure single-line fields and use a visible ellipsis if necessary.
+      // No field can expand the layout. Preserve full monetary amounts by
+      // allowing a small font-size reduction only in their dedicated cells.
+      func line(_ text: String, x: CGFloat = 32, top: CGFloat, width: CGFloat = 531,
+                size: CGFloat = 11, minimumSize: CGFloat? = nil,
+                color: UIColor = .black, bold: Bool = false, right: Bool = false) {
+        let raw = String(text.prefix(400))
+        let value = raw.components(separatedBy: .newlines).joined(separator: " ")
+          .replacingOccurrences(of: "\t", with: " ")
+        var fontSize = size
+        let weight: UIFont.Weight = bold ? .semibold : .regular
+        var font = UIFont.systemFont(ofSize: fontSize, weight: weight)
+        func fits(_ string: String) -> Bool {
+          (string as NSString).size(withAttributes: [.font: font]).width <= width - 1
+        }
+        if let minimumSize {
+          while !fits(value) && fontSize > minimumSize {
+            fontSize = max(minimumSize, fontSize - 0.5)
+            font = UIFont.systemFont(ofSize: fontSize, weight: weight)
+          }
+        }
+        var display = value
+        if raw.count != text.count || !fits(value) {
+          shortened = true
+          let letters = Array(value)
+          var low = 0
+          var high = letters.count
+          while low < high {
+            let mid = (low + high + 1) / 2
+            if fits(String(letters.prefix(mid)) + "…") { low = mid }
+            else { high = mid - 1 }
+          }
+          display = String(letters.prefix(low)) + "…"
+        }
         let style = NSMutableParagraphStyle()
+        style.alignment = right ? .right : .left
         style.lineBreakMode = .byTruncatingTail
-        let font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        (text as NSString).draw(in: CGRect(x: x, y: top, width: width,
-          height: ceil(font.lineHeight) + 2),
+        (display as NSString).draw(
+          in: CGRect(x: x, y: top, width: width, height: ceil(font.lineHeight) + 3),
           withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
       }
-      func begin() {
-        ctx.beginPage()
-        page += 1
-        ctx.cgContext.setFillColor(ink.cgColor)
-        ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 595, height: 90))
-        fixed("PayTrail  /  Business", x: 36, top: 21, width: 523, size: 12, color: .white, bold: true)
-        fixed(document.title, x: 36, top: 42, width: 523, size: 24, color: .white, bold: true)
-        fixed("PayTrail-generated record. Not a tax invoice or provider confirmation.",
-          x: 36, top: 799, width: 440, size: 10, color: gray)
-        fixed("Page \(page)", x: 500, top: 799, width: 70, size: 10, color: ink, bold: true)
-        y = 112
+      func rule(_ top: CGFloat) {
+        ctx.cgContext.setFillColor(muted.cgColor)
+        ctx.cgContext.fill(CGRect(x: left, y: top, width: width, height: 0.6))
       }
-      func space(_ height: CGFloat) { if y + height > 770 { begin() } }
-      func paragraph(_ text: String, size: CGFloat = 12, bold: Bool = false,
-        color: UIColor = .black, trailing: CGFloat = 7) {
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byCharWrapping
-        let font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color,
-          .paragraphStyle: style]
-        // Bound each block so extraordinarily long legacy names/references
-        // can continue across pages without clipping any content.
-        var remainder = text[...]
-        repeat {
-          let block = String(remainder.prefix(240))
-          remainder = remainder.dropFirst(min(240, remainder.count))
-          let value = block as NSString
-          let height = max(ceil(font.lineHeight), ceil(value.boundingRect(
-            with: CGSize(width: width, height: 10000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs,
-            context: nil).height)) + 2
-          space(height + trailing)
-          value.draw(with: CGRect(x: 36, y: y, width: width, height: height),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs, context: nil)
-          y += height + trailing
-        } while !remainder.isEmpty
+      func section(_ title: String) {
+        line(title, top: y, size: 13, color: ink, bold: true)
+        y += 20
       }
-      func heading(_ title: String) {
-        space(55)
-        y += 11
-        paragraph(title, size: 15, bold: true, color: ink, trailing: 12)
+      func itemRows(_ items: [ShopSaleItem], height: CGFloat) {
+        section("Items sold (\(items.count) lines)")
+        if items.isEmpty {
+          line("Item details were not recorded.", top: y, color: gray)
+          y += 18
+          return
+        }
+        let budget = max(0, height - 20)
+        let rowHeight: CGFloat = 28
+        let allFit = CGFloat(items.count) * rowHeight <= budget
+        let shown = min(items.count, max(0, Int((budget - (allFit ? 0 : 18)) / rowHeight)))
+        for item in items.prefix(shown) {
+          line(item.productName, top: y + 1, width: 340, size: 11, color: ink, bold: true)
+          if let price = item.unitPrice,
+            let amount = BusinessSaleMath.amount(quantity: item.quantity, price: price) {
+            line(money(amount), x: 380, top: y + 1, width: 183, size: 11,
+              minimumSize: 9, color: ink, bold: true, right: true)
+          } else {
+            line("Price not recorded", x: 380, top: y + 1, width: 183, size: 10, color: gray, right: true)
+          }
+          var detail = item.isService == true
+            ? (item.quantity == 1 ? "Service" : item.quantity.formatted() + " sessions")
+            : "Quantity: " + item.quantity.formatted()
+          if let performer = item.performerName, item.isService == true { detail += " · Served by " + performer }
+          if let price = item.unitPrice {
+            line("Unit price: " + money(price), x: 380, top: y + 13, width: 183,
+              size: 10, minimumSize: 9, color: gray, right: true)
+          }
+          line(detail, top: y + 13, width: 340, size: 10, color: gray)
+          rule(y + 26)
+          y += rowHeight
+        }
+        if shown < items.count {
+          let hidden = items.dropFirst(shown)
+          var knownSubtotal: Int? = 0
+          for item in hidden {
+            guard let price = item.unitPrice,
+              let amount = BusinessSaleMath.amount(quantity: item.quantity, price: price),
+              let subtotal = knownSubtotal else { knownSubtotal = nil; break }
+            let (sum, overflow) = subtotal.addingReportingOverflow(amount)
+            if overflow { knownSubtotal = nil; break }
+            knownSubtotal = sum
+          }
+          let note = knownSubtotal.map { " · " + money($0) + " omitted subtotal." }
+            ?? " · Some historical prices are unavailable."
+          line("\(hidden.count) more item lines not shown" + note,
+            top: y + 2, size: 10, color: gray, bold: true)
+          y += 18
+        }
       }
-      func rule() {
-        space(12)
-        ctx.cgContext.setFillColor(UIColor(white: 0.86, alpha: 1).cgColor)
-        ctx.cgContext.fill(CGRect(x: 36, y: y, width: width, height: 0.6))
-        y += 11
-      }
-      func paymentLine(_ payment: BusinessRecordedPayment) {
-        space(68)
-        paragraph(money(payment.amount) + "  ·  " + payment.method, size: 13, bold: true, color: ink)
-        paragraph(payment.date.formatted(date: .abbreviated, time: .shortened) +
-          (payment.isInitial ? "  ·  Initial recorded payment" : ""), size: 11, color: gray)
+      // Every displayed payment retains its date, applied amount and payment
+      // references. Selected payment details take precedence over item rows.
+      let paymentRowHeight: CGFloat = 66
+      func paymentRow(_ payment: BusinessRecordedPayment) {
+        line(payment.method + (payment.isInitial ? " · Initial payment" : ""),
+          top: y, width: 340, size: 11, color: ink, bold: true)
+        line(money(payment.amount), x: 380, top: y, width: 183, size: 11,
+          minimumSize: 9, color: ink, bold: true, right: true)
+        line(payment.date.formatted(date: .abbreviated, time: .shortened), top: y + 13, size: 10, color: gray)
         if let reference = payment.reference, !reference.clean.isEmpty {
-          paragraph("Reference: " + reference, size: 11)
+          line("Reference: " + reference, top: y + 25, size: 10, color: gray)
         }
         if let transaction = payment.transactionID, !transaction.clean.isEmpty {
-          paragraph("Transaction ID: " + transaction, size: 11)
+          line("Transaction ID: " + transaction, top: y + 37, size: 10, color: gray)
         }
-        if !payment.isInitial { paragraph("Receipt ID: " + payment.id, size: 10, color: gray) }
-        rule()
+        if !payment.isInitial {
+          line("Receipt ID: " + payment.id, top: y + 49, size: 10, color: gray)
+        }
+        rule(y + 64)
+        y += paymentRowHeight
+      }
+      func paymentRows(_ payments: [BusinessRecordedPayment], height: CGFloat) {
+        section("Recorded payments (\(payments.count))")
+        let budget = max(0, height - 20)
+        let allFit = CGFloat(payments.count) * paymentRowHeight <= budget
+        let shown = min(payments.count, max(0, Int((budget - (allFit ? 0 : 18)) / paymentRowHeight)))
+        for payment in payments.prefix(shown) { paymentRow(payment) }
+        if shown < payments.count {
+          // The data projection validated that all amounts sum to sale.paid.
+          let hidden = payments.dropFirst(shown)
+          line("\(hidden.count) more payments not shown · " + money(hidden.reduce(0) { $0 + $1.amount }) + " recorded.",
+            top: y + 2, size: 10, color: gray, bold: true)
+          y += 18
+        }
       }
 
-      begin()
-      paragraph(document.shopName, size: 20, bold: true, color: ink, trailing: 8)
-      paragraph("Customer: " + document.sale.customer)
-      paragraph("Sale ID: " + document.sale.id.uuidString, size: 10, color: gray)
-      paragraph("Sale date: " + document.sale.date.formatted(date: .abbreviated, time: .shortened))
+      // Single page by construction: fixed header/footer and a bounded body.
+      ctx.beginPage()
+      ctx.cgContext.setFillColor(ink.cgColor)
+      ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 595, height: 77))
+      line("PayTrail  /  Business", top: 15, size: 11, color: .white, bold: true)
+      line(document.title, top: 34, size: 23, color: .white, bold: true)
+      line(document.shopName, top: 90, size: 18, color: ink, bold: true)
+      line("Customer: " + document.sale.customer, top: 116, size: 12, bold: true)
+      line("Sale date: " + document.sale.date.formatted(date: .abbreviated, time: .shortened),
+        top: 134, size: 11, color: gray)
+      line("Sale ID: " + document.sale.id.uuidString, top: 150, size: 10, color: gray)
       if !document.sale.seller.clean.isEmpty {
-        paragraph("Recorded by: " + document.sale.seller, size: 11, color: gray)
+        line("Recorded by: " + document.sale.seller, top: 165, size: 10, color: gray)
       }
-      paragraph("Generated: " + document.generatedAt.formatted(date: .abbreviated, time: .shortened),
-        size: 10, color: gray)
-      heading(document.status.label)
-      if let payment = document.selectedPayment {
-        paragraph("Amount recorded for this payment", size: 11, color: gray)
-        paragraph(money(payment.amount), size: 25, bold: true, color: ink, trailing: 12)
-        paragraph("Only the amount applied to this sale is shown.", size: 11, color: gray)
-        paymentLine(payment)
-      } else if document.status == .cancelled {
-        paragraph("Original sale value: " + money(document.sale.total), size: 15, bold: true, color: ink)
-        paragraph("No payment recorded. The cancelled sale has no outstanding balance.", size: 12, bold: true)
+
+      ctx.cgContext.setFillColor(tint.cgColor)
+      ctx.cgContext.fill(CGRect(x: left, y: 184, width: width, height: 86))
+      let cancelled = document.status == .cancelled
+      let label = document.selectedPayment != nil ? "Amount recorded for this payment"
+        : cancelled ? "Original sale value" : "Recorded amount paid"
+      let amount = document.selectedPayment?.amount ?? (cancelled ? document.sale.total : document.sale.paid)
+      line(label, x: 44, top: 193, width: 507, size: 11, color: gray, bold: true)
+      line(money(amount), x: 44, top: 208, width: 507, size: 25, minimumSize: 16, color: ink, bold: true)
+      line(document.status.label, x: 44, top: 247, width: 507, size: 11, color: ink, bold: true)
+
+      y = 282
+      if cancelled {
+        section("Cancellation")
+        line("No payment recorded. The cancelled sale has no outstanding balance.", top: y, size: 11)
+        y += 16
         if let cancellation = document.sale.cancellation {
-          paragraph("Cancelled: " + cancellation.date.formatted(date: .abbreviated, time: .shortened))
+          line("Cancelled: " + cancellation.date.formatted(date: .abbreviated, time: .shortened),
+            top: y, size: 10, color: gray)
+          y += 16
         }
+        y += 8
       } else {
-        paragraph("Recorded amount paid", size: 11, color: gray)
-        paragraph(money(document.sale.paid), size: 25, bold: true, color: ink, trailing: 12)
-        if document.status == .unpaid {
-          paragraph("This sale record is not proof of payment.", size: 12, bold: true)
+        section("Sale balance at generation")
+        let cellWidth: CGFloat = 171
+        let columns = [("Sale total", document.sale.total), ("Recorded paid", document.sale.paid),
+                       ("Outstanding", document.sale.balanceDue)]
+        for (index, column) in columns.enumerated() {
+          let x = left + CGFloat(index) * 180
+          line(column.0, x: x, top: y, width: cellWidth, size: 10, color: gray)
+          line(money(column.1), x: x, top: y + 13, width: cellWidth, size: 13,
+            minimumSize: 9, color: ink, bold: true)
+        }
+        y += 34
+        line("Payment arrangement: " + document.sale.payment, top: y, size: 10, color: gray)
+        y += 16
+        if document.selectedPayment != nil {
+          line("Only the amount applied to this sale is shown.", top: y, size: 10, color: gray)
+          y += 16
+        } else if document.status == .unpaid {
+          line("This sale record is not proof of payment.", top: y, size: 10, color: gray, bold: true)
+          y += 16
         }
       }
 
-      if document.status != .cancelled {
-        heading("Sale balance at generation")
-        paragraph("Sale total: " + money(document.sale.total), bold: true)
-        paragraph("Total recorded paid: " + money(document.sale.paid), bold: true)
-        paragraph("Outstanding: " + money(document.sale.balanceDue), bold: true)
-        paragraph("Payment arrangement: " + document.sale.payment, size: 11, color: gray)
+      let items = document.sale.items ?? []
+      if let payment = document.selectedPayment {
+        section("Selected payment")
+        paymentRow(payment)
+        y += 8
+        itemRows(items, height: bottom - y)
+      } else if !document.payments.isEmpty {
+        // Reserve space for at least two payment lines (when present) and
+        // their overflow marker, before allocating the remaining item rows.
+        let minimumPayments = min(2, document.payments.count)
+        let reserved = 20 + CGFloat(minimumPayments) * paymentRowHeight
+          + (document.payments.count > minimumPayments ? 18 : 0) + 8
+        itemRows(items, height: bottom - y - reserved)
+        y += 8
+        paymentRows(document.payments, height: bottom - y)
+      } else {
+        itemRows(items, height: bottom - y)
       }
-      heading("Items sold")
-      if (document.sale.items ?? []).isEmpty {
-        paragraph("Item details were not recorded.", color: gray)
-      }
-      for item in document.sale.items ?? [] {
-        space(60)
-        paragraph(item.productName, size: 13, bold: true, color: ink)
-        if item.isService == true {
-          let label = item.quantity == 1 ? "Service" : item.quantity.formatted() + " sessions"
-          paragraph(label + (item.performerName.map { " · Served by " + $0 } ?? ""),
-            size: 11, color: gray)
-        } else {
-          paragraph("Quantity: " + item.quantity.formatted(), size: 11, color: gray)
-        }
-        if let price = item.unitPrice,
-          let amount = BusinessSaleMath.amount(quantity: item.quantity, price: price) {
-          paragraph("Unit price: " + money(price) + "  ·  Amount: " + money(amount),
-            size: 12, bold: true)
-        } else {
-          paragraph("Historical item price not recorded.", size: 11, color: gray)
-        }
-        rule()
-      }
-      if document.selectedPayment == nil && !document.payments.isEmpty {
-        heading("Recorded payments")
-        for payment in document.payments { paymentLine(payment) }
-      }
-      paragraph("This is a local PayTrail business record. It is not a fiscal or tax invoice and does not confirm funds independently.", size: 10, color: gray)
+
+      rule(780)
+      let scope = shortened ? "One-page summary · Long values shortened; complete details remain in PayTrail."
+                            : "One-page summary · Complete details remain in PayTrail."
+      line(scope, top: 788, size: 9.5, color: gray)
+      line("PayTrail-generated local record. Not a fiscal or tax invoice or provider confirmation.",
+        top: 802, size: 9.5, color: gray)
+      line("Generated " + document.generatedAt.formatted(date: .abbreviated, time: .shortened),
+        top: 816, width: 440, size: 9.5, color: gray)
+      line("1 / 1", x: 500, top: 816, width: 63, size: 9.5, color: ink, bold: true, right: true)
     }
   }
 }
@@ -286,7 +376,7 @@ struct BusinessPaymentDetail: View {
         Section {
           BusinessReceiptActions(store: store, saleID: saleID, paymentID: paymentID)
         } footer: {
-          Text("The PDF contains full payment references. It is a local payment record, not a provider confirmation or tax invoice.")
+          Text("The PDF includes payment references. Long values may be shortened to fit one page. It is a local record, not a provider confirmation or tax invoice.")
         }
       }
       .navigationTitle("Payment").navigationBarTitleDisplayMode(.inline)

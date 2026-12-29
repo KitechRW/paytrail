@@ -57,7 +57,11 @@ final class BusinessReceiptTests: XCTestCase {
       paymentID: receipt.id.uuidString))
     let data = BusinessReceiptPDF.generate(document)
     let pdf = try XCTUnwrap(PDFDocument(data: data))
-    let content = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined(separator: "\n")
+    XCTAssertEqual(pdf.pageCount, 1)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    XCTAssertEqual(page.bounds(for: .mediaBox).width, 595, accuracy: 1)
+    XCTAssertEqual(page.bounds(for: .mediaBox).height, 842, accuracy: 1)
+    let content = try XCTUnwrap(page.string)
     XCTAssertTrue(content.contains("Payment receipt"))
     XCTAssertTrue(content.contains("Partially paid"))
     XCTAssertTrue(content.contains("TXN-TEST-0001"))
@@ -70,7 +74,7 @@ final class BusinessReceiptTests: XCTestCase {
     XCTAssertFalse(content.contains("90000"))
   }
 
-  @MainActor func testRenderedLongSalePaginatesAndIncludesLastItem() throws {
+  @MainActor func testRenderedLongSaleFitsOnePageAndReportsOmittedItems() throws {
     let items = (0..<60).map { index in
       ShopSaleItem(productName: "Item-\(index)", unitPrice: 100)
     }
@@ -78,9 +82,41 @@ final class BusinessReceiptTests: XCTestCase {
       items: items)
     let document = try XCTUnwrap(BusinessReceiptDocument(shopName: "Test shop", sale: sale))
     let pdf = try XCTUnwrap(PDFDocument(data: BusinessReceiptPDF.generate(document)))
-    XCTAssertGreaterThan(pdf.pageCount, 1)
-    let content = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined(separator: "\n")
-    XCTAssertTrue(content.contains("Item-59"))
+    XCTAssertEqual(pdf.pageCount, 1)
+    let content = try XCTUnwrap(pdf.page(at: 0)?.string)
+    XCTAssertTrue(content.contains("Item-0"))
+    XCTAssertFalse(content.contains("Item-59"))
+    XCTAssertTrue(content.contains("more item lines not shown"))
+    XCTAssertTrue(content.contains("omitted subtotal"))
     XCTAssertTrue(content.contains("Sale receipt"))
+  }
+  @MainActor func testSinglePageWithManyPaymentsAndLongFields() throws {
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    let references = (0..<30).map { index in
+      SalePaymentReceipt(amount: 100, date: now.addingTimeInterval(Double(index) * 60),
+        transactionID: "TXN-\(index)", reference: "REF-\(index)", method: "MTN MoMo")
+    }
+    let items = (0..<40).map { index in
+      ShopSaleItem(productName: "Item-\(index) " + String(repeating: "long name ", count: 100), unitPrice: 100)
+    }
+    let sale = ShopSale(date: now, customer: String(repeating: "Long customer ", count: 100),
+      payment: "Credit", total: 4000, paid: 3000, items: items, paymentReceipts: references)
+    let summary = try XCTUnwrap(BusinessReceiptDocument(shopName: "Test shop", sale: sale))
+    let pdf = try XCTUnwrap(PDFDocument(data: BusinessReceiptPDF.generate(summary)))
+    XCTAssertEqual(pdf.pageCount, 1)
+    let content = try XCTUnwrap(pdf.page(at: 0)?.string)
+    XCTAssertTrue(content.contains("more payments not shown"))
+    XCTAssertTrue(content.contains("more item lines not shown"))
+    XCTAssertTrue(content.contains("Long values shortened"))
+    XCTAssertTrue(content.contains("Outstanding"))
+    XCTAssertTrue(content.contains("TXN-0"))
+    let selected = try XCTUnwrap(BusinessReceiptDocument(shopName: "Test shop", sale: sale,
+      paymentID: references[29].id.uuidString))
+    let paymentPDF = try XCTUnwrap(PDFDocument(data: BusinessReceiptPDF.generate(selected)))
+    XCTAssertEqual(paymentPDF.pageCount, 1)
+    let paymentContent = try XCTUnwrap(paymentPDF.page(at: 0)?.string)
+    XCTAssertTrue(paymentContent.contains("TXN-29"))
+    XCTAssertTrue(paymentContent.contains("REF-29"))
+    XCTAssertTrue(paymentContent.contains("Only the amount applied to this sale is shown."))
   }
 }
