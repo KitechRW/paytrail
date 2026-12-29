@@ -37,7 +37,7 @@ struct TransactionRecordActions: View {
       }.buttonStyle(.plain).foregroundStyle(brandAccent)
         .accessibilityIdentifier("personal.transaction.pdf.share")
       if busy { ProgressView("Preparing record") }
-      Text("Self-recorded summary, not official proof of payment. Includes transaction details, category and purpose, but omits notes, receipt images and account balances.")
+      Text("Self-recorded summary, not official proof of payment. Includes transaction details, category and purpose, but omits notes, receipt images and account balances. Long text may be shortened to fit one page; the full record stays in PayTrail.")
         .font(.footnote).foregroundStyle(.secondary)
       Text(maskNumbers ? "Recipient and reference numbers use your masking preference." :
         "Number masking is off. The record may contain full identifiers.")
@@ -133,131 +133,159 @@ enum TransactionRecordPDF {
     let disclaimer = "Self-recorded in PayTrail. Not an official receipt, invoice or proof of payment."
     let generated = generatedAt.formatted(date: .abbreviated, time: .shortened)
     return renderer.pdfData { context in
-      var page = 0
-      var y: CGFloat = 0
+      // The page is a bounded summary, not a paginated ledger. Begin exactly
+      // once and give every variable-length field a measured two-line budget.
+      context.beginPage()
+      context.cgContext.setFillColor(UIColor.white.cgColor)
+      context.cgContext.fill(bounds)
+      let left: CGFloat = 36
+      let width: CGFloat = 523
+      let gap: CGFloat = 23
+      let columnWidth = (width - gap) / 2
+      let rowHeight: CGFloat = 44
+      var shortened = false
 
       func attributes(_ size: CGFloat, bold: Bool, color: UIColor) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byWordWrapping
+        style.lineBreakMode = .byCharWrapping
         return [.font: UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular),
           .foregroundColor: color, .paragraphStyle: style]
       }
 
-      func height(_ value: String, width: CGFloat, size: CGFloat, bold: Bool, color: UIColor) -> CGFloat {
-        let rect = (value as NSString).boundingRect(
-          with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
-          options: [.usesLineFragmentOrigin, .usesFontLeading],
-          attributes: attributes(size, bold: bold, color: color), context: nil)
-        return max(ceil(rect.height) + 2, 16)
+      let textOptions: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+      func draw(_ value: String, x: CGFloat, y: CGFloat, width: CGFloat,
+                height: CGFloat, size: CGFloat, bold: Bool = false, color: UIColor) {
+        (value as NSString).draw(with: CGRect(x: x, y: y, width: width, height: height),
+          options: textOptions, attributes: attributes(size, bold: bold, color: color), context: nil)
       }
 
-      @discardableResult func draw(_ value: String, x: CGFloat, top: CGFloat, width: CGFloat,
-                                   size: CGFloat, bold: Bool = false, color: UIColor) -> CGFloat {
-        let h = height(value, width: width, size: size, bold: bold, color: color)
-        (value as NSString).draw(with: CGRect(x: x, y: top, width: width, height: h),
-          options: [.usesLineFragmentOrigin, .usesFontLeading],
-          attributes: attributes(size, bold: bold, color: color), context: nil)
-        return h
+      func fitted(_ raw: String, width: CGFloat, height: CGFloat, size: CGFloat,
+                  bold: Bool = false, color: UIColor) -> String {
+        let value = raw.components(separatedBy: .newlines).joined(separator: " ").clean
+        let attrs = attributes(size, bold: bold, color: color)
+        func fits(_ candidate: String) -> Bool {
+          let measured = (candidate as NSString).boundingRect(
+            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
+            options: textOptions, attributes: attrs, context: nil)
+          return ceil(measured.height) <= height && ceil(measured.width) <= ceil(width)
+        }
+        // Limit the work done for pathological legacy strings before measuring.
+        let prefix = Array(value.prefix(600))
+        if prefix.count == value.count && fits(value) { return value }
+        shortened = true
+        var lower = 0
+        var upper = prefix.count
+        while lower < upper {
+          let middle = (lower + upper + 1) / 2
+          if fits(String(prefix.prefix(middle)) + "…") { lower = middle }
+          else { upper = middle - 1 }
+        }
+        return String(prefix.prefix(lower)) + "…"
       }
 
-      func begin() {
-        context.beginPage()
-        page += 1
-        UIColor.white.setFill()
-        context.cgContext.fill(bounds)
-        ink.setFill()
-        context.cgContext.fill(CGRect(x: 0, y: 0, width: 595, height: 78))
-        draw("PayTrail", x: 36, top: 24, width: 245, size: 24, bold: true, color: .white)
-        draw("PERSONAL  /  SELF-RECORDED", x: 330, top: 32, width: 229, size: 11, bold: true, color: .white)
-        draw(disclaimer, x: 36, top: 790, width: 515, size: 10, bold: true, color: gray)
-        draw("Generated " + generated, x: 36, top: 809, width: 410, size: 9, color: gray)
-        draw("Page " + String(page), x: 500, top: 809, width: 59, size: 9, color: gray)
-        y = 101
-        if page > 1 {
-          y += draw(title(entry) + " · continued", x: 36, top: y, width: 523,
-                    size: 17, bold: true, color: ink) + 16
+      func line(_ y: CGFloat) {
+        context.cgContext.setFillColor(rule.cgColor)
+        context.cgContext.fill(CGRect(x: left, y: y, width: width, height: 0.6))
+      }
+
+      func section(_ title: String, y: CGFloat) {
+        draw(title, x: left, y: y, width: width, height: 20, size: 15, bold: true, color: ink)
+      }
+
+      func field(_ item: (String, String), x: CGFloat, y: CGFloat, width: CGFloat) {
+        draw(item.0, x: x, y: y, width: width, height: 13, size: 9.5, color: gray)
+        let value = fitted(item.1, width: width, height: 28, size: 11, bold: true, color: ink)
+        draw(value, x: x, y: y + 13, width: width, height: 28, size: 11, bold: true, color: ink)
+      }
+
+      // Two columns preserve the full set of transaction fields even when a
+      // record includes every optional provider reference and a receipt image.
+      func grid(_ rawFields: [(String, String)], y: inout CGFloat) {
+        let fields = rawFields.filter { !$0.1.clean.isEmpty }
+        for index in stride(from: 0, to: fields.count, by: 2) {
+          field(fields[index], x: left, y: y, width: columnWidth)
+          if index + 1 < fields.count {
+            field(fields[index + 1], x: left + columnWidth + gap, y: y, width: columnWidth)
+          }
+          y += rowHeight
         }
       }
 
-      func space(_ required: CGFloat) {
-        if y + required > 770 { begin() }
-      }
-
-      func heading(_ value: String) {
-        space(76)
-        y += 4
-        y += draw(value, x: 36, top: y, width: 523, size: 15, bold: true, color: ink) + 14
-      }
-
-      // Chunk long custom text so it wraps without running past a page.
-      // The full value is retained, including on continuation pages.
-      func row(_ label: String, _ rawValue: String) {
-        let value = rawValue.components(separatedBy: .newlines).joined(separator: " ").clean
-        guard !value.isEmpty else { return }
-        var remaining = value[...]
-        var first = true
-        while !remaining.isEmpty {
-          let part = String(remaining.prefix(220))
-          remaining = remaining.dropFirst(part.count)
-          let caption = first ? label : label + " (continued)"
-          let labelHeight = height(caption, width: 144, size: 11, bold: false, color: gray)
-          let valueHeight = height(part, width: 361, size: 12, bold: true, color: ink)
-          let rowHeight = max(labelHeight, valueHeight) + 17
-          space(rowHeight)
-          draw(caption, x: 36, top: y, width: 144, size: 11, color: gray)
-          draw(part, x: 198, top: y, width: 361, size: 12, bold: true, color: ink)
-          y += rowHeight - 7
-          context.cgContext.setFillColor(rule.cgColor)
-          context.cgContext.fill(CGRect(x: 36, y: y, width: 523, height: 0.6))
-          y += 7
-          first = false
-        }
+      func fullField(_ label: String, _ value: String, y: inout CGFloat) {
+        guard !value.clean.isEmpty else { return }
+        field((label, value), x: left, y: y, width: width)
+        y += rowHeight
       }
 
       func masked(_ value: String) -> String { privateLabel(value, masked: maskNumbers) }
 
-      begin()
-      y += draw(title(entry), x: 36, top: y, width: 523, size: 26, bold: true, color: ink) + 7
-      y += draw(disclaimer, x: 36, top: y, width: 523, size: 12, color: gray) + 20
+      context.cgContext.setFillColor(ink.cgColor)
+      context.cgContext.fill(CGRect(x: 0, y: 0, width: 595, height: 64))
+      draw("PayTrail", x: left, y: 18, width: 245, height: 32, size: 24, bold: true, color: .white)
+      draw("PERSONAL  /  SELF-RECORDED", x: 330, y: 25, width: 229, height: 18,
+           size: 10.5, bold: true, color: .white)
+      draw(title(entry), x: left, y: 79, width: width, height: 33, size: 26, bold: true, color: ink)
 
-      // The status is a ledger claim, never a payment confirmation.
+      // Status is a ledger claim, never a provider payment confirmation.
       let amount = entry.convertedDisplay ?? money(entry.direction == "Expense" ? entry.cost : entry.amount)
       let amountLabel = entry.direction == "Expense" ? "RECORDED EXPENSE TOTAL" : "RECORDED TRANSACTION AMOUNT"
-      let amountHeight = height(amount, width: 487, size: 24, bold: true, color: ink)
-      let status = entry.direction + "  ·  Recorded status: " + entry.status
-      let statusHeight = height(status, width: 487, size: 12, bold: true, color: gray)
-      let cardHeight = 58 + amountHeight + statusHeight
-      let card = UIBezierPath(roundedRect: CGRect(x: 36, y: y, width: 523, height: cardHeight), cornerRadius: 12)
+      let card = UIBezierPath(roundedRect: CGRect(x: left, y: 120, width: width, height: 88), cornerRadius: 12)
       light.setFill()
       card.fill()
-      draw(amountLabel, x: 54, top: y + 15, width: 487, size: 10, bold: true, color: gray)
-      draw(amount, x: 54, top: y + 36, width: 487, size: 24, bold: true, color: ink)
-      draw(status, x: 54, top: y + 40 + amountHeight, width: 487, size: 12, bold: true, color: gray)
-      y += cardHeight + 21
+      draw(amountLabel, x: left + 16, y: 131, width: width - 32, height: 14, size: 10, bold: true, color: gray)
+      // Keep the complete financial amount whenever possible, reducing its
+      // font within a readable range before any text-shortening fallback.
+      let amountSize: CGFloat = ([24, 22, 20, 18, 16, 14, 12] as [CGFloat]).first { size in
+        let extent = (amount as NSString).boundingRect(
+          with: CGSize(width: width - 32, height: CGFloat.greatestFiniteMagnitude),
+          options: textOptions, attributes: attributes(size, bold: true, color: ink), context: nil)
+        return ceil(extent.height) <= 31 && ceil(extent.width) <= width - 32
+      } ?? 12
+      let compactAmount = fitted(amount, width: width - 32, height: 31, size: amountSize, bold: true, color: ink)
+      draw(compactAmount, x: left + 16, y: 147, width: width - 32, height: 31, size: amountSize, bold: true, color: ink)
+      let status = entry.direction + "  ·  Recorded status: " + entry.status
+      let compactStatus = fitted(status, width: width - 32, height: 25, size: 11.5, bold: true, color: gray)
+      draw(compactStatus, x: left + 16, y: 178, width: width - 32, height: 25, size: 11.5, bold: true, color: gray)
 
-      heading("Transaction details")
-      row("Recorded date", entry.date.formatted(date: .abbreviated,
-        time: entry.balance?.dayOnly == true ? .omitted : .shortened))
-      if entry.balance?.dayOnly == true { row("Time", "Not recorded") }
-      row(entry.incoming ? "Sender" : "Recipient", entry.payee.isEmpty ? "Not recorded" : masked(entry.payee))
-      row("Payment method", entry.paymentTitle)
-      row("Account", entry.accountLabel)
-      row("Principal", entry.convertedDisplay ?? money(entry.amount))
-      if let fee = entry.fee { row("Charges", money(fee)) }
-      row("Source", entry.importedMessage == true ? "Imported SMS (not independently verified)" : "Manual record")
-      if let destination = entry.destinationInstitution { row("Destination", destination) }
-      row("Reference", masked(entry.reference))
-      if let reference = entry.paymentReference { row("Payment reference", masked(reference)) }
-      if let id = entry.confirmationID { row("Transaction ID", masked(id)) }
-      if let id = entry.externalID { row("ET ID", masked(id)) }
-      if entry.receipt != nil { row("Receipt attachment", "Stored in PayTrail; image not included") }
+      var fields: [(String, String)] = []
+      fields.append(("Recorded date", entry.date.formatted(date: .abbreviated,
+        time: entry.balance?.dayOnly == true ? .omitted : .shortened)))
+      if entry.balance?.dayOnly == true { fields.append(("Time", "Not recorded")) }
+      fields.append((entry.incoming ? "Sender" : "Recipient", entry.payee.isEmpty ? "Not recorded" : masked(entry.payee)))
+      fields.append(("Payment method", entry.paymentTitle))
+      fields.append(("Account", entry.accountLabel))
+      fields.append(("Principal", entry.convertedDisplay ?? money(entry.amount)))
+      if let fee = entry.fee { fields.append(("Charges", money(fee))) }
+      fields.append(("Source", entry.importedMessage == true ? "Imported SMS (not independently verified)" : "Manual record"))
+      if let destination = entry.destinationInstitution { fields.append(("Destination", destination)) }
+      fields.append(("Reference", masked(entry.reference)))
+      if let reference = entry.paymentReference { fields.append(("Payment reference", masked(reference))) }
+      if let id = entry.confirmationID { fields.append(("Transaction ID", masked(id))) }
+      if let id = entry.externalID { fields.append(("ET ID", masked(id))) }
+      if entry.receipt != nil { fields.append(("Receipt attachment", "Stored in PayTrail; image not included")) }
 
-      heading("Classification")
+      section("Transaction details", y: 222)
+      var y: CGFloat = 247
+      grid(fields, y: &y) // At most seven rows; y <= 555.
+      line(y)
+      y += 12
+      section("Classification", y: y)
+      y += 25
       let category = book.name(entry.category)
-      row("Category", category.isEmpty ? "Uncategorized" : category)
-      row("Subcategory", book.name(entry.child))
-      row("Purpose", entry.purpose)
-      row("Tags", (entry.tags ?? []).map { "#" + $0 }.joined(separator: "  "))
+      grid([("Category", category.isEmpty ? "Uncategorized" : category),
+            ("Subcategory", book.name(entry.child))], y: &y)
+      fullField("Purpose", entry.purpose, y: &y)
+      fullField("Tags", (entry.tags ?? []).map { "#" + $0 }.joined(separator: "  "), y: &y)
+      // At most three classification rows; even with every optional field,
+      // the final row ends above 724, leaving room for the fixed footer.
+      if shortened {
+        draw("Long text shortened to fit one page. Full details remain in PayTrail.",
+             x: left, y: 748, width: width, height: 20, size: 9, color: gray)
+      }
+      line(776)
+      draw(disclaimer, x: left, y: 786, width: width, height: 19, size: 10, bold: true, color: gray)
+      draw("Generated " + generated, x: left, y: 808, width: 410, height: 16, size: 9, color: gray)
+      draw("Page 1 of 1", x: 485, y: 808, width: 74, height: 16, size: 9, color: gray)
     }
   }
 }
