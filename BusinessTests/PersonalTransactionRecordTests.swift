@@ -7,7 +7,13 @@ final class PersonalTransactionRecordTests: XCTestCase {
                                    mask: Bool = true) throws -> PDFDocument {
     let data = TransactionRecordPDF.generate(entry: entry, book: book, maskNumbers: mask)
     XCTAssertTrue(data.starts(with: Data("%PDF".utf8)))
-    return try XCTUnwrap(PDFDocument(data: data))
+    let pdf = try XCTUnwrap(PDFDocument(data: data))
+    XCTAssertEqual(pdf.pageCount, 1, "Every individual PayTrail record must fit one page")
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let media = page.bounds(for: .mediaBox)
+    XCTAssertEqual(media.width, 595, accuracy: 0.5)
+    XCTAssertEqual(media.height, 842, accuracy: 0.5)
+    return pdf
   }
 
   @MainActor func testExpenseRecordUsesRecordedStatusAndMasksPrivateData() throws {
@@ -54,19 +60,59 @@ final class PersonalTransactionRecordTests: XCTestCase {
     XCTAssertEqual(try encoder.encode(decoded), try encoder.encode(book))
   }
 
-  @MainActor func testOtherDirectionsAreTransactionRecordsAndLongPurposePaginates() throws {
+  @MainActor func testFullExpenseRecordIncludesEveryFieldOnOnePage() throws {
+    let book = Ledger()
+    var entry = Entry()
+    entry.amount = 25000
+    entry.fee = 0
+    entry.direction = "Expense"
+    entry.status = "Successful"
+    entry.method = "MoMo Pay"
+    entry.payee = "Synthetic Shop"
+    entry.reference = "0781112222"
+    entry.paymentReference = "PAY-REFERENCE"
+    entry.confirmationID = "TXN-REFERENCE"
+    entry.externalID = "ET-REFERENCE"
+    entry.destinationInstitution = "Destination bank"
+    entry.importedMessage = true
+    entry.balance = StatementBalance(source: .momo, amount: 123456,
+      date: entry.date, dayOnly: true)
+    entry.receipt = Data([1, 2])
+    entry.category = book.options().first(where: { $0.name == "Digital" })?.id
+    entry.child = book.options(entry.category).first(where: { $0.name == "Internet" })?.id
+    entry.purpose = "Monthly connectivity"
+    entry.tags = ["synthetic", "office"]
+    let pdf = try document(entry, book: book, mask: false)
+    let text = try XCTUnwrap(pdf.string)
+    for expected in ["Expense Record", "25,000 RWF", "Recorded status: Successful", "Synthetic Shop",
+                     "Recorded date", "Not recorded", "Payment method", "Account", "Principal",
+                     "Charges", "Imported SMS", "Destination bank", "0781112222", "PAY-REFERENCE",
+                     "TXN-REFERENCE", "ET-REFERENCE", "Receipt attachment", "image not included",
+                     "Digital", "Internet", "Monthly connectivity", "#synthetic", "#office",
+                     "proof of payment"] {
+      XCTAssertTrue(text.contains(expected), "Missing field: \(expected)")
+    }
+    XCTAssertFalse(text.contains("Long text shortened"), "Normal records should not omit text")
+  }
+
+  @MainActor func testOtherDirectionsAreTransactionRecordsAndLongTextStaysOnOnePage() throws {
     var entry = Entry()
     entry.amount = 1200
     entry.direction = "Transfer"
     entry.status = "Successful"
     entry.importedMessage = true
+    entry.payee = String(repeating: "Extremely Long Name ", count: 1000)
     entry.purpose = String(repeating: "Purpose ", count: 1000) + "ENDMARKER"
+    entry.tags = Array(repeating: "long-tag", count: 100)
     let pdf = try document(entry)
-    XCTAssertGreaterThan(pdf.pageCount, 1)
     let text = try XCTUnwrap(pdf.string)
     XCTAssertTrue(text.contains("Transaction Record"))
     XCTAssertTrue(text.contains("Recorded status: Successful"))
     XCTAssertTrue(text.contains("not independently verified"))
-    XCTAssertTrue(text.contains("ENDMARKER"))
+    XCTAssertTrue(text.contains("Long text shortened to fit one page"))
+    XCTAssertTrue(text.contains("Purpose"))
+    XCTAssertTrue(text.contains("Tags"))
+    XCTAssertFalse(text.contains("ENDMARKER"))
+    XCTAssertTrue(entry.purpose.hasSuffix("ENDMARKER"), "Export must not mutate the stored record")
   }
 }

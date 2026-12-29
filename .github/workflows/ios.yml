@@ -16,6 +16,8 @@ jobs:
         with:
           persist-credentials: false
       - run: swiftc PayTrail/Ledger.swift PayTrail/PersonalInsightsData.swift Tests/main.swift -o /tmp/check && /tmp/check
+      - name: Guard single-page PDF renderers
+        run: python3 Tests/CheckPDFLayouts.py
   build:
     concurrency:
       group: ios-package-${{ github.ref }}

@@ -345,6 +345,8 @@ enum BusinessStatement {
   static func generate(_ book: BusinessBook, timeline: Filters,
                        filters: BusinessSalesFilters, expenseFilters: BusinessExpenseFilters = BusinessExpenseFilters(),
                        scope: BusinessTransactionScope = .all, includePeriodSummary: Bool = true) -> Data {
+    // Keep the same selections and accounting as the on-screen report. Row limits
+    // apply only to presentation; totals always include every matching active record.
     let rows = scope.showsSales ? filters.select(book.saleHistory(in: timeline)) : []
     let expenses = scope.showsExpenses ? expenseFilters.select(book.expenseHistory(in: timeline)) : []
     let active = rows.filter { !$0.isCancelled }
@@ -352,137 +354,233 @@ enum BusinessStatement {
     let totals = book.profit(in: timeline)
     let ink = UIColor(red: 0.04, green: 0.24, blue: 0.21, alpha: 1)
     let gray = UIColor(white: 0.28, alpha: 1)
+    let pale = UIColor(red: 0.94, green: 0.97, blue: 0.96, alpha: 1)
+    let rule = UIColor(white: 0.87, alpha: 1)
+    let left: CGFloat = 32
+    let width: CGFloat = 531
+    let gap: CGFloat = 16
+    let half = (width - gap) / 2
+    let right = left + half + gap
     let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
     return renderer.pdfData { context in
-      var page = 0
-      var y: CGFloat = 100
-      func line(_ value: String, x: CGFloat = 36, top: CGFloat, width: CGFloat = 523,
-                size: CGFloat = 12, bold: Bool = false, color: UIColor = .black) {
+      // One fixed A4 page. Bounded rows, fixed heights and a reserved footer
+      // prevent even extreme record counts or names from causing another page.
+      context.beginPage()
+      var y: CGFloat = 85
+      func line(_ value: String, x: CGFloat = 32, top: CGFloat, width: CGFloat = 531,
+                size: CGFloat = 11, bold: Bool = false, color: UIColor = .black,
+                align: NSTextAlignment = .left, fit: Bool = false) {
         let style = NSMutableParagraphStyle()
+        style.alignment = align
         style.lineBreakMode = .byTruncatingTail
-        let font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        (value.components(separatedBy: .newlines).joined(separator: " ") as NSString).draw(
-          in: CGRect(x: x, y: top, width: width, height: ceil(font.lineHeight) + 1),
+        var text = value.components(separatedBy: .newlines).joined(separator: " ") as NSString
+        var font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        // Exact monetary amounts should not be ellipsized. Integer RWF values,
+        // including large ledger totals, fit these reserved widths at this size.
+        if fit {
+          while text.size(withAttributes: [.font: font]).width > width && font.pointSize > 8.5 {
+            font = UIFont.systemFont(ofSize: font.pointSize - 0.5, weight: bold ? .semibold : .regular)
+          }
+          // Currency is explicit in the page header; exceptionally large values
+          // can omit the repeated unit rather than truncate a monetary amount.
+          if text.size(withAttributes: [.font: font]).width > width {
+            text = ((text as String).replacingOccurrences(of: " RWF", with: "")
+              .replacingOccurrences(of: "RWF ", with: "")) as NSString
+          }
+        }
+        text.draw(in: CGRect(x: x, y: top, width: width, height: ceil(font.lineHeight) + 1),
           withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
       }
-      func begin() {
-        context.beginPage(); page += 1
-        ink.setFill(); context.cgContext.fill(CGRect(x: 0, y: 0, width: 595, height: 78))
-        line("PayTrail", top: 22, width: 270, size: 24, bold: true, color: .white)
-        line("Business report", x: 340, top: 22, width: 230, size: 14, bold: true, color: .white)
-        line(Date().formatted(date: .abbreviated, time: .omitted), x: 340, top: 43, width: 230, size: 11, color: .white)
-        line("PayTrail-generated local records • Not a verified provider statement", top: 803,
-          width: 450, size: 10, color: gray)
-        line("Page \(page)", x: 500, top: 803, width: 75, size: 10, bold: true, color: ink)
-        y = 101
+      func fill(_ color: UIColor, _ rect: CGRect) {
+        context.cgContext.setFillColor(color.cgColor)
+        context.cgContext.fill(rect)
       }
-      func space(_ height: CGFloat) { if y + height > 780 { begin() } }
-      func heading(_ value: String) {
-        space(65); line(value, top: y, size: 16, bold: true, color: ink); y += 28
+      func divider(_ top: CGFloat, x: CGFloat = 32, width: CGFloat = 531) {
+        fill(rule, CGRect(x: x, y: top, width: width, height: 0.6))
       }
-      func amountText(_ label: String, _ value: String) {
-        space(24)
-        line(label, top: y, width: 325, color: gray)
-        line(value, x: 375, top: y, width: 184, bold: true, color: ink)
-        y += 24
+      func metric(_ label: String, _ value: String, x: CGFloat, top: CGFloat,
+                  width: CGFloat, emphasis: Bool = false) {
+        line(label, x: x, top: top, width: width, size: 10, color: gray)
+        line(value, x: x, top: top + 14, width: width,
+          size: emphasis ? 15 : 13, bold: true, color: ink, fit: true)
       }
-      func amount(_ label: String, _ amount: Int) { amountText(label, money(amount)) }
+      func metricGrid(_ values: [(String, String)], x: CGFloat, top: CGFloat,
+                      width: CGFloat, columns: Int, rowHeight: CGFloat = 34) {
+        let spacing: CGFloat = 10
+        let cell = (width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        for (index, value) in values.enumerated() {
+          metric(value.0, value.1, x: x + CGFloat(index % columns) * (cell + spacing),
+                 top: top + CGFloat(index / columns) * rowHeight,
+                 width: cell, emphasis: value.0 == "Estimated net profit")
+        }
+      }
+      func count(_ total: Int, shown: Int) -> String {
+        "Showing \(shown) of \(total) · \(total - shown) omitted"
+      }
+      func heading(_ title: String, x: CGFloat = 32, width: CGFloat = 531, top: CGFloat) {
+        line(title, x: x, top: top, width: width, size: 13, bold: true, color: ink)
+      }
 
-      begin()
-      heading(book.shopName.isEmpty ? "Business" : book.shopName)
+      fill(ink, CGRect(x: 0, y: 0, width: 595, height: 72))
+      line("PayTrail", top: 21, width: 250, size: 23, bold: true, color: .white)
+      line("BUSINESS / SUMMARY", x: 315, top: 22, width: 248, size: 12,
+        bold: true, color: .white, align: .right)
+      line("Amounts in RWF · " + Date().formatted(date: .abbreviated, time: .omitted), x: 315, top: 40,
+        width: 248, size: 10, color: .white, align: .right)
+
+      line(book.shopName.isEmpty ? "Business" : book.shopName, top: y, size: 21, bold: true, color: ink)
+      y += 30
       let range = timeline.period == "Custom" ?
         timeline.start.formatted(date: .numeric, time: .omitted) + " – " +
           timeline.end.formatted(date: .numeric, time: .omitted) : timeline.period
-      line("Period: " + range, top: y, bold: true, color: gray); y += 22
+      line("Period: " + range + "  ·  Records included: " + scope.rawValue,
+        top: y, bold: true, color: gray)
+      y += 18
       let customer = BusinessSalesFilters.customerChoices(book.sales).first { $0.id == filters.customer }?.name
       let item = BusinessSalesFilters.itemChoices(book).first { $0.id == filters.item }?.name
       let staff = BusinessSalesFilters.staffChoices(book.sales).first { $0.id == filters.staff }?.name
-      let salesScope = [filters.lifecycle, customer ?? "", item ?? "", staff ?? "", filters.method, filters.credit, filters.query]
+      let salesScope = [filters.lifecycle,
+        filters.customer.isEmpty ? "" : "Customer: " + (customer ?? "Previous selection"),
+        filters.item.isEmpty ? "" : "Item: " + (item ?? "Previous selection"),
+        filters.staff.isEmpty ? "" : "Staff: " + (staff ?? "Previous selection"),
+        filters.method, filters.credit, filters.query.isEmpty ? "" : "Search: " + filters.query]
         .filter { !$0.isEmpty }
-      let expenseScope = [expenseFilters.category?.rawValue ?? "", expenseFilters.status, expenseFilters.query]
-        .filter { !$0.isEmpty }
-      line("Records included: " + scope.rawValue, top: y, color: gray); y += 20
+      let expenseScope = [expenseFilters.category?.rawValue ?? "", expenseFilters.status,
+        expenseFilters.query.isEmpty ? "" : "Search: " + expenseFilters.query].filter { !$0.isEmpty }
       if scope.showsSales && !salesScope.isEmpty {
-        line("Sales filters: " + salesScope.joined(separator: " · "), top: y, color: gray); y += 20
+        line("Sales filters: " + salesScope.joined(separator: " · "), top: y, size: 10, color: gray); y += 15
       }
       if scope.showsExpenses && !expenseScope.isEmpty {
-        line("Expense filters: " + expenseScope.joined(separator: " · "), top: y, color: gray); y += 20
+        line("Expense filters: " + expenseScope.joined(separator: " · "), top: y, size: 10, color: gray); y += 15
       }
+      y += 4
 
       if includePeriodSummary {
-      heading("Period profit & loss (all active records)")
-      amount("Recorded sales revenue", totals.revenue)
-      amountText("Known cost of sales", totals.knownCostOfSales.map(money) ?? "Unavailable")
-      amount("Operating expenses", totals.operatingExpenses)
-      amountText("Estimated net profit", totals.netProfit.map(money) ?? "Incomplete")
-      if totals.netProfit == nil {
-        space(28)
-        line(totals.missingCostSales > 0 ? "Unknown purchase costs for \(totals.missingCostSales) sale(s)." : "Profit cannot be calculated reliably.",
-          top: y, size: 10, color: gray); y += 20
-      }
-      amount("Collected during period (all sale dates)", totals.collections)
-      amount("Inventory purchase cash outflow", totals.inventoryPurchases)
-      space(48)
-      line("Inventory purchases are cash outflow, not a second profit deduction.", top: y, size: 10, color: gray); y += 15
-      line("Profit uses recorded unit purchase costs; missing historical costs are not estimated.", top: y, size: 10, color: gray); y += 25
-      }
-      if scope.showsSales {
-      heading("Selected sales summary")
-      amount("Sales total", BusinessSalesFilters.sum(active.map(\.total)))
-      amount("Paid against selected sales (all payment dates)", BusinessSalesFilters.sum(active.map(\.paid)))
-      amount("Outstanding on selected sales", BusinessSalesFilters.sum(active.map(\.balanceDue)))
-      amount("Credit outstanding", BusinessSalesFilters.sum(active.filter { $0.payment == "Credit" }.map(\.balanceDue)))
-      space(30)
-      line("Cancelled sales are listed for history only and excluded from totals.", top: y, size: 10, color: gray); y += 26
-
-      heading("Top-selling items")
-      let ranked = BusinessInsightsData.items(active, book: book)
-      if ranked.isEmpty { line("No item amounts recorded", top: y, color: gray); y += 24 }
-      for row in ranked.prefix(10) { amount(row.name, row.amount) }
-      y += 12
-      heading("Sales (\(rows.count))")
-      for sale in rows {
-        space(115)
-        line(sale.customer, top: y, width: 320, size: 13, bold: true, color: ink)
-        line(money(sale.total), x: 375, top: y, width: 184, size: 13, bold: true, color: sale.isCancelled ? gray : ink)
-        y += 20
-        line([sale.date.formatted(date: .numeric, time: .shortened), sale.payment,
-          sale.seller, sale.isCancelled ? "Cancelled" : ""].filter { !$0.isEmpty }.joined(separator: " · "),
-          top: y, size: 11, color: gray); y += 18
-        let items = (sale.items ?? []).map(\.productName).joined(separator: ", ")
-        if !items.isEmpty { line(items, top: y, size: 11, color: gray); y += 17 }
-        if let reference = sale.staffReportReference { line("Report: " + reference, top: y, size: 10, color: gray); y += 16 }
-        if !sale.isCancelled {
-          line("Paid " + money(sale.paid) + "  ·  Due " + money(sale.balanceDue), top: y, size: 11, color: gray); y += 16
-        }
-        context.cgContext.setFillColor(UIColor(white: 0.87, alpha: 1).cgColor)
-        context.cgContext.fill(CGRect(x: 36, y: y + 2, width: 523, height: 0.6))
-        y += 15
-      }
-      }
-      if scope.showsExpenses {
-        heading("Selected expenses (\(expenses.count))")
-        amount("Total selected cash expenses", BusinessSalesFilters.sum(activeExpenses.map(\.amount)))
-        amount("Selected operating expenses", BusinessSalesFilters.sum(activeExpenses.filter { !$0.details.category.isInventory }.map(\.amount)))
-        amount("Selected inventory payments", BusinessSalesFilters.sum(activeExpenses.filter { $0.details.category.isInventory }.map(\.amount)))
-        for expense in expenses {
-          let value = expense.details
-          space(95)
-          line(value.payee, top: y, width: 320, size: 13, bold: true, color: ink)
-          line(money(value.amount), x: 375, top: y, width: 184, size: 13, bold: true, color: expense.isVoided ? gray : ink)
-          y += 20
-          line([value.date.formatted(date: .numeric, time: .shortened), value.category.rawValue,
-            value.payment.rawValue, value.recordedBy, expense.isVoided ? "Voided" : ""]
-            .filter { !$0.isEmpty }.joined(separator: " · "), top: y, size: 11, color: gray)
-          y += 18
-          if !value.note.isEmpty { line(value.note, top: y, size: 11, color: gray); y += 17 }
-          if expense.receipt != nil { line("Supporting receipt attached in app", top: y, size: 10, color: gray); y += 16 }
-          if let void = expense.voided { line("Void: " + void.reason, top: y, size: 10, color: gray); y += 16 }
-          context.cgContext.setFillColor(UIColor(white: 0.87, alpha: 1).cgColor)
-          context.cgContext.fill(CGRect(x: 36, y: y + 2, width: 523, height: 0.6))
+        // Period profit uses all active records, even when selected row filters differ.
+        // Collection dates are independent of sale dates and inventory purchases only
+        // represent cash outflow, not a second profit deduction.
+        fill(pale, CGRect(x: left, y: y, width: width, height: 131))
+        heading("Period profit & loss · all active records", x: left + 10, width: width - 20, top: y + 8)
+        metricGrid([
+          ("Recorded sales revenue", money(totals.revenue)),
+          ("Known cost of sales", totals.knownCostOfSales.map(money) ?? "Unavailable"),
+          ("Operating expenses", money(totals.operatingExpenses)),
+          ("Estimated net profit", totals.netProfit.map(money) ?? "Incomplete"),
+          ("Collected during period", money(totals.collections)),
+          ("Inventory purchases paid", money(totals.inventoryPurchases))
+        ], x: left + 10, top: y + 28, width: width - 20, columns: 3, rowHeight: 33)
+        line("Collected: actual payment dates, including earlier sales.", x: left + 10,
+          top: y + 97, width: width - 20, size: 9.5, color: gray)
+        line("Inventory purchases are cash outflow, not a second profit deduction.", x: left + 10,
+          top: y + 111, width: width - 20, size: 9.5, color: gray)
+        y += 139
+        if totals.netProfit == nil {
+          line(totals.missingCostSales > 0 ?
+            "Unknown purchase costs for \(totals.missingCostSales) sale(s); profit is incomplete." :
+            "Profit cannot be calculated reliably.", top: y, size: 10, bold: true, color: gray)
           y += 15
         }
       }
+
+      let both = scope.showsSales && scope.showsExpenses
+      let sectionWidth = both ? half : width
+      let expenseX = both ? right : left
+      if scope.showsSales {
+        heading("Selected sales summary", x: left, width: sectionWidth, top: y)
+        metricGrid([
+          ("Sales total", money(BusinessSalesFilters.sum(active.map(\.total)))),
+          ("Paid · all payment dates", money(BusinessSalesFilters.sum(active.map(\.paid)))),
+          ("Outstanding", money(BusinessSalesFilters.sum(active.map(\.balanceDue)))),
+          ("Credit outstanding", money(BusinessSalesFilters.sum(active.filter { $0.payment == "Credit" }.map(\.balanceDue))))
+        ], x: left, top: y + 20, width: sectionWidth, columns: both ? 2 : 4, rowHeight: 32)
+      }
+      if scope.showsExpenses {
+        heading("Selected expenses summary", x: expenseX, width: sectionWidth, top: y)
+        metricGrid([
+          ("Cash expenses", money(BusinessSalesFilters.sum(activeExpenses.map(\.amount)))),
+          ("Operating expenses", money(BusinessSalesFilters.sum(activeExpenses.filter { !$0.details.category.isInventory }.map(\.amount)))),
+          ("Inventory payments", money(BusinessSalesFilters.sum(activeExpenses.filter { $0.details.category.isInventory }.map(\.amount))))
+        ], x: expenseX, top: y + 20, width: sectionWidth, columns: both ? 2 : 3, rowHeight: 32)
+      }
+      y += both ? 86 : 54
+      line("Totals exclude cancelled sales and voided expenses; history may include them.", top: y,
+        size: 10, color: gray)
+      y += 19
+      divider(y)
+      y += 10
+
+      if scope.showsSales {
+        let rankings: [(String, [BusinessRanking])] = [
+          ("Top-selling items", BusinessInsightsData.items(active, book: book)),
+          ("Recorded by · sales", BusinessInsightsData.recordedBy(active)),
+          ("Served by · services", BusinessInsightsData.servedBy(active))
+        ]
+        let column = (width - 2 * gap) / 3
+        for (index, group) in rankings.enumerated() {
+          let x = left + CGFloat(index) * (column + gap)
+          heading(group.0, x: x, width: column, top: y)
+          let shown = group.1.prefix(2)
+          for (rowIndex, row) in shown.enumerated() {
+            let top = y + 19 + CGFloat(rowIndex) * 24
+            line(row.name, x: x, top: top, width: column, size: 10, color: gray)
+            line(money(row.amount), x: x, top: top + 12, width: column,
+              size: 10, bold: true, color: ink, fit: true)
+          }
+          line(count(group.1.count, shown: shown.count), x: x, top: y + 70,
+            width: column, size: 9.5, color: gray)
+        }
+        y += 90
+        divider(y)
+        y += 10
+      }
+
+      // Every row uses 31 points and the footer starts at 779. The available
+      // height is known here, so the list cannot overlap the reserved footer.
+      let cap = max(0, min(12, Int((752 - (y + 35)) / 31)))
+      if scope.showsSales {
+        heading("Recent sales (\(rows.count))", x: left, width: sectionWidth, top: y)
+        let shown = rows.prefix(cap)
+        line(count(rows.count, shown: shown.count), x: left, top: y + 18,
+          width: sectionWidth, size: 10, color: gray)
+        for (index, sale) in shown.enumerated() {
+          let top = y + 35 + CGFloat(index) * 31
+          line(sale.customer, x: left, top: top, width: sectionWidth - 132, size: 11, bold: true, color: ink)
+          line(money(sale.total), x: left + sectionWidth - 127, top: top, width: 127,
+            size: 11, bold: true, color: sale.isCancelled ? gray : ink, align: .right, fit: true)
+          let detail = [sale.isCancelled ? "Cancelled" : sale.paymentStatus.rawValue,
+            sale.date.formatted(date: .numeric, time: .omitted), sale.payment, sale.seller]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+          line(detail, x: left, top: top + 14, width: sectionWidth, size: 9.5, color: gray)
+          divider(top + 28, x: left, width: sectionWidth)
+        }
+      }
+      if scope.showsExpenses {
+        heading("Recent expenses (\(expenses.count))", x: expenseX, width: sectionWidth, top: y)
+        let shown = expenses.prefix(cap)
+        line(count(expenses.count, shown: shown.count), x: expenseX, top: y + 18,
+          width: sectionWidth, size: 10, color: gray)
+        for (index, expense) in shown.enumerated() {
+          let value = expense.details
+          let top = y + 35 + CGFloat(index) * 31
+          line(value.payee, x: expenseX, top: top, width: sectionWidth - 132, size: 11, bold: true, color: ink)
+          line(money(value.amount), x: expenseX + sectionWidth - 127, top: top, width: 127,
+            size: 11, bold: true, color: expense.isVoided ? gray : ink, align: .right, fit: true)
+          let detail = [expense.isVoided ? "Voided" : value.category.rawValue,
+            value.date.formatted(date: .numeric, time: .omitted), value.payment.rawValue,
+            expense.receipt == nil ? "" : "Receipt", value.recordedBy]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+          line(detail, x: expenseX, top: top + 14, width: sectionWidth, size: 9.5, color: gray)
+          divider(top + 28, x: expenseX, width: sectionWidth)
+        }
+      }
+
+      divider(775)
+      line("One-page summary · complete records are in PayTrail; long labels may be shortened.",
+        top: 785, size: 10, bold: true, color: gray)
+      line("PayTrail-generated local records · Not a verified provider statement",
+        top: 802, width: 450, size: 10, color: gray)
+      line("1 / 1", x: 501, top: 802, width: 62, size: 10, bold: true,
+        color: ink, align: .right)
     }
   }
 }

@@ -140,6 +140,8 @@ Overview and Insights show estimated profit for the selected period: recorded sa
 
 ### Individual documents
 
+All four PDF layouts are single-page A4 summaries. Individual records retain core details including amount, status, references, category and purpose; extreme custom text may be shortened with a visible notice. Sales receipts and period reports show a bounded selection of rows, complete matching totals, and explicit omitted-record counts where needed. Full records remain available in the app; encrypted backups are unaffected. The automatic layout guard checks that each renderer begins exactly one page, and PDFKit rendering regression tests are available with the on-demand iOS suite.
+
 Open a Business sale or individual payment (including credit repayments) to save or share a device-authenticated PDF. Paid and partially paid sales produce receipts for their recorded paid amounts; unpaid or cancelled sales produce sale records instead. The selected payment receipt shows its actual allocation rather than the original transfer's amount. These local records are not fiscal invoices or independent payment confirmations. Customer phone numbers and purchase costs are omitted; PDFs include payment references and are unencrypted.
 
 In Personal, open a transaction and choose Save PDF or Share PDF for an Expense Record or Transaction Record. It is a self-recorded summary with status, amount, date, category, purpose and selected identifiers using the number-masking setting; not official payment proof. Raw receipt images, private notes and account balances are excluded. Both exports require device authentication.
