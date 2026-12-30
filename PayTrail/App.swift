@@ -34,6 +34,8 @@ import SwiftUI
             error = "Could not update default categories. Your existing records are unchanged."
           }
         }
+        var paired = book
+        if paired.reconcileBKToMomoTransfers() { _ = save(paired) }
       }
       UserDefaults.standard.removeObject(forKey: "sendingLine")
       ready = true

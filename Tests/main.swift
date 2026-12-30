@@ -138,6 +138,41 @@ let bankEntry = MoneyMessage.parse(bankText)!
 precondition(
   bankEntry.fee == 20 && bankEntry.amount == 900 && bankEntry.balance?.amount == 2500
     && bankEntry.reference == "0700000000" && bankEntry.funding == .bk)
+let ownMomoText =
+  "You have received 25000 RWF from FRIDOLIN NIYONSABA (*********915) on your mobile money account at 2026-12-29 09:20:13. Message from Sender:FRIDOLIN NIYONSABA,AcctId:XXXXXXXXX361,FSP:Bank of Kigali. Your new balance:27498 RWF. Financial Transaction Id: 32955831616"
+let ownBKText =
+  "TRANSFER - EKASH Beneficiary: Fridolin NIYONSABA Credited account: 0788232369 Debited account: 100086336361 Amount:RWF 25000.00 Transaction Charge:RWF 20 Event #:FTCM27363EIGKCG4N Status: COMPLETED Date: 2026-12-29 09:20:12.566 Channel:MOBILE Available Balance:RWF 5,000 For enquiry call BK:250788143000/4455"
+let ownMomo = MoneyMessage.parse(ownMomoText)!
+let ownBK = MoneyMessage.parse(ownBKText)!
+precondition(ownMomo.sourceInstitution == BalanceSource.bk.rawValue
+  && ownMomo.counterpartySuffix == "361" && ownMomo.balance?.amount == 27498)
+precondition(ownBK.accountSuffix == "6361" && ownBK.balance?.amount == 5000)
+for pair in [[ownMomo, ownBK], [ownBK, ownMomo]] {
+  let merged = SMSBatch(Ledger(), pair).ledger
+  precondition(merged.valid && merged.entries.count == 2)
+  let sent = merged.entries.first { $0.institution == .bk }!
+  let received = merged.entries.first { $0.institution == .momo }!
+  precondition(sent.direction == "Transfer" && sent.spending == 20
+    && sent.paymentTitle == "Bank of Kigali → MTN MoMo")
+  precondition(received.direction == "Transfer in" && received.originalPayment == sent.id)
+  precondition(merged.entries.map(\.netSpending).reduce(0, +) == 20)
+  precondition(merged.latestBalance(.momo)?.amount == 27498
+    && merged.latestBalance(.bk)?.amount == 5000)
+  precondition(Filters(period: "All time").select(merged.trackedEntries).count == 1)
+  precondition(Filters(period: "All time", account: BalanceSource.momo.rawValue)
+    .select(merged.trackedEntries).count == 1)
+  precondition(SMSBatch(merged, pair).duplicates == 2)
+}
+let unrelatedMomo = MoneyMessage.parse(ownMomoText.replacingOccurrences(
+  of: "AcctId:XXXXXXXXX361", with: "AcctId:XXXXXXXXX999"))!
+let unrelated = SMSBatch(Ledger(), [ownBK, unrelatedMomo]).ledger
+precondition(unrelated.entries.first { $0.institution == .bk }?.direction == "Expense")
+precondition(unrelated.entries.first { $0.institution == .momo }?.direction == "Income")
+var oldPair = Ledger()
+oldPair.entries = [ownBK, ownMomo]
+for i in oldPair.entries.indices { oldPair.entries[i].category = oldPair.groups[0].id }
+precondition(SMSBatch(oldPair, []).ledger.entries.first { $0.institution == .momo }?.direction == "Transfer in")
+print("BK to MoMo statement pairing passed")
 precondition(
   MoneyMessage.parse(bankText.replacingOccurrences(of: "COMPLETED", with: "FAILED"))?.status
     == "Failed")

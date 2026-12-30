@@ -103,7 +103,9 @@ struct SettingsPage: View {
     let next = try JSONDecoder().decode(Ledger.self, from: data)
     guard next.valid else { throw CocoaError(.fileReadCorruptFile) }
     // Old encrypted or plaintext backups get the same conservative migration.
-    preview = PersonalRestorePreview(book: next.migratingStarterCategories() ?? next)
+    var restored = next.migratingStarterCategories() ?? next
+    restored.reconcileBKToMomoTransfers()
+    preview = PersonalRestorePreview(book: restored)
   }
 
   private func processBackup() {

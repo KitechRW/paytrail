@@ -110,6 +110,21 @@ struct PersonalTransactionDetail: View {
             .font(.subheadline.weight(.medium)).foregroundStyle(brandAccent)
         }
       }
+      if let linked = store.book.entries.first(where: {
+        $0.originalPayment == entry.id && $0.direction == "Transfer in"
+          && $0.institution == .momo
+      }) {
+        Section("Linked MoMo receipt") {
+          LabeledContent("Received in", value: linked.accountLabel)
+          if let id = linked.confirmationID {
+            LabeledContent("Transaction ID", value: privateLabel(id, masked: mask))
+              .textSelection(.enabled)
+          }
+          if let balance = linked.balance {
+            LabeledContent("Reported balance", value: balance.display)
+          }
+        }
+      }
       Section("Record PDF") {
         TransactionRecordActions(entryID: entry.id)
       }
@@ -206,7 +221,7 @@ struct Editor: View {
     field = nil
     if item.usdCents != nil && original == nil { item.appliedRate = store.book.exchangeRate }
     item.amount = Int(amount) ?? 0
-    if !item.isReturn { item.originalPayment = nil }
+    if !item.isReturn && item.direction != "Transfer in" { item.originalPayment = nil }
     if item.direction == "Reversal" && item.originalPayment == nil {
       problem = "Select the original payment to reverse."
       return

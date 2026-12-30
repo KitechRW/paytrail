@@ -136,6 +136,7 @@ struct Entry: Codable, Identifiable {
   var popupPayment: Bool?
   var externalID: String?
   var destinationInstitution: String?
+  var sourceInstitution: String?
   var unnumberedEKashReceipt: Bool {
     importedMessage == true && method == "eKash" && funding == .momo &&
       destinationInstitution != nil && confirmationID != nil && reference.isEmpty
@@ -453,7 +454,7 @@ struct Filters: Equatable {
   func select(_ entries: [Entry], now: Date = Date()) -> [Entry] {
     let cal = Calendar.current
     let interval = window(now)
-    return entries.filter { e in
+    let matching = entries.filter { e in
       let within =
         period == "Custom"
         ? (e.date >= cal.startOfDay(for: start) && cal.startOfDay(for: e.date) <= end)
@@ -469,6 +470,13 @@ struct Filters: Equatable {
             + (e.tags ?? []).flatMap { [$0, "#" + $0] }).joined(separator: " ")
             .localizedCaseInsensitiveContains(query))
     }.sorted { $0.date > $1.date }
+    guard account.isEmpty, direction.isEmpty, query.isEmpty else { return matching }
+    let sourceIDs = Set(matching.map(\.id))
+    return matching.filter { e in
+      !(e.direction == "Transfer in" && e.institution == .momo
+        && e.sourceInstitution == BalanceSource.bk.rawValue
+        && e.originalPayment.map { sourceIDs.contains($0) } == true)
+    }
   }
 }
 
@@ -689,6 +697,13 @@ enum MoneyMessage {
     entry.payee = m[3].clean.replacingOccurrences(
       of: #" \(\*+[0-9]+\)$"#, with: "", options: .regularExpression)
     entry.purpose = "M-Money"
+    if received,
+      groups(#"\bFSP:\s*Bank of Kigali\b"#).count == 1,
+      let suffix = groups(#"\bAcctId:\s*[X*]+([0-9]{3,4})\b"#).first?.first
+    {
+      entry.sourceInstitution = BalanceSource.bk.rawValue
+      entry.counterpartySuffix = suffix
+    }
     if let parts = groups(#"\b(?:to|from)\s+(.+?)\s+\(?([0-9]{4,15})\)?(?=\s|[.,;]|$)"#).first,
       entry.payee.hasSuffix(parts[1]) || entry.payee.hasSuffix(parts[1] + ")")
     {
@@ -1229,6 +1244,53 @@ extension MoneyMessage {
 }
 
 extension Ledger {
+  // Pair two independent statements for one movement of money. Each account keeps its own
+  // reported balance and transaction ID; only the BK charge contributes to spending.
+  @discardableResult mutating func reconcileBKToMomoTransfers() -> Bool {
+    var changed = false
+    let outgoing = entries.indices.filter { index in
+      let row = entries[index]
+      return row.institution == .bk && row.method == "eKash" && row.importedMessage == true
+        && row.status == "Successful" && ["Expense", "Transfer"].contains(row.direction)
+        && row.amount > 0 && row.confirmationID != nil && row.accountSuffix != nil
+        && !row.reference.isEmpty
+    }
+    let incoming = entries.indices.filter { index in
+      let row = entries[index]
+      return row.institution == .momo && row.importedMessage == true
+        && row.status == "Successful" && row.direction == "Income"
+        && row.sourceInstitution == BalanceSource.bk.rawValue
+        && row.counterpartySuffix != nil && row.confirmationID != nil
+    }
+    func candidates(for debit: Entry) -> [Int] {
+      incoming.filter { index in
+        let credit = entries[index]
+        guard let sourceSuffix = debit.accountSuffix,
+          let hint = credit.counterpartySuffix,
+          sourceSuffix.hasSuffix(hint), debit.amount == credit.amount,
+          abs(debit.date.timeIntervalSince(credit.date)) <= 5,
+          debit.payee.clean.caseInsensitiveCompare(credit.payee.clean) == .orderedSame
+        else { return false }
+        return true
+      }
+    }
+    for debitIndex in outgoing {
+      let matches = candidates(for: entries[debitIndex])
+      guard matches.count == 1 else { continue }
+      let creditIndex = matches[0]
+      guard outgoing.filter({ candidates(for: entries[$0]).contains(creditIndex) }).count == 1
+      else { continue }
+      changed = true
+      entries[debitIndex].direction = "Transfer"
+      entries[debitIndex].destinationInstitution = BalanceSource.momo.rawValue
+      entries[creditIndex].direction = "Transfer in"
+      entries[creditIndex].originalPayment = entries[debitIndex].id
+      entries[creditIndex].category = entries[debitIndex].category
+      entries[creditIndex].child = entries[debitIndex].child
+    }
+    return changed
+  }
+
   // An Equity sent receipt can identify the other leg of a transfer to our tracked BK account.
   // Keep the source bank's reported balance; the receiving leg has no BK balance statement.
   mutating func creditOwnEquityTransfers() {
@@ -1378,6 +1440,10 @@ extension Entry {
   var filterMethod: String { popupPayment == true ? popupMethod : method }
   var paymentTitle: String {
     if let shortcutTitle { return shortcutTitle }
+    if method == "eKash" && institution == .bk
+      && destinationInstitution == BalanceSource.momo.rawValue {
+      return "Bank of Kigali → MTN MoMo"
+    }
     if method == "Bank" { return "Bank Transfer · " + (institution?.rawValue ?? route) }
     return popupPayment == true ? popupMethod : paymentLabel(route)
   }
@@ -1622,6 +1688,7 @@ struct SMSBatch {
   init(_ book: Ledger, _ messages: [Entry]) {
     ledger = book
     ledger.creditOwnEquityTransfers()
+    ledger.reconcileBKToMomoTransfers()
     for var sms in messages {
       ledger.classifyEKash(&sms)
       if sms.usdCents != nil && sms.appliedRate == nil { sms.appliedRate = book.exchangeRate }
@@ -1651,6 +1718,7 @@ struct SMSBatch {
            let next = ledger.linkingRide(target.id, to: sms) {
           ledger = next
           ledger.creditOwnEquityTransfers()
+          ledger.reconcileBKToMomoTransfers()
           linked.append(sms)
         } else { review.append(sms) }
         continue
@@ -1673,6 +1741,7 @@ struct SMSBatch {
       }) { sms.category = transport.id }
       ledger.entries.append(sms)
       ledger.creditOwnEquityTransfers()
+      ledger.reconcileBKToMomoTransfers()
       added.append(sms)
     }
   }
