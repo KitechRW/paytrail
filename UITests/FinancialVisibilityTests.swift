@@ -1,7 +1,7 @@
 import XCTest
 
 final class FinancialVisibilityTests: XCTestCase {
-  @MainActor func testBusinessVisibilityIsTemporaryAndMasksBothTotals() {
+  @MainActor func testBusinessVisibilityIsTemporaryAndMasksSalesTotal() {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments += ["-paytrailWorkspace", "Business", "-hideBalances", "YES"]
@@ -13,13 +13,10 @@ final class FinancialVisibilityTests: XCTestCase {
     menu.tap()
     let eye = app.buttons["privacy.visibility.toggle"]
     let sales = app.staticTexts["business.overview.salesToday"]
-    let collected = app.staticTexts["business.overview.collectedToday"]
     XCTAssertTrue(eye.waitForExistence(timeout: 8))
     XCTAssertEqual(sales.label, "••••")
-    XCTAssertEqual(collected.label, "••••")
     eye.tap()
     XCTAssertNotEqual(sales.label, "••••")
-    XCTAssertNotEqual(collected.label, "••••")
     app.buttons["business.menu.4"].tap()
     let setting = app.switches["privacy.visibility.default"]
     for _ in 0..<3 where !setting.exists { app.swipeUp() }
@@ -32,7 +29,6 @@ final class FinancialVisibilityTests: XCTestCase {
     app.activate()
     XCTAssertTrue(eye.waitForExistence(timeout: 30))
     XCTAssertEqual(sales.label, "••••")
-    XCTAssertEqual(collected.label, "••••")
   }
 
   @MainActor func testPersonalEyeDoesNotChangeDefault() {

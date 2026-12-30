@@ -78,6 +78,24 @@ final class BusinessWorkspaceTests: XCTestCase {
     app.swipeDown()
     XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
   }
+
+  @MainActor func testOverviewShowsActionsAndCompactPeriodFilters() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["-paytrailWorkspace", "Business"]
+    app.launch()
+    XCTAssertTrue(app.buttons["business.menu.0"].waitForExistence(timeout: 30))
+    if app.buttons["Set up Business"].exists { app.buttons["Set up Business"].tap() }
+    app.buttons["business.menu.0"].tap()
+    XCTAssertTrue(app.buttons["business.overview.newSale"].isHittable)
+    let options = app.buttons["business.overview.controls"]
+    XCTAssertTrue(options.isHittable)
+    options.tap()
+    XCTAssertTrue(app.navigationBars["Period and filters"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.descendants(matching: .any)["business.overview.controls.period"].firstMatch.exists)
+    app.navigationBars["Period and filters"].buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["business.overview.newSale"].isHittable)
+  }
   @MainActor func testNewExpenseUsesDedicatedScreenAndProtectsDraft() {
     continueAfterFailure = false
     let app = XCUIApplication()

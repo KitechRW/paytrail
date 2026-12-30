@@ -128,8 +128,8 @@ struct BusinessWorkspace: View {
           if path.isEmpty && (tab == 0 || tab == 1) {
             ToolbarItem(placement: .topBarTrailing) {
               BusinessReportButton(store: store, timeline: timeline,
-                filters: tab == 1 ? salesFilters : BusinessSalesFilters(lifecycle: "Active"),
-                expenseFilters: tab == 1 ? effectiveExpenseFilters : BusinessExpenseFilters(status: "Active"),
+                filters: salesFilters,
+                expenseFilters: tab == 1 ? effectiveExpenseFilters : expenseFilters,
                 scope: tab == 1 ? transactionScope : .all,
                 includePeriodSummary: tab == 0 || (transactionScope == .all &&
                   !salesFilters.hasAdvancedFilters && salesFilters.query.isEmpty && !expenseFilters.hasAdvancedFilters))
@@ -294,16 +294,39 @@ struct BusinessWorkspace: View {
 
   private var overview: some View {
     let now = Date()
-    let rows = store.book.sales(in: timeline, now: now)
-    let expenses = store.book.expenses(in: timeline, now: now)
+    let book = overviewBook
+    let rows = book.sales(in: timeline, now: now)
+    let expenses = book.expenses(in: timeline, now: now)
     let recent = (rows.map(BusinessRecentRecord.sale) + expenses.map(BusinessRecentRecord.expense))
       .sorted { $0.date > $1.date }
-    let outstanding = store.book.creditDue(in: timeline, now: now)
+    let outstanding = book.creditDue(in: timeline, now: now)
     let low = store.book.productsEnabled ? store.book.lowStock.filter { $0.stockNeedsCount != true } : []
     return List {
-      Section { PeriodControls(f: $timeline, accessibilityID: "business.filters.period") }
-      Section { financialCard(now: now) }.listRowBackground(pine)
-      Section { BusinessSalesTrend(trend: BusinessInsightsData.trend(book: store.book, period: timeline, now: now), timeline: timeline) }
+      Section {
+        CompactOverviewControls(period: $timeline, activeCount: overviewFilterCount,
+          accessibilityID: "business.overview.controls") {
+          BusinessSalesControls(book: store.book, period: $timeline, filters: $salesFilters,
+            showPeriod: false)
+          BusinessExpenseFilterControls(filters: $expenseFilters)
+        }
+      }.listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+      Section { financialCard(book: book, now: now) }.listRowBackground(pine)
+      Section {
+        HStack(spacing: 10) {
+          Button { path.append(.form(.sale)) } label: {
+            Label("New sale", systemImage: "plus.circle.fill")
+              .font(.subheadline.bold())
+              .foregroundStyle(.white)
+              .frame(maxWidth: .infinity, minHeight: 52)
+              .background(pine, in: RoundedRectangle(cornerRadius: 15))
+          }.buttonStyle(.plain).accessibilityIdentifier("business.overview.newSale")
+          SMSPaste(title: "Capture report", outlined: true) { capture.receive($0) }
+        }
+      }.listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        .listRowSeparator(.hidden)
+      Section { BusinessSalesTrend(trend: BusinessInsightsData.trend(book: book, period: timeline, now: now), timeline: timeline) }
       Section {
         Button { path.append(.insights) } label: {
           HStack(spacing: 12) {
@@ -372,46 +395,30 @@ struct BusinessWorkspace: View {
     }
   }
 
-  private func financialCard(now: Date) -> some View {
-    let totals = store.book.profit(in: timeline, now: now)
-    return FinancialSummaryCard(title: store.book.shopName, period: timeline.period,
+  private var overviewFilterCount: Int {
+    [salesFilters.lifecycle, salesFilters.customer, salesFilters.item, salesFilters.staff,
+      salesFilters.method, salesFilters.credit, salesFilters.query,
+      expenseFilters.status, expenseFilters.query].filter { !$0.isEmpty }.count
+      + (expenseFilters.category == nil ? 0 : 1)
+  }
+
+  private var overviewBook: BusinessBook {
+    var book = store.book
+    book.sales = salesFilters.select(book.sales)
+    book.expenses = expenseFilters.select(book.expenses ?? [])
+    return book
+  }
+
+  private func financialCard(book: BusinessBook, now: Date) -> some View {
+    FinancialSummaryCard(title: book.shopName, period: "",
       hidden: $hideBalances, subject: "period amounts") {
       HStack(alignment: .firstTextBaseline) {
-        Text("Sales").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+        Text(timeline.period == "Today" ? "Sales today" : "Sales · " + timeline.period)
+          .font(.subheadline).foregroundStyle(.white.opacity(0.85))
         Spacer()
-        Text(hideBalances ? "••••" : money(store.book.salesTotal(in: timeline, now: now)))
+        Text(hideBalances ? "••••" : money(book.salesTotal(in: timeline, now: now)))
           .font(.title2.bold()).minimumScaleFactor(0.7)
           .accessibilityIdentifier("business.overview.salesToday")
-      }
-      HStack {
-        Text("Collected").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-        Spacer()
-        Text(hideBalances ? "••••" : money(store.book.collected(in: timeline, now: now)))
-          .font(.subheadline.bold())
-          .accessibilityIdentifier("business.overview.collectedToday")
-      }
-      Divider().overlay(.white.opacity(0.35))
-      HStack {
-        Text("Operating expenses").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-        Spacer()
-        Text(hideBalances ? "••••" : money(totals.operatingExpenses)).font(.subheadline.weight(.semibold))
-      }
-      HStack {
-        Text("Inventory purchases").font(.caption).foregroundStyle(.white.opacity(0.85))
-        Spacer()
-        Text(hideBalances ? "••••" : money(totals.inventoryPurchases)).font(.caption.weight(.semibold))
-      }
-      HStack {
-        Text("Estimated net profit").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-        Spacer()
-        Text(totals.netProfit == nil ? "Incomplete" :
-          hideBalances ? "••••" : totals.netProfit.map(money) ?? "Incomplete")
-          .font(.subheadline.bold()).minimumScaleFactor(0.75)
-          .accessibilityIdentifier("business.overview.netProfit")
-      }
-      if totals.netProfit == nil {
-        Text(totals.missingCostSales > 0 ? "Some historical product costs are unavailable. See Insights." : "Profit cannot be calculated reliably.")
-          .font(.caption).foregroundStyle(.white.opacity(0.85))
       }
     }
   }

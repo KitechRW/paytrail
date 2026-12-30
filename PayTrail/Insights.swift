@@ -109,6 +109,7 @@ private struct PaymentLabel: View {
 struct SMSPaste: View {
   var title = "Paste message"
   var compact = false
+  var outlined = false
   var receive: @MainActor (String) -> Void = { MoneyInbox.shared.receive($0) }
 
   @Environment(\.scenePhase) private var scenePhase
@@ -133,6 +134,14 @@ struct SMSPaste: View {
         .foregroundStyle(clipboard.available ? pine : Color.secondary)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
+      } else if outlined {
+        Label(title, systemImage: "doc.on.clipboard")
+          .font(.subheadline.bold())
+          .foregroundStyle(brandAccent)
+          .frame(maxWidth: .infinity, minHeight: 52)
+          .background(Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: 15))
+          .overlay(RoundedRectangle(cornerRadius: 15).stroke(brandAccent.opacity(0.55)))
       } else {
         PaymentLabel(title: title, icon: "doc.on.clipboard")
       }

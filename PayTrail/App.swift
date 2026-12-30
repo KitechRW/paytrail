@@ -329,18 +329,88 @@ struct FinancialSummaryCard<Content: View>: View {
         FinancialVisibilityButton(hidden: $hidden, subject: subject)
           .foregroundStyle(.white.opacity(0.9))
       }
-      Text(period).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+      if !period.isEmpty {
+        Text(period).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+      }
       content
     }.foregroundStyle(.white).padding(.vertical, 8)
+  }
+}
+
+extension Filters {
+  var overviewFilterCount: Int {
+    [account, method, status, direction, tag, query].filter { !$0.isEmpty }.count
+      + (category == nil ? 0 : 1) + (child == nil ? 0 : 1)
+  }
+}
+
+struct CompactOverviewControls<FilterContent: View>: View {
+  @Binding var period: Filters
+  let activeCount: Int
+  let accessibilityID: String
+  let filters: FilterContent
+  @State private var showingOptions = false
+
+  init(period: Binding<Filters>, activeCount: Int, accessibilityID: String,
+       @ViewBuilder filters: () -> FilterContent) {
+    _period = period
+    self.activeCount = activeCount
+    self.accessibilityID = accessibilityID
+    self.filters = filters()
+  }
+
+  var body: some View {
+    Button { showingOptions = true } label: {
+      HStack(spacing: 10) {
+        Image(systemName: "calendar").foregroundStyle(brandAccent)
+        Text(period.period).lineLimit(1)
+        Spacer(minLength: 4)
+        Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 1, height: 24)
+        Image(systemName: "line.3.horizontal.decrease").foregroundStyle(brandAccent)
+        Text(activeCount == 0 ? "Filters" : "Filters (\(activeCount))").lineLimit(1)
+        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+      }
+      .font(.subheadline.weight(.medium))
+      .foregroundStyle(.primary)
+      .padding(.horizontal, 15)
+      .frame(maxWidth: .infinity, minHeight: 48)
+      .background(Color(uiColor: .secondarySystemGroupedBackground),
+        in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(accessibilityID)
+    .accessibilityLabel("\(period.period), \(activeCount) active filters. Change period and filters")
+    .sheet(isPresented: $showingOptions) {
+      NavigationStack {
+        Form {
+          Section("Period") {
+            PeriodControls(f: $period, accessibilityID: accessibilityID + ".period")
+          }
+          filters
+        }
+        .navigationTitle("Period and filters")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Done") { showingOptions = false }
+          }
+        }
+      }
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
+    }
   }
 }
 
 struct Controls: View {
   @EnvironmentObject var store: Store
   @Binding var f: Filters
+  var showPeriod = true
   var body: some View {
     Section {
-      PeriodControls(f: $f, accessibilityID: "personal.filters.period")
+      if showPeriod { PeriodControls(f: $f, accessibilityID: "personal.filters.period") }
       if !f.query.isEmpty {
         Button("Clear search “\(f.query)”") { f.query = "" }
       }
@@ -482,7 +552,13 @@ struct Dashboard: View {
     let pending = rows.filter { $0.status == "Pending" && $0.direction == "Expense" }.map(\.cost)
       .reduce(0, +)
     List {
-      Controls(f: $filters)
+      Section {
+        CompactOverviewControls(period: $filters, activeCount: filters.overviewFilterCount,
+          accessibilityID: "personal.overview.controls") {
+          Controls(f: $filters, showPeriod: false)
+        }
+      }.listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
       Section {
         FinancialSummaryCard(title: "Personal finances", period: filters.period,
           hidden: $hidden, subject: "balances") {
@@ -514,14 +590,16 @@ struct Dashboard: View {
         }.listRowBackground(pine)
       }
       Section {
+        PaymentActions { showingPayment = true }
+          .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+      }
+      Section {
         if !smsInbox.waiting.isEmpty {
           NavigationLink("Review SMS receipts (\(smsInbox.waiting.count))") { SMSImports() }
         }
         AccountBalances(book: store.book, hidden: hidden)
-        PaymentActions { showingPayment = true }
-          .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
       } header: {
         Text("Last reported balances")
       } footer: {
