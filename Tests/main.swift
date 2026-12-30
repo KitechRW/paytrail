@@ -169,7 +169,10 @@ let unrelated = SMSBatch(Ledger(), [ownBK, unrelatedMomo]).ledger
 precondition(unrelated.entries.first { $0.institution == .bk }?.direction == "Expense")
 precondition(unrelated.entries.first { $0.institution == .momo }?.direction == "Income")
 var oldPair = Ledger()
-oldPair.entries = [ownBK, ownMomo]
+var oldMomo = ownMomo
+oldMomo.sourceInstitution = nil
+oldMomo.counterpartySuffix = nil
+oldPair.entries = [ownBK, oldMomo]
 for i in oldPair.entries.indices { oldPair.entries[i].category = oldPair.groups[0].id }
 precondition(SMSBatch(oldPair, []).ledger.entries.first { $0.institution == .momo }?.direction == "Transfer in")
 print("BK to MoMo statement pairing passed")

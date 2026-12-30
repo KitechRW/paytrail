@@ -1259,19 +1259,25 @@ extension Ledger {
       let row = entries[index]
       return row.institution == .momo && row.importedMessage == true
         && row.status == "Successful" && row.direction == "Income"
-        && row.sourceInstitution == BalanceSource.bk.rawValue
-        && row.counterpartySuffix != nil && row.confirmationID != nil
+        && row.confirmationID != nil && row.balance?.source == .momo
     }
     func candidates(for debit: Entry) -> [Int] {
       incoming.filter { index in
         let credit = entries[index]
         guard let sourceSuffix = debit.accountSuffix,
-          let hint = credit.counterpartySuffix,
-          sourceSuffix.hasSuffix(hint), debit.amount == credit.amount,
-          abs(debit.date.timeIntervalSince(credit.date)) <= 5,
+          debit.amount == credit.amount,
           debit.payee.clean.caseInsensitiveCompare(credit.payee.clean) == .orderedSame
         else { return false }
-        return true
+        let gap = abs(debit.date.timeIntervalSince(credit.date))
+        if credit.sourceInstitution == BalanceSource.bk.rawValue,
+          let hint = credit.counterpartySuffix {
+          return sourceSuffix.hasSuffix(hint) && gap <= 5
+        }
+        // Older ledgers saved neither FSP nor AcctId. Use only a uniquely matching
+        // bank statement and wallet credit less than a second apart.
+        return credit.sourceInstitution == nil && credit.counterpartySuffix == nil
+          && credit.method == "MTN MoMo" && credit.reference.isEmpty
+          && trackedSuffix(.bk) == sourceSuffix && gap <= 1
       }
     }
     for debitIndex in outgoing {
@@ -1284,6 +1290,7 @@ extension Ledger {
       entries[debitIndex].direction = "Transfer"
       entries[debitIndex].destinationInstitution = BalanceSource.momo.rawValue
       entries[creditIndex].direction = "Transfer in"
+      entries[creditIndex].sourceInstitution = BalanceSource.bk.rawValue
       entries[creditIndex].originalPayment = entries[debitIndex].id
       entries[creditIndex].category = entries[debitIndex].category
       entries[creditIndex].child = entries[debitIndex].child
