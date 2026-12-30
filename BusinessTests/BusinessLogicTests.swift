@@ -406,7 +406,7 @@ final class BusinessLogicTests: XCTestCase {
     let personal = Store()
     personal.load(context)
     var ledger = personal.book
-    ledger.exchangeRate = 1234
+    ledger.usdRate = 1234
     XCTAssertTrue(personal.save(ledger))
     let business = BusinessStore()
     business.load(context)
