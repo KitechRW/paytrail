@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      run_ui_tests:
+        description: Run iOS simulator UI tests
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -98,9 +104,9 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" PayTrail-*.ipa* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-  keyboard:
-    # Run the iOS simulator suite only when manually requested in Actions.
-    if: github.event_name == 'workflow_dispatch'
+  ui_tests:
+    # A manual build keeps the simulator suite off unless explicitly selected.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_ui_tests == true
     runs-on: macos-15-intel
     timeout-minutes: 32
     steps:
@@ -113,7 +119,7 @@ jobs:
           echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
           unzip -q xcodegen.zip -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
-      - name: Compile keyboard tests before booting Simulator
+      - name: Compile UI tests before booting Simulator
         run: |
           xcodebuild -version
           xcrun simctl list runtimes
@@ -125,7 +131,7 @@ jobs:
         run: |
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl bootstatus "$DEVICE" -b
-      - name: Check menu position and keyboard dismissal
+      - name: Run iOS simulator UI tests
         timeout-minutes: 15
         run: |
           xcodebuild -project PayTrail.xcodeproj -scheme PayTrail -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath TestBuild -parallel-testing-enabled NO test-without-building
