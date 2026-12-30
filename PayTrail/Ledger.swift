@@ -1229,6 +1229,34 @@ extension MoneyMessage {
 }
 
 extension Ledger {
+  // An Equity sent receipt can identify the other leg of a transfer to our tracked BK account.
+  // Keep the source bank's reported balance; the receiving leg has no BK balance statement.
+  mutating func creditOwnEquityTransfers() {
+    let target = trackedSuffix(.bk)
+    guard let target else { return }
+    for index in entries.indices {
+      let sent = entries[index]
+      guard sent.institution == .equity, sent.importedMessage == true,
+        sent.status == "Successful", ["Expense", "Transfer"].contains(sent.direction),
+        sent.counterpartySuffix == target, sent.amount > 0,
+        sent.confirmationID != nil else { continue }
+      if entries[index].direction == "Expense" { entries[index].direction = "Transfer" }
+      guard !entries.contains(where: {
+        $0.originalPayment == sent.id && $0.direction == "Transfer in"
+      }) else { continue }
+      var incoming = Entry(amount: sent.amount, date: sent.date, method: "Bank",
+        status: "Successful", direction: "Transfer in", payee: sent.payee,
+        purpose: "From Equity Bank")
+      incoming.funding = .bk
+      incoming.category = sent.category
+      incoming.accountSuffix = target
+      incoming.originalPayment = sent.id
+      incoming.confirmationDate = sent.confirmationDate
+      incoming.confirmationID = sent.confirmationID
+      entries.append(incoming)
+    }
+  }
+
   func suffixes(_ source: BalanceSource) -> [String] {
     Set(entries.filter { $0.institution == source }.compactMap(\.accountSuffix)).sorted()
   }
@@ -1593,6 +1621,7 @@ struct SMSBatch {
 
   init(_ book: Ledger, _ messages: [Entry]) {
     ledger = book
+    ledger.creditOwnEquityTransfers()
     for var sms in messages {
       ledger.classifyEKash(&sms)
       if sms.usdCents != nil && sms.appliedRate == nil { sms.appliedRate = book.exchangeRate }
@@ -1621,6 +1650,7 @@ struct SMSBatch {
              (target.destinationInstitution == nil || target.destinationInstitution == sms.destinationInstitution)),
            let next = ledger.linkingRide(target.id, to: sms) {
           ledger = next
+          ledger.creditOwnEquityTransfers()
           linked.append(sms)
         } else { review.append(sms) }
         continue
@@ -1642,6 +1672,7 @@ struct SMSBatch {
         !$0.archived && $0.name.lowercased() == "transport"
       }) { sms.category = transport.id }
       ledger.entries.append(sms)
+      ledger.creditOwnEquityTransfers()
       added.append(sms)
     }
   }

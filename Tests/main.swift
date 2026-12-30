@@ -316,6 +316,30 @@ precondition(
   equities.snapshots("Equity Bank").first?.amount == 780
     && equities.snapshots("Equity Bank").count == 1)
 precondition(MoneyMessage.parse(eqText)!.repeatsConfirmation(in: equities))
+let ownEquityText =
+  "25020.00 RWF has been successfully sent to FRIDOLIN NIYONSABA 1*******6361 . Ref. X832A2107AB6C on 30/12/2026 at 16:25 CAT. Balance: RWF 5246.00 Charges  RWF 20.00, SMS alert charge RWF 4.00 Customer care: +250788190000"
+let ownEquitySent = MoneyMessage.parse(ownEquityText)!
+var trackedBK = Ledger()
+trackedBK.trackedSuffixes = [BalanceSource.bk.rawValue: "6361"]
+let ownTransferBatch = SMSBatch(trackedBK, [ownEquitySent])
+precondition(ownTransferBatch.ledger.valid)
+let ownDebit = ownTransferBatch.ledger.entries.first { $0.institution == .equity }!
+let ownCredit = ownTransferBatch.ledger.entries.first { $0.institution == .bk }!
+precondition(ownDebit.direction == "Transfer" && ownDebit.spending == 24)
+precondition(ownCredit.direction == "Transfer in" && ownCredit.amount == 25020
+  && ownCredit.accountSuffix == "6361" && ownCredit.originalPayment == ownDebit.id)
+precondition(SMSBatch(ownTransferBatch.ledger, [ownEquitySent]).ledger.entries.count == 2)
+var otherBK = Ledger()
+otherBK.trackedSuffixes = [BalanceSource.bk.rawValue: "1111"]
+precondition(SMSBatch(otherBK, [ownEquitySent]).ledger.entries.count == 1)
+var earlierOwn = ownDebit
+earlierOwn.direction = "Expense"
+var earlierBook = Ledger()
+earlierBook.trackedSuffixes = [BalanceSource.bk.rawValue: "6361"]
+earlierBook.entries = [earlierOwn]
+let backfilled = SMSBatch(earlierBook, []).ledger
+precondition(backfilled.entries.count == 2 && backfilled.entries[0].direction == "Transfer")
+print("Equity transfers to tracked BK accounts passed")
 equities.entries[0].accountSuffix = "4444"
 equities.entries[1].accountSuffix = "3333"
 equities.entries.append(eqIn)
