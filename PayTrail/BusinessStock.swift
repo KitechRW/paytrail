@@ -80,14 +80,103 @@ struct BusinessProductRow: View {
   }
 }
 
+struct BusinessProductCard: View {
+  let product: ShopProduct
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 8) {
+        Text(product.name).font(.headline).foregroundStyle(.primary)
+          .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
+          .foregroundStyle(pine)
+          .frame(width: 28, height: 28)
+          .background(pine.opacity(0.10), in: Circle())
+      }
+      Text(product.tracksStock ?
+        (product.stockNeedsCount == true ? "Needs stock count" :
+          "\(product.quantity.formatted()) \(product.unit) on hand") :
+        (product.durationMinutes.map { "\($0) min service" } ?? "Service"))
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(product.stockNeedsCount == true ? Color.orange : pine)
+        .lineLimit(1)
+      Text("Sell \(money(product.price))" +
+        (product.tracksStock ? " · Cost \(money(product.cost))" : ""))
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        .minimumScaleFactor(0.8)
+      Spacer(minLength: 0)
+      if product.tracksStock && product.quantity <= product.lowStock && product.stockNeedsCount != true {
+        BusinessLowStockLabel(text: "Low stock")
+          .font(.caption2).foregroundStyle(brandAccent)
+      } else if let latest = product.latestStockActivity {
+        Text("Updated by \(latest.actorName)")
+          .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }
+    .padding(16)
+    .frame(width: 258)
+    .frame(minHeight: 152, alignment: .topLeading)
+    .background(Color(uiColor: .secondarySystemGroupedBackground),
+      in: RoundedRectangle(cornerRadius: 17))
+    .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(pine.opacity(0.12)))
+    .contentShape(RoundedRectangle(cornerRadius: 17))
+  }
+}
+
+struct BusinessSaleProductCard: View {
+  let product: ShopProduct
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 8) {
+        Text(product.name).font(.headline).foregroundStyle(.primary)
+          .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(pine)
+      }
+      Spacer(minLength: 0)
+      Text(money(product.price)).font(.title3.weight(.semibold))
+        .foregroundStyle(pine).monospacedDigit()
+      Text(product.tracksStock ?
+        (product.stockNeedsCount == true ? "Stock needs count" :
+          "\(product.quantity.formatted()) \(product.unit) on hand") :
+        (product.durationMinutes.map { "\($0) min service" } ?? "Service"))
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    }
+    .padding(15)
+    .frame(width: 220)
+    .frame(minHeight: 126, alignment: .topLeading)
+    .background(Color(uiColor: .secondarySystemGroupedBackground),
+      in: RoundedRectangle(cornerRadius: 16))
+    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(pine.opacity(0.12)))
+    .contentShape(RoundedRectangle(cornerRadius: 16))
+  }
+}
+
 struct BusinessProductDetail: View {
   @Environment(\.dismiss) private var dismiss
   @State private var confirmRemoval = false
+  @State private var selectedProductID: UUID?
   @ObservedObject var store: BusinessStore
   let productID: UUID
   let open: (BusinessModal) -> Void
+  private var currentID: UUID { selectedProductID ?? productID }
+
+  private func neighboringProducts(_ product: ShopProduct) -> [ShopProduct] {
+    guard !product.isArchived else { return [product] }
+    return store.book.enabledCatalogItems.filter { $0.tracksStock == product.tracksStock }
+      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+
+  private func move(_ offset: Int, from product: ShopProduct) {
+    let siblings = neighboringProducts(product)
+    guard let index = siblings.firstIndex(where: { $0.id == product.id }),
+      siblings.indices.contains(index + offset) else { return }
+    confirmRemoval = false
+    selectedProductID = siblings[index + offset].id
+  }
+
   var body: some View {
-    if let product = store.book.products.first(where: { $0.id == productID }) {
+    if let product = store.book.products.first(where: { $0.id == currentID }) {
       List {
         Section {
           VStack(alignment: .leading, spacing: 10) {
@@ -108,7 +197,34 @@ struct BusinessProductDetail: View {
             } else {
               Text("No recorded stock activity yet.").font(.caption).foregroundStyle(.white.opacity(0.85))
             }
+            let siblings = neighboringProducts(product)
+            if siblings.count > 1, let index = siblings.firstIndex(where: { $0.id == product.id }) {
+              HStack {
+                Button { move(-1, from: product) } label: {
+                  Label("Previous", systemImage: "chevron.left")
+                }.disabled(index == 0).accessibilityLabel("Previous " + product.typeLabel.lowercased())
+                Spacer()
+                Text("\(index + 1) of \(siblings.count)")
+                  .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Button { move(1, from: product) } label: {
+                  Label("Next", systemImage: "chevron.right")
+                }.disabled(index == siblings.count - 1)
+                  .accessibilityLabel("Next " + product.typeLabel.lowercased())
+              }
+              .font(.caption.weight(.semibold)).foregroundStyle(.white)
+              .buttonStyle(.plain)
+              .padding(.top, 7)
+              Text("Swipe this card to browse")
+                .font(.caption2).foregroundStyle(.white.opacity(0.7))
+            }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
+            .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
+              let horizontal = value.translation.width
+              if abs(horizontal) > abs(value.translation.height) * 1.3 {
+                move(horizontal < 0 ? 1 : -1, from: product)
+              }
+            })
         }.listRowBackground(pine)
         if product.tracksStock && store.book.productsEnabled && !product.isArchived {
           Section {
@@ -206,7 +322,7 @@ struct BusinessProductDetail: View {
                 "This unused item can be permanently deleted."))
           }
         }
-      }.navigationTitle(product.typeLabel).navigationBarTitleDisplayMode(.inline)
+      }.id(currentID).navigationTitle(product.typeLabel).navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Delete this " + product.typeLabel.lowercased() + "?",
           isPresented: $confirmRemoval, titleVisibility: .visible) {
           Button(store.book.removalPreservesHistory(product) ? "Archive item" : "Delete item",

@@ -618,9 +618,29 @@ struct BusinessWorkspace: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             }
           }
-          ForEach(stockMatches) { product in
-            NavigationLink(value: BusinessRoute.product(product.id)) { BusinessProductRow(product: product) }
-              .accessibilityIdentifier("business.stock.product.\(product.name)")
+          if !stockMatches.isEmpty {
+            ScrollView(.horizontal) {
+              LazyHStack(spacing: 12) {
+                ForEach(stockMatches) { product in
+                  NavigationLink(value: BusinessRoute.product(product.id)) {
+                    BusinessProductCard(product: product)
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel("Open \(product.name), " +
+                    (product.tracksStock ? "\(product.quantity.formatted()) \(product.unit)" : "service"))
+                  .accessibilityIdentifier("business.stock.product.\(product.name)")
+                }
+              }
+              .scrollTargetLayout()
+              .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12))
+            if stockMatches.count > 1 {
+              Text("\(stockMatches.count) \(catalogPrefersService ? "services" : "products") · Swipe to browse")
+                .font(.caption).foregroundStyle(.secondary)
+            }
           }
         }
       }
@@ -1309,20 +1329,24 @@ private struct SaleForm: View {
               isService: saleCatalogMode.prefersService ? true : nil), new: true)
             addingProduct = true
           }
-          ForEach(suggestions) { item in
-            Button { addLine(item) } label: {
-              HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                  Text(item.name).foregroundStyle(.primary)
-                  if !item.tracksStock {
-                    Text(item.durationMinutes.map { "\($0) min" } ?? "Service").font(.caption).foregroundStyle(.secondary)
+          if !suggestions.isEmpty {
+            ScrollView(.horizontal) {
+              LazyHStack(spacing: 12) {
+                ForEach(suggestions) { item in
+                  Button { addLine(item) } label: {
+                    BusinessSaleProductCard(product: item)
                   }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel("Add \(item.name) to sale, \(money(item.price))")
                 }
-                Spacer()
-                Text(money(item.price)).foregroundStyle(.secondary)
-                Image(systemName: "plus.circle.fill").foregroundStyle(pine)
               }
-            }.buttonStyle(.plain)
+              .scrollTargetLayout()
+              .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
+            .id(query.clean)
           }
           if !query.clean.isEmpty && suggestions.isEmpty && !addingProduct {
             Text("No matching item. Tap + to add it.")
