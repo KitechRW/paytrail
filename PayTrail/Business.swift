@@ -84,6 +84,7 @@ struct BusinessWorkspace: View {
   @State private var productQuery = ""
   @State private var serviceQuery = ""
   @State private var catalogFilter: BusinessCatalogFilter = .products
+  @State private var catalogPage = 0
   @State private var timeline = Filters()
   @State private var salesFilters = BusinessSalesFilters()
   @State private var expenseFilters = BusinessExpenseFilters()
@@ -618,27 +619,7 @@ struct BusinessWorkspace: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             }
           }
-          if !stockMatches.isEmpty {
-            ScrollView(.horizontal) {
-              LazyHStack(spacing: 12) {
-                ForEach(stockMatches) { product in
-                  NavigationLink(value: BusinessRoute.product(product.id)) {
-                    BusinessProductCard(product: product)
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel("Open \(product.name), " +
-                    (product.tracksStock ? "\(product.quantity.formatted()) \(product.unit)" : "service"))
-                  .accessibilityIdentifier("business.stock.product.\(product.name)")
-                }
-              }
-              .scrollTargetLayout()
-              .padding(.vertical, 2)
-            }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .accessibilityHint("Swipe horizontally to browse, or use search to find an item")
-            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12))
-          }
+          if !stockMatches.isEmpty { catalogGrid }
         }
       }
       if store.book.products.contains(where: { $0.isArchived }) {
@@ -656,6 +637,27 @@ struct BusinessWorkspace: View {
       if mode == .services { catalogFilter = .services }
       if mode == .products { catalogFilter = .products }
     }
+    .onChange(of: catalogQuery.wrappedValue) { _, _ in catalogPage = 0 }
+  }
+
+  private var catalogGrid: some View {
+    let pages = max(1, Int(ceil(Double(stockMatches.count) / 9.0)))
+    return VStack(spacing: 8) {
+      TabView(selection: $catalogPage) {
+        ForEach(0..<pages, id: \.self) { page in
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            ForEach(Array(stockMatches.dropFirst(page * 9).prefix(9))) { product in
+              NavigationLink(value: BusinessRoute.product(product.id)) {
+                BusinessProductCard(product: product)
+              }.buttonStyle(.plain).accessibilityIdentifier("business.stock.product.\(product.name)")
+            }
+          }.padding(.vertical, 4).tag(page)
+        }
+      }
+      .tabViewStyle(.page(indexDisplayMode: pages > 1 ? .always : .never))
+      .frame(height: 3 * 112 + 2 * 8 + 8)
+      if pages > 1 { Text("\(catalogPage + 1) / \(pages)").font(.caption).foregroundStyle(.secondary) }
+    }.listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
   }
 
   private var catalogSummary: some View {
@@ -1039,6 +1041,8 @@ private struct SaleForm: View {
   @State private var sellerID: UUID?
   @State private var payment = "Cash"
   @State private var paidNow = ""
+  @State private var salePage = 0
+  @State private var cartPresented = false
 
   private var products: [ShopProduct] { store.book.enabledCatalogItems + stagedProducts }
 
@@ -1130,7 +1134,7 @@ private struct SaleForm: View {
     for item in products where !ordered.contains(where: { $0.id == item.id }) {
       ordered.append(item)
     }
-    return Array(ordered.prefix(3))
+    return Array(ordered.prefix(9))
   }
 
   private var customerSuggestions: [ShopCustomer] {
@@ -1149,7 +1153,6 @@ private struct SaleForm: View {
               || !customerPhone.clean.isEmpty || payment != "Cash" || !paidNow.isEmpty)
           }
         }
-        saleItemsSection
         if saleCatalogMode == .empty {
           Section { Text("Enable products or services in Business Settings before recording a sale.").foregroundStyle(.secondary) }
         } else { saleSearchSection }
@@ -1222,8 +1225,23 @@ private struct SaleForm: View {
         }
       }
       .safeAreaInset(edge: .bottom) {
-        BusinessFormButton("Save sale", enabled: canSave, action: save)
+        if lines.isEmpty {
+          BusinessFormButton("Add products to start sale", enabled: false, action: {})
+        } else {
+          Button { cartPresented = true } label: {
+            HStack {
+              Label("Cart · \(lines.count) items", systemImage: "cart.fill")
+              Spacer()
+              Text(total.map(money) ?? "—").fontWeight(.bold).monospacedDigit()
+              Image(systemName: "chevron.right")
+            }.font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+              .padding(16).background(pine, in: RoundedRectangle(cornerRadius: 16))
+              .padding(.horizontal, 16).padding(.vertical, 6)
+          }.buttonStyle(.plain)
+        }
       }
+      .sheet(isPresented: $cartPresented) { cartReview }
+      .onChange(of: query) { _, _ in salePage = 0 }
       .onAppear {
         if sellerID == nil { sellerID = store.book.defaultTeamMemberID }
       }
@@ -1326,25 +1344,7 @@ private struct SaleForm: View {
               isService: saleCatalogMode.prefersService ? true : nil), new: true)
             addingProduct = true
           }
-          if !suggestions.isEmpty {
-            ScrollView(.horizontal) {
-              LazyHStack(spacing: 12) {
-                ForEach(suggestions) { item in
-                  Button { addLine(item) } label: {
-                    BusinessSaleProductCard(product: item)
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel("Add \(item.name) to sale, \(money(item.price))")
-                }
-              }
-              .scrollTargetLayout()
-              .padding(.vertical, 2)
-            }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
-            .id(query.clean)
-          }
+          if !suggestions.isEmpty { saleGrid }
           if !query.clean.isEmpty && suggestions.isEmpty && !addingProduct {
             Text("No matching item. Tap + to add it.")
               .font(.caption).foregroundStyle(.secondary)
@@ -1368,6 +1368,66 @@ private struct SaleForm: View {
           }
         }
 
+  }
+
+  private var saleGrid: some View {
+    let pages = max(1, Int(ceil(Double(suggestions.count) / 9.0)))
+    return VStack(spacing: 5) {
+      TabView(selection: $salePage) {
+        ForEach(0..<pages, id: \.self) { page in
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
+            ForEach(Array(suggestions.dropFirst(page * 9).prefix(9))) { item in
+              let selected = lines.contains { $0.productID == item.id }
+              Button { addLine(item) } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                  HStack(alignment: .top) {
+                    Text(item.name).font(.caption.weight(.semibold)).lineLimit(2).foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle.fill").foregroundStyle(pine)
+                  }
+                  Text(money(item.price)).font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(pine)
+                  if item.tracksStock { Text("\(item.quantity.formatted()) \(item.unit)").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                }.padding(8).frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+                  .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                  .overlay(RoundedRectangle(cornerRadius: 12).stroke(pine.opacity(selected ? 0.65 : 0.12), lineWidth: selected ? 1.5 : 1))
+              }.buttonStyle(.plain)
+            }
+          }.tag(page).padding(.vertical, 3)
+        }
+      }.tabViewStyle(.page(indexDisplayMode: pages > 1 ? .always : .never))
+        .frame(height: 3 * 88 + 2 * 7 + 6)
+      if pages > 1 { Text("\(salePage + 1) / \(pages)").font(.caption).foregroundStyle(.secondary) }
+    }.listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+  }
+
+  private var cartReview: some View {
+    NavigationStack {
+      Form {
+        saleItemsSection
+        Section("Total") { LabeledContent("Sale total", value: total.map(money) ?? "—") }
+        Section("Payment") {
+          Picker("Paid by", selection: $payment) {
+            ForEach(["Cash", "MTN MoMo", "Credit"], id: \.self) { Text($0) }
+          }.pickerStyle(.segmented)
+          if payment == "Credit" {
+            TextField("Customer name · required", text: $customer).textInputAutocapitalization(.words)
+            TextField("Phone · optional", text: $customerPhone).keyboardType(.phonePad)
+            BusinessContactButton { choice in customer = choice.name; customerPhone = choice.phone; customerID = nil }
+            if !paidNow.isEmpty { TextField("Paid now · RWF", text: $paidNow).keyboardType(.numberPad) }
+            Text("Credit needs a customer name; payments can be recorded later.").font(.caption).foregroundStyle(.secondary)
+          }
+          if payment == "MTN MoMo" { Text("Match the incoming MTN receipt to confirm payment.").font(.caption).foregroundStyle(.secondary) }
+        }
+        Section("Recorded by") {
+          Picker("Seller", selection: $sellerID) {
+            ForEach(store.book.teamMembers) { Text($0.name).tag(Optional($0.id)) }
+          }
+        }
+      }
+      .navigationTitle("Review sale").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Back") { cartPresented = false } } }
+      .safeAreaInset(edge: .bottom) { BusinessFormButton("Save sale", enabled: canSave) { cartPresented = false; save() } }
+    }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
   }
 
   private func addLine(_ item: ShopProduct) {
