@@ -266,13 +266,11 @@ struct PayTrailHeader: View {
         .accessibilityHidden(true)
       Text("PayTrail").font(.headline).accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("brand.title")
-      if workspace == "Business" {
-      Text("Business")
+      Text(workspace == "Business" ? "Business" : "Personal")
         .font(.caption2.weight(.semibold)).foregroundStyle(brandAccent)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(brandAccent.opacity(0.12), in: Capsule())
         .accessibilityIdentifier("workspace.indicator")
-      }
     }
     .frame(maxWidth: .infinity)
     .frame(maxWidth: .infinity, minHeight: 40)
