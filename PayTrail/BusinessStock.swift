@@ -114,8 +114,7 @@ struct BusinessProductCard: View {
       }
     }
     .padding(16)
-    .frame(width: 258)
-    .frame(minHeight: 152, alignment: .topLeading)
+    .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
     .background(Color(uiColor: .secondarySystemGroupedBackground),
       in: RoundedRectangle(cornerRadius: 17))
     .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(pine.opacity(0.12)))
@@ -156,7 +155,6 @@ struct BusinessProductDetail: View {
   @Environment(\.dismiss) private var dismiss
   @State private var confirmRemoval = false
   @State private var selectedProductID: UUID?
-  @State private var showSwipeHint = true
   @ObservedObject var store: BusinessStore
   let productID: UUID
   let open: (BusinessModal) -> Void
@@ -173,7 +171,6 @@ struct BusinessProductDetail: View {
     guard let index = siblings.firstIndex(where: { $0.id == product.id }),
       siblings.indices.contains(index + offset) else { return }
     confirmRemoval = false
-    showSwipeHint = false
     selectedProductID = siblings[index + offset].id
   }
 
@@ -201,19 +198,12 @@ struct BusinessProductDetail: View {
             }
             let siblings = neighboringProducts(product)
             if siblings.count > 1, let index = siblings.firstIndex(where: { $0.id == product.id }) {
-              if showSwipeHint {
-                HStack(spacing: 7) {
-                  Image(systemName: "hand.draw")
-                  Text("Swipe to browse")
-                  Spacer()
-                  Text("\(index + 1) / \(siblings.count)")
-                    .monospacedDigit()
-                }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.top, 6)
-                .transition(.opacity)
-              }
+              HStack(spacing: 7) {
+                Image(systemName: "hand.draw")
+                Text("Swipe to browse")
+                Spacer()
+                Text("\(index + 1) / \(siblings.count)").monospacedDigit()
+              }.font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).padding(.top, 6)
             }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
             .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
@@ -224,12 +214,6 @@ struct BusinessProductDetail: View {
             })
             .accessibilityAction(named: Text("Next product")) { move(1, from: product) }
             .accessibilityAction(named: Text("Previous product")) { move(-1, from: product) }
-            .task {
-              guard showSwipeHint else { return }
-              do { try await Task.sleep(nanoseconds: 2_500_000_000) }
-              catch { return }
-              withAnimation(.easeOut(duration: 0.2)) { showSwipeHint = false }
-            }
         }.listRowBackground(pine)
         if product.tracksStock && store.book.productsEnabled && !product.isArchived {
           Section {
@@ -312,6 +296,24 @@ struct BusinessProductDetail: View {
               }
             }.padding(.vertical, 4)
           }
+        }
+        Section("Browse products") {
+          ScrollView(.horizontal) {
+            LazyHStack(spacing: 10) {
+              ForEach(neighboringProducts(product)) { item in
+                Button { selectedProductID = item.id } label: {
+                  VStack(alignment: .leading, spacing: 5) {
+                    Text(item.name).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(item.tracksStock ? "\(item.quantity.formatted()) \(item.unit)" : money(item.price))
+                      .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    if item.tracksStock { Text(money(item.price)).font(.caption2.bold()).foregroundStyle(pine) }
+                  }.padding(10).frame(width: 132, height: 76, alignment: .leading)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(pine.opacity(item.id == product.id ? 0.65 : 0.12), lineWidth: item.id == product.id ? 1.5 : 1))
+                }.buttonStyle(.plain)
+              }
+            }.padding(.vertical, 3)
+          }.scrollIndicators(.hidden)
         }
         if !product.isArchived {
           Section {
