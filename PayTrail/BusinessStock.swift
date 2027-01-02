@@ -156,7 +156,6 @@ struct BusinessProductDetail: View {
   @Environment(\.dismiss) private var dismiss
   @State private var confirmRemoval = false
   @State private var selectedProductID: UUID?
-  @State private var showSwipeHint = true
   @ObservedObject var store: BusinessStore
   let productID: UUID
   let open: (BusinessModal) -> Void
@@ -173,7 +172,6 @@ struct BusinessProductDetail: View {
     guard let index = siblings.firstIndex(where: { $0.id == product.id }),
       siblings.indices.contains(index + offset) else { return }
     confirmRemoval = false
-    showSwipeHint = false
     selectedProductID = siblings[index + offset].id
   }
 
@@ -201,19 +199,24 @@ struct BusinessProductDetail: View {
             }
             let siblings = neighboringProducts(product)
             if siblings.count > 1, let index = siblings.firstIndex(where: { $0.id == product.id }) {
-              if showSwipeHint {
-                HStack(spacing: 7) {
-                  Image(systemName: "hand.draw")
-                  Text("Swipe to browse")
-                  Spacer()
-                  Text("\(index + 1) / \(siblings.count)")
-                    .monospacedDigit()
-                }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.top, 6)
-                .transition(.opacity)
+              HStack {
+                Button { move(-1, from: product) } label: {
+                  Label("Previous", systemImage: "chevron.left")
+                }.disabled(index == 0).accessibilityLabel("Previous " + product.typeLabel.lowercased())
+                Spacer()
+                Text("\(index + 1) of \(siblings.count)")
+                  .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Button { move(1, from: product) } label: {
+                  Label("Next", systemImage: "chevron.right")
+                }.disabled(index == siblings.count - 1)
+                  .accessibilityLabel("Next " + product.typeLabel.lowercased())
               }
+              .font(.caption.weight(.semibold)).foregroundStyle(.white)
+              .buttonStyle(.plain)
+              .padding(.top, 7)
+              Text("Swipe this card to browse")
+                .font(.caption2).foregroundStyle(.white.opacity(0.7))
             }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
             .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
@@ -222,14 +225,6 @@ struct BusinessProductDetail: View {
                 move(horizontal < 0 ? 1 : -1, from: product)
               }
             })
-            .accessibilityAction(named: Text("Next product")) { move(1, from: product) }
-            .accessibilityAction(named: Text("Previous product")) { move(-1, from: product) }
-            .task {
-              guard showSwipeHint else { return }
-              do { try await Task.sleep(nanoseconds: 2_500_000_000) }
-              catch { return }
-              withAnimation(.easeOut(duration: 0.2)) { showSwipeHint = false }
-            }
         }.listRowBackground(pine)
         if product.tracksStock && store.book.productsEnabled && !product.isArchived {
           Section {
