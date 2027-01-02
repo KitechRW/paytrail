@@ -636,11 +636,8 @@ struct BusinessWorkspace: View {
             }
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
+            .accessibilityHint("Swipe horizontally to browse, or use search to find an item")
             .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12))
-            if stockMatches.count > 1 {
-              Text("\(stockMatches.count) \(catalogPrefersService ? "services" : "products") · Swipe to browse")
-                .font(.caption).foregroundStyle(.secondary)
-            }
           }
         }
       }
